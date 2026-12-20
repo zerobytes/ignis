@@ -40,7 +40,7 @@ The CLI and embedded service can use the existing extension command too.
 target/release/ignis --command '{"command":{"op":"extension","name":"guide.discover","params":{"query":"forest"}}}'
 ```
 
-## Choose a workflow in 0.2.0
+## Choose a workflow
 
 Use these ids with `guide.describe`. The Guide can explain a workflow before
 the corresponding runtime is loaded.
@@ -50,7 +50,8 @@ the corresponding runtime is loaded.
 | Inspect a live project, camera or frame time | `player.live`, `performance.viewport` |
 | Prepare plants and terrain coverage | `vegetation.forest`, `vegetation.trees`, `vegetation.groundcover`, `vegetation.grass` |
 | Adjust wind, player pressure or solid wood | `vegetation.wind`, `vegetation.contact` |
-| Change rain, snow, haze, light or puddles on a planet | `weather.precipitation`, `weather.lighting`, `weather.wetness` |
+| Change rain, snow, haze, light or puddles on a planet | `weather.precipitation`, `weather.snow`, `weather.lighting`, `weather.wetness` |
+| Inspect depth, thaw, branch relief and buried grass on a planet | `surface.snow` |
 | Measure snow, runoff or discharge at a local site | `weather.earthwork` |
 | Work on gas sources or particle placements | `effects.mist`, `effects.particles` |
 | Preview edits to a mesh or a generated plant | `modeling.meshes` |
@@ -63,7 +64,13 @@ On a compatible planet read `inspect_planet_runtime`, copy the complete
 `precipitation.settings` and inspect the schema for `set_planet_precipitation`
 before editing. Omitted event members revert to defaults. Use
 `inspect_surface_wetness` for a read-only sample. Priming a surface changes
-its history. For a local Earthwork site use `earthwork.inspect_weather`.
+its water and snow history. For a local Earthwork site use `earthwork.inspect_weather`.
+
+To investigate grass hidden by snow, search for `neve acumulada na grama`.
+Read `surface.snow` for deposits and `weather.snow` for flake appearance.
+Compare `surface_wetness.snow_depth_m` at the relevant point with the
+exposed blade height. A capture reports `adapter.planet_grass.buried_by_snow`.
+Avoid changing plant density until you have checked burial.
 
 For a material study describe `tool.materials.deform` and call
 `materials.deform` directly. For a character directory the MCP client

@@ -10,8 +10,8 @@
   <p><a href="docs/vision.md">Vision</a> · <a href="docs/features.md">Feature guide</a> · <a href="https://ignis.web.app/">Website</a> · <a href="docs/quickstart.md">Quickstart</a> · <a href="docs/status.md">What works today</a> · <a href="https://github.com/zerobytes/ignis/discussions">Discussions</a> · <a href="README.pt-BR.md">Português</a></p>
 </div>
 
-![Ignis Horizon: a forested valley surrounded by layered mountain ranges](docs/media/horizon.webp)
-***Ignis Horizon.** Forested valleys and mountain ranges rendered by the native Ignis engine. A creator-selected capture from the website.*
+![Snow among the pines in Aurora, with grass emerging on the hillside](https://github.com/zerobytes/ignis/releases/download/v0.3.0/03-Snow.jpg)
+**Aurora dos Pinheiros** · One hillside in three kinds of weather. Ignis rendered all three images from the same camera position.
 
 Ignis is a source-available **Rust 3D engine with Model Context Protocol (MCP)
 authoring and a native visual editor**. A human can edit a scene while an agent
@@ -21,26 +21,31 @@ real rendered captures. Both operate through the same dispatcher.
 The core runs **offline**. No cloud account, API key or LLM is required to run
 the engine. Connect your own MCP client when you want agent assistance.
 
-## Ignis 0.2.0
+<table>
+  <tr>
+    <td width="50%"><img src="https://github.com/zerobytes/ignis/releases/download/v0.3.0/01-Sun.jpg" alt="Sunlight and a breeze on the hillside"></td>
+    <td width="50%"><img src="https://github.com/zerobytes/ignis/releases/download/v0.3.0/02-Rain.jpg" alt="Rain and strong wind among the pines"></td>
+  </tr>
+  <tr><td>Sunlight and a breeze on the hillside</td><td>Rain and strong wind among the pines</td></tr>
+</table>
 
-Open a compatible project in Play and change the weather without leaving the
-game. The [live panel](docs/live-controls.md) shares the simulation clock,
-wind field and commands with gameplay and MCP. Press **F6** to toggle it.
+## Ignis 0.3.0
 
-- [Rain and snow](docs/weather.md) follow local temperature and wind. Tune storm
-  lighting and humidity, inspect wet foliage and compare visual puddles with
-  experimental shallow water in a moving window.
-- [Plant contact](docs/plant-contact.md) separates the force an actor exerts
-  from the way grass and branches bend, recover or block the player.
-- [Anatomy](docs/anatomy-muscles.md) and [deformable materials](docs/deformable-materials.md)
-  support optional local studies. Measure a response or publish an animation.
-- [Multiplayer characters](docs/multiplayer-characters.md) bind persistent
-  identities to server-assigned Players in authenticated QUIC sessions.
-- [Ignis Guide](docs/guide.md) helps agents find workflows and inspect the
-  command schema of the running build. Try `guide.discover` with
-  `{"query":"rain wet leaves"}`.
+[Snow](docs/weather.md#snow-on-planetary-surfaces) collects on the ground
+and in tree crowns. Branches gain visible depth and cast matching shadows.
+Only the grass above the snow line bends in the wind or under contact.
+As the surface warms, meltwater reaches the ground film.
 
-[Release notes and upgrade guidance](docs/releases/0.2.0.md)
+Open [live controls](docs/live-controls.md) with **F6** to tune flake motion,
+snow density and thaw. In [Ignis Guide](docs/guide.md), use `weather.snow`
+for airborne flakes and `surface.snow` for deposits. Try `guide.discover`
+with `{"query":"snow buried grass"}`.
+
+This release also improves [player contact with branches](docs/plant-contact.md)
+and adds controls for [arm guides](docs/anatomy-muscles.md) and
+[hip contours](docs/anatomy-tissues.md) in anatomical studies.
+
+[Release notes](docs/releases/0.3.0.md) · [Image provenance](docs/media/README.md)
 
 ## Why Ignis?
 
@@ -83,7 +88,7 @@ an agent. The public source includes the systems below.
 | **[Populations and spawning](docs/features.md#populations-and-spawning)** | Actor templates, persistent individual identity, seeded/weighted regions, population generators and finite waves. |
 | **[Ignis Director](docs/director.md)** | Film a paused scene with multiple cameras, animated paths, lighting and cuts. Export PNG frames or silent H.264 video through the editor or MCP. |
 | **[Animation and audio](docs/features.md#animation-and-audio)** | Rigs/clips, retarget mappings, visual IK and optional root motion; spatial PCM mixing, presentation events and optional device output. |
-| **[Multiplayer and actor runtime](docs/features.md#multiplayer-and-actor-runtime)** | Optional authoritative QUIC/TLS sessions, scoped remote controls, replication/reconnect and documented local/loopback 1,000-player load experiments. |
+| **[Multiplayer and actor runtime](docs/features.md#multiplayer-and-actor-runtime)** | [Persistent characters](docs/multiplayer-characters.md), optional authoritative QUIC/TLS sessions, scoped remote controls, replication/reconnect and documented local/loopback 1,000-player load experiments. |
 | **[Game UI tooling](docs/game-ui.md)** | Versioned components/layouts/themes, consumer bindings/events, native authoring workbench and shared MCP/CLI save/load/undo operations. Initial slice; richer authoring and animation remain open. |
 | **[Editor, MCP and persistence](docs/features.md#editor-mcp-and-persistence)** | Projects, workspaces, file browsing, typed commands, undo/redo, real captures, image comparison, replay, checkpoints and portable saves. |
 
@@ -164,14 +169,6 @@ Browse the **[full feature guide](docs/features.md)** for the capability map,
 the [English architecture overview](docs/overview.md) for how the systems fit
 together, and the [Ignis Guide manual](docs/guide.md) for task-based discovery. The [command contract](docs/commands.md) and MCP schema describe the
 actual control interface. Detailed technical contracts are mostly in Portuguese.
-
-<table>
-  <tr>
-    <td><img src="docs/media/sunset.webp" alt="Mountain silhouettes and atmospheric layers at sunset, rendered by Ignis" width="600" height="388"></td>
-    <td><img src="docs/media/cottage.webp" alt="A native architecture study: a detailed cottage rendered in Ignis" width="600" height="400"></td>
-  </tr>
-  <tr><td>Mountain silhouettes and atmospheric layers. Native Ignis capture.</td><td>Architecture study. Native Ignis capture.</td></tr>
-</table>
 
 Technical documents include historical milestones and their validation
 boundaries, mostly in Portuguese. Generated test artifacts and private

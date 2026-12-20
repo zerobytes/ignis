@@ -69,7 +69,7 @@ fn cluster_corner(vertex:u32,instance:u32)->ClusterCorner {
     let local=v.position;
     var out:VertexOut;
     let posed=beam_vertex(i,local,k.beam,k.code);
-    out.world=posed.world;
+    out.world=branch_cap(i,local,beam_rotate(posed.rotation,v.normal),posed.world);
     out.clip=globals.view_projection*vec4<f32>(out.world,1.0);
     out.image_share=k.image_share;
     if !k.valid {out.clip=vec4<f32>(0.0,0.0,-2.0,1.0);}
@@ -81,7 +81,9 @@ fn cluster_corner(vertex:u32,instance:u32)->ClusterCorner {
 @vertex fn vs_plant_cluster_shadow(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->ShadowOut {
     let k=cluster_corner(vertex,instance);let v=k.vertex;
     var out:ShadowOut;
-    out.clip=globals.shadow_projection*vec4<f32>(beam_vertex(k.instance,v.position,k.beam,k.code).world,1.);
+    let posed=beam_vertex(k.instance,v.position,k.beam,k.code);
+    let cap=branch_cap(k.instance,v.position,beam_rotate(posed.rotation,v.normal),posed.world);
+    out.clip=globals.shadow_projection*vec4<f32>(cap,1.);
     out.rest=v.rest;out.material=k.instance.material;
     out.image_share=k.shadow_share;
     if !k.valid {out.clip=vec4<f32>(0.0,0.0,-2.0,1.0);}

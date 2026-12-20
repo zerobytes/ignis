@@ -1,6 +1,6 @@
 //! Surface adapter for the shared precipitation sample. The simulation moves
 //! the local frame every tick. Rendering, including paused redraws, is read-only.
-use super::{residency::Anchor, runtime::World};
+use super::{residency::Anchor, runtime::World, wet::Exposure};
 use crate::model::{Result, invalid};
 use crate::{particles, weather, wind::CompiledField};
 use glam::DVec3;
@@ -105,6 +105,7 @@ impl World {
             motion.wind =
                 air.rotation.inverse() * field.sample(point, time - weather::BATCH_SECONDS * 0.5);
             weather::advect(&mut motion.drift, motion.wind);
+            weather::advect(&mut motion.wind_travel, motion.wind);
             let settings = state.settings;
             let speed = motion.wind.x.hypot(motion.wind.z) as f32;
             if settings.event.surfaces.enabled {
@@ -112,11 +113,7 @@ impl World {
                     .patch
                     .take()
                     .unwrap_or_else(|| Box::new(super::wet::Patch::new(self.anchor)));
-                let mut elapsed = weather::BATCH_SECONDS as f32;
-                if tick <= weather::STRIDE && settings.event.start_s == 0. && patch.is_new() {
-                    elapsed += settings.event.surfaces.pre_rain_s;
-                }
-                patch.step(self, settings, tick, speed, elapsed, body_radius);
+                patch.step(self, settings, tick, speed, Exposure::Batch, body_radius);
                 self.precipitation.as_mut().unwrap().patch = Some(patch);
             }
         }
@@ -137,7 +134,7 @@ impl World {
             state.settings,
             tick,
             wind.x.hypot(wind.z) as f32,
-            seconds,
+            Exposure::Preview(seconds),
             None,
         );
         self.precipitation.as_mut().unwrap().patch = Some(patch);
@@ -158,13 +155,31 @@ impl World {
         }
         Some(reading)
     }
-    pub(crate) fn water_frame(&self, tick: u64) -> Option<std::sync::Arc<super::wet::Gpu>> {
+    pub(crate) fn grass_snow(&self) -> Option<std::sync::Arc<super::wet::SnowField>> {
+        let state = self.precipitation.as_ref()?;
+        let settings = &state.settings.event.surfaces;
+        if !settings.enabled {
+            return None;
+        }
+        state
+            .patch
+            .as_ref()?
+            .snow_field(self.anchor, settings)
+            .map(std::sync::Arc::new)
+    }
+
+    pub(crate) fn water_frame(
+        &self,
+        tick: u64,
+        snow: [f32; 3],
+    ) -> Option<std::sync::Arc<super::wet::Gpu>> {
         let state = self.precipitation.as_ref()?;
         let settings = &state.settings.event.surfaces;
         if !settings.enabled {
             return None;
         }
         let mut gpu = state.patch.as_ref()?.gpu(self.anchor, settings, tick);
+        gpu.snow_color[..3].copy_from_slice(&snow);
         if !state.settings.enabled {
             gpu.water[2] = 0.;
         }
@@ -188,6 +203,7 @@ impl World {
         let event = &state.settings.event;
         motion.altitude = self.anchor.pose.altitude_meters;
         let fraction = event.solid(event.air(motion.altitude));
+        motion.uniform_snow = Some(fraction);
         let contacts = state
             .patch
             .as_deref()

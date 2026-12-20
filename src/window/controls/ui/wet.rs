@@ -61,7 +61,7 @@ pub(super) fn show(
 ) {
     card(ui, |ui| {
         section(ui, "Superfícies e poças");
-        ui.checkbox(&mut s.enabled, "Molhamento pela chuva");
+        ui.checkbox(&mut s.enabled, "Receber chuva e neve");
         if !s.enabled {
             return;
         }
@@ -85,6 +85,23 @@ pub(super) fn show(
                 ),
             );
             hint(ui, format!("Lâmina local · {:.2} mm", w.puddle_mm));
+            if w.snow_balance.ground_l + w.snow_balance.canopy_l > 0. {
+                hint(
+                    ui,
+                    format!(
+                        "Neve local · {:.1} mm no solo · {:.1} mm na copa",
+                        w.snow_depth_m * 1000.,
+                        w.canopy_snow_depth_m * 1000.
+                    ),
+                );
+                hint(
+                    ui,
+                    format!(
+                        "Água na neve em 24 × 24 m · {:.1} L no solo · {:.1} L nas copas",
+                        w.snow_balance.ground_l, w.snow_balance.canopy_l
+                    ),
+                );
+            }
             if let Some(h) = w.hydraulics {
                 hint(ui, format!("Água em 24 × 24 m · {:.1} L", h.volume_l));
                 hint(
@@ -100,6 +117,67 @@ pub(super) fn show(
                 hint(ui, format!("Maior acúmulo a {:.1} m daqui", x.hypot(z)));
             }
         }
+        ui.collapsing("Neve acumulada e degelo", |ui| {
+            let snow = &mut s.snow;
+            row(
+                ui,
+                "Densidade",
+                &mut snow.density_kg_m3,
+                20. ..=917.,
+                " kg/m³",
+                0,
+            );
+            row(
+                ui,
+                "Cobertura de cor",
+                &mut snow.full_cover_mm,
+                1. ..=1000.,
+                " mm",
+                1,
+            );
+            hint(ui, "A cor satura nessa espessura. A neve continua subindo e encobre a grama pela altura de cada folha.");
+            row(
+                ui,
+                "Capacidade da copa",
+                &mut snow.canopy_capacity_mm,
+                0. ..=100.,
+                " mm",
+                2,
+            );
+            hint(
+                ui,
+                "A capacidade é medida em água equivalente. O excesso cai no solo.",
+            );
+            row(
+                ui,
+                "Relevo máximo nos galhos",
+                &mut snow.branch_relief_mm,
+                0. ..=100.,
+                " mm",
+                1,
+            );
+            hint(ui, "Limita a espessura visível sobre a madeira. Em zero, mantém só a cor e preserva a neve retida.");
+            row(
+                ui,
+                "Superfície acima do ar",
+                &mut snow.surface_offset_c,
+                -100. ..=100.,
+                " °C",
+                1,
+            );
+            row(
+                ui,
+                "Degelo por grau",
+                &mut snow.melt_mm_h_per_c,
+                0. ..=100.,
+                " mm/h",
+                2,
+            );
+            hint(
+                ui,
+                "Acima de 0 °C a neve libera água mesmo com a precipitação desligada.",
+            );
+        });
         ui.checkbox(&mut s.puddles, "Poças nas depressões");
         if s.puddles {
             ui.horizontal_wrapped(|ui| {
@@ -148,7 +226,7 @@ pub(super) fn show(
             }
             number(
                 ui,
-                "Chuva anterior à cena",
+                "Precipitação anterior",
                 &mut s.pre_rain_s,
                 Surfaces::LEAD,
                 " s",
@@ -156,10 +234,10 @@ pub(super) fn show(
             );
         });
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Secar agora").clicked() {
+            if ui.button("Limpar água e neve").clicked() {
                 commands.push(Command::PrimeSurfaceWetness { seconds: 0. });
             }
-            if ui.button("Aplicar chuva anterior").clicked() {
+            if ui.button("Aplicar precipitação anterior").clicked() {
                 commands.push(Command::PrimeSurfaceWetness {
                     seconds: s.pre_rain_s,
                 });
@@ -167,7 +245,7 @@ pub(super) fn show(
         });
         hint(
             ui,
-            "Desative a precipitação para observar a secagem gradual.",
+            "Aplicar substitui o acúmulo atual pela duração anterior à cena.",
         );
         ui.collapsing("Resposta dos materiais", |ui| {
             let p = &mut s.profiles;

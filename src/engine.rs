@@ -2248,13 +2248,13 @@ impl Engine {
             frame.meshes.weather_sky = Some(lighting.effective.sky);
         }
         if let Some(world) = &self.simulation.planet {
-            frame.meshes.water_film = world.water_frame(self.simulation.tick);
+            frame.meshes.water_film = world.water_frame(self.simulation.tick, lighting.effective.snow);
             frame.meshes.planet_grass = world
                 .grass
                 .as_ref()
                 .map(|g| g.frame(world.anchor, world.terrain_material_count(),
                     world.environment.as_ref().and_then(|e| e.wind_frame(world.anchor))
-                        .map(|w| w.response as f32)));
+                        .map(|w| w.response as f32), world.grass_snow()));
             if let Some(clip) = self.surface_clip() {
                 frame.meshes.horizon_distance = Some(clip.far);
                 frame.clip = Some(clip);

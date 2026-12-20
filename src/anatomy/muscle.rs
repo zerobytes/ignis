@@ -11,8 +11,8 @@ mod body;
 mod contact;
 mod dexterity;
 mod dynamics;
-pub(super) use dynamics::SoftTissue;
 use dexterity::HandPose;
+pub(super) use dynamics::SoftTissue;
 mod sections;
 mod wrist;
 use wrist::WristRun;
@@ -257,6 +257,10 @@ struct Settings {
     volume: Option<f32>,
     /// Bundle regions from the measurements report. Multipliers 0.5..1.75.
     regions: BTreeMap<String, f32>,
+    /// Rest distance of free belly guides from the limb axis, independent
+    /// of section volume. Keys: shoulder (deltoids), arm, forearm. 0.5..1.25.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    belly_reach: BTreeMap<String, f32>,
     /// Values keyed by full bundle id including side, e.g. biceps_long_left.
     edits: BTreeMap<String, Edit>,
     /// Leave empty to include all bundles on the selected side(s).
@@ -321,6 +325,15 @@ impl Settings {
             if !bundles.iter().any(|b| b.zone == zone) || !(0.5..=1.75).contains(&v) {
                 return Err(invalid(format!(
                     "Unknown region or multiplier outside 0.5..1.75: {zone}"
+                )));
+            }
+        }
+        for (zone, &reach) in &self.belly_reach {
+            if !matches!(zone.as_str(), "shoulder" | "arm" | "forearm")
+                || !(0.5..=1.25).contains(&reach)
+            {
+                return Err(invalid(format!(
+                    "Belly reach requires shoulder, arm or forearm and a factor in 0.5..1.25: {zone}"
                 )));
             }
         }

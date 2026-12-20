@@ -30,6 +30,22 @@ fn possibly_visible(block:vec4<u32>,plant:u32,organ:u32)->bool {
     if field.exclusion.y>0u {excluded=excluded || excluded_organ(cell,organ);}
     var base=vec3<f32>(xz.x,terrain_height(xz)-0.002,xz.y);
     if field.domain.y>0u {base=(field.transform*vec4<f32>(base,1.0)).xyz;}
+    if field.snow.metric.x>0. {
+        var tuft_id=0u;
+        var planted=base;
+        if field.clumps[1].w>0. {
+            let tuft=tuft_at(xz);
+            tuft_id=bitcast<u32>(tuft.z);
+            if field.clumps[1].x>0. {
+                let at=mix(xz,tuft.xy,field.clumps[1].x);
+                planted=(field.transform*vec4<f32>(at.x,terrain_height(at)-0.002,at.y,1.)).xyz;
+            }
+        }
+        let stalk=organ==field.domain.z;
+        if field_buried(field_snow_depth(planted),field_organ_height(h2,stalk,tuft_id),stalk) {
+            return false;
+        }
+    }
     let d=distance(base,compact.eye);
     let metric=d/max(field.metric.w,1.0);
     if !(metric>=0.0 && metric<1000000.0) {return true;}

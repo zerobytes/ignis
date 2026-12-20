@@ -2490,13 +2490,6 @@ impl Renderer {
             &self.device, &self.queue, self.scene_format, &self.depth.as_ref().unwrap().2,
             &self.shadow_map.1.view, scene, width, height, [right, up, forward],
         );
-        // Particles, hair and atmospheric media sample the analytic field directly.
-        let grid_needed = self.surface_field.is_some() || scene.meshes.planet_grass.is_some();
-        self.wind.update(
-            &self.queue,
-            scene.meshes.wind.as_ref().filter(|_| grid_needed),
-            glam::Vec3::from(scene.camera.position),
-        );
         if let Some(grass) = &scene.meshes.planet_grass {
             anyhow::ensure!(
                 !reverse || ordinary_reverse,
@@ -2528,6 +2521,14 @@ impl Renderer {
         } else {
             self.planet_grass = None;
         }
+        // Particles, hair and atmospheric media sample the analytic field directly.
+        let grid_needed = self.surface_field.is_some()
+            || self.planet_grass.as_ref().is_some_and(|(_, _, g)| !g.stats.buried_by_snow);
+        self.wind.update(
+            &self.queue,
+            scene.meshes.wind.as_ref().filter(|_| grid_needed),
+            glam::Vec3::from(scene.camera.position),
+        );
         let mut encoder = self.device.create_command_encoder(&Default::default());
         if let Some(timer) = &mut self.gpu_timing {
             timer.reset();
@@ -2636,7 +2637,7 @@ impl Renderer {
                 // Planet grass sways and changes level: it is a movable caster.
                 if !self.visibility.box_shadow.is_empty()
                     || self.instanced.has_dynamic_shadows()
-                    || self.planet_grass.is_some()
+                    || self.planet_grass.as_ref().is_some_and(|(_, _, g)| !g.stats.buried_by_snow)
                 {
                     self.shadow_dynamic_passes += 1;
                     self.encode_shadow_pass(&mut encoder, ShadowPhase::Dynamic);

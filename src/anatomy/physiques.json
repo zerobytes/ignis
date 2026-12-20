@@ -1,21 +1,24 @@
 {
   "female_standard": {
     "recipe": {
-      "version":1, "plan":"humanoid", "scale_m":1.66, "hip_ratio":0.527,
-      "shoulder_ratio":0.196, "pelvis_ratio":0.115, "thigh_share":0.516,
-      "bone_girth":0.92, "skull_scale":1.0, "hand_scale":0.95, "rib_width":0.96, "iliac_flare":1.04,
+      "version":1, "plan":"humanoid", "scale_m":1.66, "hip_ratio":0.523,
+      "shoulder_ratio":0.175, "pelvis_ratio":0.116, "thigh_share":0.508,
+      "bone_girth":0.84, "skull_scale":1.0, "hand_scale":0.92,
+      "rib_width":0.87, "costal_flare":0.93, "iliac_flare":0.87,
       "head":{"jaw_width":0.91,"jaw_height":0.96,"cheek_width":1.03}
     },
     "settings": {
-      "full_body":true, "build":"standard", "volume":0.90, "waist":0.94,
-      "regions":{"thorax":0.88,"abdomen":0.85,"shoulder":0.85,"arm":0.75,
-        "forearm":0.82,"neck":0.8,"pelvis":1.14,"thigh":1.05,"leg":0.91},
-      "pose":{"raise":8,"curl":-6}
+      "full_body":true, "build":"lean", "volume":0.79, "waist":0.86,
+      "regions":{"thorax":0.74,"abdomen":0.72,"lumbar":0.78,"shoulder":0.72,
+        "arm":0.72,"forearm":0.60,"neck":0.72,"pelvis":1.60,"thigh":0.94,
+        "leg":1.32,"face":1.45},
+      "belly_reach":{"shoulder":0.8,"arm":0.91,"forearm":0.59},
+      "pose":{"raise":3,"curl":-6}
     },
     "envelope": {
-      "fat_mm":10.5, "fat_regions":{"pelvis":1.35,"thigh":1.22,"arm":0.84},
+      "fat_mm":10.5, "fat_regions":{"pelvis":1.53,"thigh":0.84,"arm":0.75,"forearm":0.57},
       "definition":0.25, "smoothing":0.75,
-      "bust":{"projection_mm":42,"breadth":1.0,"drop_mm":14}
+      "bust":{"projection_mm":47,"breadth":1.05,"drop_mm":16}
     }
   },
   "male_standard": {
@@ -38,16 +41,16 @@
       "version": 1,
       "plan": "humanoid",
       "scale_m": 1.75,
-      "hip_ratio": 0.54,
-      "shoulder_ratio": 0.172,
-      "pelvis_ratio": 0.105,
-      "thigh_share": 0.46,
-      "bone_girth": 0.84,
+      "hip_ratio": 0.529,
+      "shoulder_ratio": 0.17,
+      "pelvis_ratio": 0.117,
+      "thigh_share": 0.495,
+      "bone_girth": 0.78,
       "skull_scale": 1,
-      "hand_scale": 0.94,
-      "rib_width": 1.08,
+      "hand_scale": 0.91,
+      "rib_width": 0.85,
       "costal_flare": 0.9,
-      "iliac_flare": 1.02,
+      "iliac_flare": 0.85,
       "head": {
         "width": 0.98,
         "height": 1.04,
@@ -60,44 +63,45 @@
     "settings": {
       "full_body": true,
       "build": "lean",
-      "volume": 0.91,
-      "waist": 0.87,
+      "volume": 0.72,
+      "waist": 0.85,
       "regions": {
-        "neck": 0.63,
-        "thorax": 0.95,
-        "arm": 0.66,
-        "forearm": 0.67,
-        "shoulder": 0.68,
-        "abdomen": 0.71,
-        "lumbar": 0.81,
-        "pelvis": 1.48,
-        "thigh": 1.39,
-        "leg": 1.07,
-        "face": 1.08
+        "neck": 0.72,
+        "thorax": 0.74,
+        "arm": 0.62,
+        "forearm": 0.53,
+        "shoulder": 0.60,
+        "abdomen": 0.72,
+        "lumbar": 0.78,
+        "pelvis": 1.74,
+        "thigh": 1.01,
+        "leg": 1.54,
+        "face": 1.45
       },
+      "belly_reach": {"shoulder":0.69,"arm":0.81,"forearm":0.54},
       "pose": {
-        "raise": 6,
-        "curl": -6
+        "raise": 1,
+        "curl": -5
       }
     },
     "envelope": {
       "fat_mm": 10,
       "fat_regions": {
-        "abdomen": 0.61,
-        "pelvis": 1.81,
-        "thigh": 1.66,
-        "arm": 0.57,
-        "forearm": 0.48,
-        "shoulder": 0.52,
-        "leg": 0.74,
-        "thorax": 0.8
+        "abdomen": 0.64,
+        "pelvis": 1.89,
+        "thigh": 1.0,
+        "arm": 0.75,
+        "forearm": 0.57,
+        "shoulder": 0.75,
+        "leg": 0.65,
+        "thorax": 0.84
       },
       "definition": 0.35,
       "smoothing": 0.93,
       "bust": {
-        "projection_mm": 68,
-        "breadth": 1.055,
-        "drop_mm": 18
+        "projection_mm": 57,
+        "breadth": 1.10,
+        "drop_mm": 17
       },
       "ear_tip_mm": 48
     }

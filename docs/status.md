@@ -11,6 +11,7 @@ summarizes integration and validation scope; it does not replace the feature lis
 | Area | Implemented scope | Boundary |
 | --- | --- | --- |
 | [Ignis Guide](guide.md) | Read-only workflow discovery, scoped schemas, session checks and inventory | Automatic compatibility checks cover selected operations. Recommendations focus on vegetation and viewport evidence. |
+| [Snow](weather.md#snow-on-planetary-surfaces) | Shared deposition and melt calculations, local canopy and ground storage, grass burial and branch relief | Planetary stores last for the session. No mechanical snow loads, footprints or global snow saves. |
 | [Live controls](live-controls.md) | Shared gameplay session for [weather](weather.md), wind and [vegetation contact](plant-contact.md) | Planetary precipitation requires a wind frame. Experimental water flow covers a moving window. Visual acceptance and FPS depend on the project. |
 | [Deformation studies](deformable-materials.md) | Material blocks and [soft tissue](soft-tissue.md) can produce measurements or clips | Per-request simulation ends with the study. |
 | [Multiplayer identities](multiplayer-characters.md) | Protocol 19, replaceable providers, roster or character directory | Character ownership and world save data have separate lifetimes. |

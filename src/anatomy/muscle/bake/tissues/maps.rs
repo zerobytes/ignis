@@ -25,6 +25,10 @@ pub(super) struct Maps {
     /// Extra deposition on the optional mammary support.
     #[schemars(range(min = 0, max = 2))]
     breast: f32,
+    /// Shift lateral deposition from the iliac crest to the outer hip.
+    /// Zero preserves the regional weights. Does not affect the medial thigh.
+    #[schemars(range(min = 0, max = 1))]
+    lateral_hip: f32,
 }
 
 impl Default for Maps {
@@ -37,6 +41,7 @@ impl Default for Maps {
             palm: 1.,
             heel: 1.,
             breast: 1.,
+            lateral_hip: 0.,
         }
     }
 }
@@ -166,7 +171,7 @@ impl Limbs {
 
 impl Maps {
     pub(super) fn validate(&self) -> Result<()> {
-        if [self.fascia, self.deep, self.superficial]
+        if [self.fascia, self.deep, self.superficial, self.lateral_hip]
             .into_iter()
             .any(|x| !(0.0..=1.).contains(&x))
             || [self.fingertips, self.palm, self.heel, self.breast]
@@ -273,6 +278,24 @@ impl Tissues {
             };
             fascia.push(1. + self.maps.fascia * (f - 1.));
             if adipose {
+                // Bias the existing allocation before diffusion and the
+                // body-fat volume solve. Follow the pelvis above the joint
+                // and the proximal femur below it, including during flexion.
+                if self.maps.lateral_hip > 0. && matches!(g.region, Region::Pelvis | Region::Thigh)
+                {
+                    let local = pelvis.transform_point3(p);
+                    let half = l.thigh.root.x.abs();
+                    let (t, radial) = l.thigh.at(p);
+                    let sign = l.thigh.root.x.signum();
+                    let outer_crest = smooth((local.x.abs() - half * 0.85) / (half * 0.65));
+                    let outer_thigh = smooth(sign * radial.x / (half * 0.66));
+                    let crest = smooth((local.y - hip - 0.008) / 0.055);
+                    let trochanter =
+                        smooth((hip + 0.032 - local.y) / 0.065) * (1. - smooth((t - 0.14) / 0.30));
+                    g.weight *= 1.
+                        + self.maps.lateral_hip
+                            * (0.48 * outer_thigh * trochanter - 0.46 * outer_crest * crest);
+                }
                 let extra = if g.region == Region::Breast {
                     self.maps.breast
                 } else {

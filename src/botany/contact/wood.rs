@@ -218,12 +218,14 @@ impl Forest {
                     (motion.at(j, span.a), motion.at(j + 1, span.b))
                 });
                 // The controller's box encloses empty space between limbs.
-                // Only release that space once the shaft actually yielded
+                // Only release that space when the shaft is flexible
                 // and clears every part of the articulated body.
                 let a = point(a);
                 let b = point(b);
-                if let Some(base) = pose
-                    && motion.displaced(base + span.joint, scale)
+                if pose.is_some()
+                    && span.compliance * body.strength * tree.profile.wood_flex * PUSH_NEWTONS
+                        / scale
+                        > radius + 0.04
                     && body.clear(a, b, radius)
                 {
                     motion.yielding += 1;
@@ -313,34 +315,30 @@ impl Body {
             Shape::Box { .. } => false,
             Shape::Capsule { a: c, b: d, radius } => {
                 separation(a, b, center + c, center + d).1.length_squared()
-                    > (r + radius + 0.015).powi(2)
+                    > (r + radius + 0.005).powi(2)
             }
         })
     }
 
-    fn load(&self, a: Vec3, b: Vec3, r: f32, side: Vec3) -> (f32, Vec3) {
+    fn load(&self, a: Vec3, b: Vec3, r: f32) -> (f32, Vec3) {
         let forward = self.velocity.normalize_or_zero();
         let center = self.center + self.velocity * crate::model::FIXED_DT;
         let axis = (b - a).normalize_or_zero();
         let transverse = |v: Vec3| v - axis * axis.dot(v);
-        let held = transverse(side).normalize_or_zero();
+
         let mut best = (0., Vec3::ZERO);
         let mut press = |t: f32, delta: Vec3, reach: f32, skin: f32| {
             let gap = delta.length() - reach;
             if gap >= skin {
                 return;
             }
-            // Once caught, keep the branch on its side of the body until
-            // the unloaded shaft clears. An axial approach bends sideways.
             let lateral = transverse(delta);
             let mut normal = if lateral.length_squared() > 1e-8 {
                 lateral.normalize()
             } else {
                 Vec3::ZERO
             };
-            if held != Vec3::ZERO {
-                normal = held;
-            } else if normal == Vec3::ZERO {
+            if normal == Vec3::ZERO {
                 normal = if transverse(forward).length_squared() > 0.01 {
                     transverse(forward).normalize()
                 } else if axis.y.abs() < 0.95 {
@@ -349,27 +347,26 @@ impl Body {
                     axis.any_orthonormal_vector()
                 };
             }
-            let depth = (reach + skin - normal.dot(delta)).max(0.);
-            let fade = ((skin - gap) / skin).clamp(0., 1.);
-            let push = normal * depth * fade;
+            let push = normal * (skin - gap);
             if push.length_squared() > best.1.length_squared() {
                 best = (t, push);
             }
         };
-        // Preload at the controller skin even when the sweep has already
-        // stopped motion. Use box support in the normal direction.
-        let up = Vec3::Y * self.half.y;
-        let (t, delta) = separation(a, b, center - up, center + up);
-        let n = delta.normalize_or_zero();
-        let support = n.x.abs() * self.half.x + n.z.abs() * self.half.z;
-        let relative = a.lerp(b, t) - center;
-        if (relative.abs() - self.half).max_element() < r + 0.09 {
-            press(t, delta, support + r, 0.09);
+        // Never load both a proxy box and the articulated silhouette.
+        // Stiff wood can stop the controller before the skin reaches it.
+        if self.shapes.iter().any(|p| matches!(p, Shape::Box { .. })) {
+            let up = Vec3::Y * self.half.y;
+            let (t, delta) = separation(a, b, center - up, center + up);
+            let n = delta.normalize_or_zero();
+            let support = n.x.abs() * self.half.x + n.z.abs() * self.half.z;
+            if ((a.lerp(b, t) - center).abs() - self.half).max_element() < r + 0.04 {
+                press(t, delta, support + r, 0.04);
+            }
         }
         for part in &self.shapes {
             if let Shape::Capsule { a: c, b: d, radius } = *part {
                 let (t, delta) = separation(a, b, center + c, center + d);
-                press(t, delta, r + radius, 0.055);
+                press(t, delta, r + radius, 0.035);
             }
         }
         best

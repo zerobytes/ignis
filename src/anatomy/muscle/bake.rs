@@ -192,6 +192,7 @@ impl CommandKind for Tool {
         {
             return Err(invalid("Unknown or excluded section bundle"));
         }
+        body.fit_arm_bellies(&mut atlas, settings);
         for bundle in &mut atlas {
             bundle.customize(settings, &input.recipe);
         }

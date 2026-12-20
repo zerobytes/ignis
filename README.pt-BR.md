@@ -5,8 +5,8 @@
   <p><a href="README.md">English</a> · <a href="docs/features.md">Recursos</a> · <a href="https://ignis.web.app/">Site</a> · <a href="docs/quickstart.md">Começar</a> · <a href="docs/status.md">Estado atual</a> · <a href="https://github.com/zerobytes/ignis/discussions">Comunidade</a></p>
 </div>
 
-![Ignis Horizon: vale com florestas cercado por cadeias de montanhas](docs/media/horizon.webp)
-***Ignis Horizon.** Vales, florestas e montanhas renderizados pela engine nativa. Captura selecionada pelo criador para o site.*
+![Neve entre os pinheiros da Aurora, com a grama emergindo da encosta](https://github.com/zerobytes/ignis/releases/download/v0.3.0/03-Snow.jpg)
+**Aurora dos Pinheiros** · Uma encosta, três condições de tempo. A Ignis renderizou as três imagens com a câmera na mesma posição.
 
 Ignis é uma **engine 3D com código disponível em Rust, com autoria via Model Context
 Protocol (MCP) e editor visual nativo**. Humanos e agentes usam a mesma API de
@@ -15,27 +15,31 @@ comandos para editar, executar, inspecionar e pedir capturas reais da cena.
 O núcleo funciona **offline**, sem conta, chave de API ou modelo de IA.
 Você conecta seu próprio cliente MCP quando quiser trabalhar com um agente.
 
-## Ignis 0.2.0
+<table>
+  <tr>
+    <td width="50%"><img src="https://github.com/zerobytes/ignis/releases/download/v0.3.0/01-Sun.jpg" alt="Sol e brisa na encosta"></td>
+    <td width="50%"><img src="https://github.com/zerobytes/ignis/releases/download/v0.3.0/02-Rain.jpg" alt="Chuva e vento forte entre os pinheiros"></td>
+  </tr>
+  <tr><td>Sol e brisa na encosta</td><td>Chuva e vento forte entre os pinheiros</td></tr>
+</table>
 
-Em um projeto compatível, abra o [painel ao vivo](docs/live-controls.md) com
-**F6** durante o jogo. O painel, o gameplay e o MCP compartilham os comandos,
-o relógio da simulação e o campo de vento.
+## Ignis 0.3.0
 
-- [Chuva e neve](docs/weather.md) acompanham o vento e a temperatura local.
-  Ajuste luz e umidade, inspecione folhas molhadas e compare poças visuais
-  com o escoamento experimental de água em uma área móvel.
-- O [contato com a vegetação](docs/plant-contact.md) separa a força exercida
-  pelo jogador da resposta da grama, dos galhos e da madeira sólida.
-- Os estudos opcionais de [anatomia](docs/anatomy-muscles.md) e
-  [materiais deformáveis](docs/deformable-materials.md) permitem medir a
-  resposta a cargas e publicar animações.
-- [Personagens persistentes](docs/multiplayer-characters.md) vinculam contas
-  a jogadores definidos pelo servidor em sessões QUIC autenticadas.
-- O [Ignis Guide](docs/guide.md) ajuda o agente a descobrir recursos e consultar
-  os comandos da versão em execução. Experimente `guide.discover` com
-  `{"query":"chuva folhas molhadas"}`.
+A [neve](docs/weather.md#snow-on-planetary-surfaces) se acumula no solo e
+nas copas. Os galhos ganham relevo e projetam sombras correspondentes.
+Só a parte da grama acima da neve se curva com o vento e o contato.
+Quando a superfície aquece, o degelo alimenta a água no solo.
 
-[Notas da versão e orientações para atualizar](docs/releases/0.2.0.md)
+No [painel ao vivo](docs/live-controls.md) (**F6**), ajuste o movimento dos
+flocos, a densidade da camada e o degelo. O [Ignis Guide](docs/guide.md)
+separa a aparência dos flocos em `weather.snow` do acúmulo em `surface.snow`.
+Experimente `guide.discover` com `{"query":"neve acumulada na grama"}`.
+
+A versão também melhora o [contato do jogador com galhos](docs/plant-contact.md)
+e traz novos controles para [braços](docs/anatomy-muscles.md) e
+[quadris](docs/anatomy-tissues.md) nos modelos anatômicos.
+
+[Notas da versão](docs/releases/0.3.0.md) · [Origem das imagens](docs/media/README.md)
 
 ## O que você pode construir
 
@@ -59,7 +63,7 @@ O código público reúne os sistemas abaixo.
 | **[Neblina, vapor e fumaça](docs/mist.md)** | Bancos de neblina com luz e sombras, plumas ao vento, gás pesado junto ao solo, esteiras de corpos e eventos de contato. |
 | **[Ignis Director](docs/director.md)** | Filme uma cena pausada com múltiplas câmeras, trajetórias, iluminação e cortes. Exporte quadros PNG ou vídeo H.264 sem áudio pelo editor ou MCP. |
 | **[Animação e áudio](docs/features.md#animation-and-audio)** | Rigs/clipes, retarget, IK visual e root motion opcional; mixagem PCM espacial, eventos e saída opcional em dispositivo. |
-| **[Multiplayer e runtime de atores](docs/features.md#multiplayer-and-actor-runtime)** | Sessões QUIC/TLS autoritativas opcionais, controles escopados, réplica/reconexão e ensaios documentados de 1.000 jogadores locais/loopback. |
+| **[Multiplayer e runtime de atores](docs/features.md#multiplayer-and-actor-runtime)** | [Personagens persistentes](docs/multiplayer-characters.md), sessões QUIC/TLS autoritativas opcionais, controles escopados, réplica/reconexão e ensaios documentados de 1.000 jogadores locais/loopback. |
 | **[Editor, MCP e persistência](docs/features.md#editor-mcp-and-persistence)** | Projetos, áreas de trabalho, navegador de arquivos, comandos tipados, undo/redo, capturas reais, comparação de imagens, replay, checkpoints e saves portáteis. |
 
 O **[guia completo de recursos, em inglês](docs/features.md)** detalha as
@@ -114,16 +118,6 @@ Os [exemplos e links por área estão no README principal](README.md#explore-the
 Para consultar os requisitos de uma sessão, chame `guide.compatibility` com
 `{"id":"weather.precipitation"}`. O estado `unknown` indica que o guia ainda
 não verifica automaticamente aquele requisito.
-
-## Capturas da engine
-
-<table>
-  <tr>
-    <td><img src="docs/media/sunset.webp" alt="Silhuetas de montanhas e camadas atmosféricas ao pôr do sol na Ignis" width="600" height="388"></td>
-    <td><img src="docs/media/cottage.webp" alt="Estudo de arquitetura nativa: casa detalhada renderizada na Ignis" width="600" height="400"></td>
-  </tr>
-  <tr><td>Silhuetas de montanhas e camadas atmosféricas. Captura nativa.</td><td>Estudo de arquitetura. Captura nativa da Ignis.</td></tr>
-</table>
 
 ## Participe e acompanhe
 

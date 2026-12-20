@@ -20,8 +20,11 @@ dissection and envelope modes retain their separate animation paths.
 
 For the standard adult studies, pair each physique with the tissue preset
 of the same name. `male_standard` starts at 20% with balanced deposition.
-`female_standard` starts at 24% with gluteofemoral deposition and a
-paired chest support. These are editable examples. The compiler does
+`female_standard` starts at 24% and `high_elf` at 21%. Both use
+gluteofemoral deposition and paired chest supports. Copy the desired
+`physiques` entry, remove `envelope` and set `tissues` to the corresponding
+entry from `tissue_presets`. The ear extension belongs to the envelope
+only. These are editable examples. The compiler does
 not infer tissue choices from a name, skeleton, sex or pelvic setting.
 
 For example, the following object can replace the entire `tissues` value
@@ -31,15 +34,16 @@ on either physique.
 {
   "body_fat_percent": 24,
   "distribution": "gluteofemoral",
-  "bust": {"projection_mm": 42, "breadth": 1, "drop_mm": 14},
+  "bust": {"projection_mm": 47, "breadth": 1.05, "drop_mm": 16},
   "maps": {
     "fascia": 1, "deep": 1, "superficial": 1,
-    "fingertips": 1, "palm": 1, "heel": 1, "breast": 1
+    "fingertips": 1, "palm": 1, "heel": 1, "breast": 1, "lateral_hip": 0.74
   }
 }
 ```
 
-Each map control defaults to 1. The compiler reports resolved controls
+`lateral_hip` defaults to 0. All other map controls default to 1.
+The compiler reports resolved controls
 under `tissues.settings.maps`. Rebuilding older tissue recipes uses
 the new regional profiles. Existing baked assets stay unchanged.
 
@@ -50,6 +54,7 @@ the new regional profiles. Existing baked assets stay unchanged.
 | `superficial` | 0–1 | Tunes a separate outer profile, including posterior upper arms, medial thighs and plantar surfaces. |
 | `palm`, `fingertips`, `heel` | 0–2 | Scale local superficial preferences around the carpus, distal phalanges and plantar heel. Zero removes the local preference. |
 | `breast` | 0–2 | Scales extra deep and superficial deposition on the optional chest support. |
+| `lateral_hip` | 0–1 | Favors the outside of the proximal thigh over the iliac crest in both adipose layers. The gradient follows the pelvis and femur before regional smoothing and volume allocation. |
 
 The maps follow posed segment frames. The compiler blends weights across
 nearby sources at reference radii of 9 mm for fascia, 26 mm for deep fat

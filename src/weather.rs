@@ -3,9 +3,12 @@
 use crate::model::{Result, invalid};
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
+pub mod deposit;
 mod lighting;
 mod rain;
 mod response;
+mod snow;
+pub use snow::Snowflakes;
 pub mod surface;
 pub use lighting::{Lighting, LightingReading, Palette};
 pub use rain::RainDepth;
@@ -172,6 +175,9 @@ pub(crate) fn advect(drift: &mut [f64; 2], wind: DVec3) {
 pub(crate) struct Motion {
     pub wind: DVec3,
     pub drift: [f64; 2],
+    pub wind_travel: [f64; 2],
+    /// A planet samples one phase fraction. Earthwork samples per column.
+    pub uniform_snow: Option<f64>,
     pub altitude: f64,
 }
 
@@ -216,88 +222,91 @@ pub(crate) fn draw(
         seed ^= seed << 5;
         seed as f64 / 4294967296.
     };
-    let wrap = |v: f64, centre: f64, span: f64| centre + (v - centre).rem_euclid(span) - span * 0.5;
+    let flight = snow::Flight::new(
+        lighting.settings.snowflakes,
+        motion,
+        camera,
+        t,
+        dt,
+        colors.snow,
+    );
     let dx = motion.drift[0] + dt * wind.x;
     let dz = motion.drift[1] + dt * wind.z;
     for i in 0..count {
         // Preserve the original five draws per slot, including the snow phase.
         let (u, v, p, phase, r) = (random(), random(), random(), random(), random());
-        let x = wrap(u * 32. + dx, eye.x, 32.);
-        let z = wrap(v * 32. + dz, eye.z, 32.);
-        let (pos, speed, alpha, blur) = if let Some((true, clip)) = surface(x, z, p) {
-            let speed = 1.1 + 0.8 * r;
-            let y = wrap(phase * 24. - t * speed - motion.altitude, eye.y, 24.);
-            if clip.is_some_and(|height| y <= height) {
+        let stratum = f64::from(i.wrapping_mul(0x9e3779b9)) / 4294967296.;
+        if motion.uniform_snow.is_none_or(|fraction| p < fraction) {
+            if let Some(flake) = flight.flake(DVec3::new(u, phase, v), r as f32, stratum, slot) {
+                let [x, y, z] = flake.position.map(f64::from);
+                if let Some((true, clip)) = surface(x, z, p) {
+                    let blocked = contacts
+                        .and_then(|field| field.at(DVec3::new(x, y, z)))
+                        .is_some_and(|site| {
+                            y <= site.ground_y
+                                || (u > f64::from(site.exposure) && y <= site.canopy_y)
+                        });
+                    if !blocked && clip.is_none_or(|height| y > height) {
+                        frame.samples.push(flake);
+                    }
+                    continue;
+                }
+            }
+            if motion.uniform_snow.is_some() {
                 continue;
             }
-            let pos = DVec3::new(x, y, z);
-            let distance = pos.distance(eye);
-            let fade = ((16. - distance) * 0.25).clamp(0., 1.) as f32
-                * ((distance - 0.25) * 2.).clamp(0., 1.) as f32;
-            (pos, speed, 0.86 * fade, None)
-        } else {
-            // Stable assignment across changes in intensity and particle budget.
-            let stratum = f64::from(i.wrapping_mul(0x9e3779b9)) / 4294967296.;
-            let volume = &volumes[usize::from(stratum >= f64::from(depth.focus_share))];
-            let speed = 7. + 2. * r;
-            let (pos, seam) = volume.position(
-                DVec3::new(u, phase, v),
-                DVec3::new(dx, -t * speed - motion.altitude, dz),
-            );
-            let (opacity, blur) = depth.appearance(pos.distance(eye) as f32);
-            if opacity <= 0. {
-                continue;
-            }
-            // A local site's precipitation footprint and water height must be
-            // evaluated at the actual rain position, never the snow candidate.
-            let Some((false, clip)) = surface(pos.x, pos.z, p) else {
-                continue;
-            };
-            if clip.is_some_and(|height| pos.y <= height) {
-                continue;
-            }
-            if let Some(receiver) = contacts
-                && surface::strike(
-                    receiver,
-                    surface::RainImpact {
-                        point: pos,
-                        velocity: DVec3::new(wind.x, -speed, wind.z),
-                        seed: u,
-                        phase: r,
-                        strength: w.surfaces.impacts * seam * (opacity / 0.38).min(1.),
-                        slot,
-                        tint: colors.rain,
-                    },
-                    frame,
-                )
-            {
-                continue;
-            }
-            (pos, speed, opacity * seam, Some(blur))
+        }
+        // Rain keeps its original samples, distribution and impact response.
+        let volume = &volumes[usize::from(stratum >= f64::from(depth.focus_share))];
+        let speed = 7. + 2. * r;
+        let (pos, seam) = volume.position(
+            DVec3::new(u, phase, v),
+            DVec3::new(dx, -t * speed - motion.altitude, dz),
+        );
+        let (opacity, blur) = depth.appearance(pos.distance(eye) as f32);
+        if opacity <= 0. {
+            continue;
+        }
+        // A local site's precipitation footprint and water height must be
+        // evaluated at the actual rain position, never the snow candidate.
+        let Some((false, clip)) = surface(pos.x, pos.z, p) else {
+            continue;
         };
+        if clip.is_some_and(|height| pos.y <= height) {
+            continue;
+        }
+        if let Some(receiver) = contacts
+            && surface::strike(
+                receiver,
+                surface::RainImpact {
+                    point: pos,
+                    velocity: DVec3::new(wind.x, -speed, wind.z),
+                    seed: u,
+                    phase: r,
+                    strength: w.surfaces.impacts * seam * (opacity / 0.38).min(1.),
+                    slot,
+                    tint: colors.rain,
+                },
+                frame,
+            )
+        {
+            continue;
+        }
+        let alpha = opacity * seam;
         if alpha <= 0. {
             continue;
         }
-        let solid = blur.is_none();
-        let blur = blur.unwrap_or_default();
         frame.samples.push(crate::particles::Sample {
             position: pos.as_vec3().to_array(),
             velocity: [wind.x as f32, -speed as f32, wind.z as f32],
-            color: if solid {
-                glam::Vec3::from(colors.snow).extend(alpha).to_array()
-            } else {
-                glam::Vec3::from(colors.rain).extend(alpha).to_array()
-            },
-            size: if solid {
-                0.032 + 0.033 * r as f32
-            } else {
-                0.17 + 0.1 * r as f32
-            },
+            color: glam::Vec3::from(colors.rain).extend(alpha).to_array(),
+            size: 0.17 + 0.1 * r as f32,
             angle: 0.,
-            aspect: if solid { 1. } else { 0.045 + blur * 0.22 },
-            softness: if solid { 0.64 } else { blur },
-            align_velocity: !solid,
-            rain_streak: !solid,
+            aspect: 0.045 + blur * 0.22,
+            softness: blur,
+            align_velocity: true,
+            rain_streak: true,
+            snowflake: false,
             age: phase as f32,
             material: slot,
         });

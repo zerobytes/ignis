@@ -48,7 +48,7 @@ At 94% humidity the default adds approximately 0.3% loss at 10 m, 2.8% at
 Humidity alone never deposits liquid. Local water accounting and the
 Earthwork document remain specific to the site below.
 
-## Rain receivers
+## Precipitation receivers
 
 Surface projects use `visual_precipitation.surfaces`. The gameplay equivalent
 is `settings.event.surfaces` in `set_planet_precipitation`. Read the current
@@ -97,12 +97,12 @@ The dielectric highlight broadens with roughness and unresolved normal
 variation. The sky term increases at grazing angles. Use `sheen` for its
 strength, `roughness` for highlight spread and `darkening` for diffuse colour.
 
-The surface adapter samples liquid rate every six ticks. It uses local air
+The surface adapter samples precipitation every six ticks. It uses local air
 temperature, humidity and wind for drying. A running event starting at zero
 includes `pre_rain_s` at first integration so that a scene can open already
-wet. Set this to zero to start dry. Turning off precipitation leaves the film
+wet or snow-covered. Set this to zero to start dry. Turning off precipitation leaves the film
 to dry. Disabling the surface feature hides it and suspends integration.
-Only the configuration persists. Runtime wetness is session state.
+Only the configuration persists. Planetary wetness and snow are session state.
 
 The planet tracks a moving 32 × 32 grid at 0.75 m spacing. It samples
 terrain triangles and projects crown coverage from generated plant data.
@@ -160,8 +160,8 @@ Capture metadata reports rebounding samples in `adapter.particles.rain_impacts`.
 ```
 
 For a paused comparison, `Engine::prime_surface_wetness(seconds)` replaces
-the film using 0–86,400 seconds at the current conditions. It does not
-advance gameplay. Use zero to clear it.
+the water and snow stores using 0–86,400 seconds at the current conditions.
+Gameplay time stays fixed. Zero clears both stores.
 
 ```json
 {"op":"prime_surface_wetness","seconds":300}
@@ -225,9 +225,155 @@ The five relative opacities default to 10%, 40%, 85%, 100% and 40% at
 1, 3, 6, 12 and 20 m. The first four distances scale with focus and
 the fifth is two thirds of range. Opacity falls to zero at the range
 limit. The shader spreads nearby streaks with a Gaussian profile and
-reduces their peak intensity. This affects only rain. Snow retains its
-previous spatial distribution and shading. The effect uses a configurable
-distance, independent of scene depth of field and camera autofocus.
+reduces their peak intensity. Rain and snow have separate focus controls,
+independent of scene depth of field and camera autofocus.
+
+### Falling snow
+
+Use the shared `weather_lighting.snowflakes` settings to tune the appearance
+of airborne snow. In the Guide, look up `weather.snow`. For a live change,
+copy `weather_lighting.settings` from `inspect_weather_lighting`, edit the following member and
+send the complete settings back with `set_weather_lighting`.
+
+```json
+{
+  "snowflakes": {
+    "diameter_mm": [11, 39],
+    "size_bias": 2,
+    "terminal_m_s": [0.55, 1.65],
+    "wind_response": 0.76,
+    "flutter_m": 0.18,
+    "tumble_turns_s": 0.65,
+    "orientation_spread": 1,
+    "focus_m": 7,
+    "near_blur": 0.85,
+    "opacity": 0.91
+  }
+}
+```
+
+Diameters (1–80 mm) and fall speeds (0.05–6 m/s) are ordered pairs. A
+uniform rank mapped through `size_bias` (0.25–5) controls apparent size.
+Values above 1 favour small flakes. Larger flakes fall faster and drift
+less. `wind_response` scales horizontal wind transport from 0 to 1.
+`flutter_m` sets the maximum lateral oscillation (0–1 m). Initial orientation
+spread (0–1) and maximum spin (0–4 turns/s) control tumbling.
+
+The camera selects periodic copies in two world-aligned volumes. About 67%
+of candidates occupy the denser volume. `focus_m` (3–20 m) scales both.
+Motion uses integrated wind travel separately from the planet's moving
+origin. The shader filters an irregular cluster into soft specks at a
+distance and limits motion stretch under high winds. `near_blur` and
+`opacity` range from 0 to 1. The two phases share the particle cap and
+draw pass. A change to focus or flight parameters may reposition samples.
+
+Flakes below sampled ground or intercepted by projected crowns are clipped.
+The particle budget, focus and camera have no effect on the amount deposited.
+
+### Snow on planetary surfaces
+
+In **Clima → Superfícies e poças → Neve acumulada e degelo**, adjust the
+same `settings.event.surfaces.snow` fields used by gameplay and MCP.
+The following defaults also apply to older projects.
+
+```json
+{
+  "density_kg_m3": 100,
+  "melt_mm_h_per_c": 1,
+  "surface_offset_c": 0,
+  "canopy_capacity_mm": 3,
+  "branch_relief_mm": 60,
+  "full_cover_mm": 20
+}
+```
+
+The rolling 24 × 24 m patch and local Earthwork sites use the same conversion
+between liquid equivalent and thickness and the same temperature-driven melt
+calculation. Each receiver owns its stores. At 24 mm/h with fully solid
+precipitation, 300 s supplies 2 mm of water equivalent or 20 mm of snow at
+100 kg/m³. Changing density (20–917 kg/m³) preserves the mass.
+`full_cover_mm` (1–1000) controls the visible coverage of a level surface.
+Ground storage has no thickness cap. Only liquid precipitation and thaw
+enter the film. Stopping the storm in freezing conditions leaves the snow
+in place. The event schedule still limits the duration of new snowfall.
+Snow uses the weather palette, the receiving material's existing rain
+classification, surface orientation and crown exposure. Use the soil or
+stone profile for other exposed objects. Grass and stones sample the ground
+layer. Leaves and branches sample the canopy layer. Materials set to
+`off` remain unchanged.
+
+Projected crowns intercept the configured fraction of incoming snow up to
+`canopy_capacity_mm` (0–100 mm of water equivalent per unit effective
+cover). Excess falls to the ground. Surface temperature equals local air
+temperature plus `surface_offset_c` (−100 to 100 °C). Each degree above
+zero melts up to `melt_mm_h_per_c` (0–100) per hour even after precipitation
+stops. Both stores share that budget. Melt reaches the soil film once,
+bypassing crown interception. Overflow uses the selected puddle model.
+Disabling the surface feature suspends the stores. Disabling precipitation
+alone lets existing snow thaw.
+
+Use `inspect_surface_wetness` at a local point to read `snow_swe_mm` on the
+ground, `canopy_swe_mm` above it and ground `snow_depth_m`. The reading
+`canopy_snow_depth_m` spreads retained snow over the covered fraction of
+that cell and returns zero in an opening. For example, a full crown at
+76% interception, 3 mm capacity and 100 kg/m³ holds up to 22.8 mm of snow.
+`snow_balance` reports litres of water equivalent for the last step over
+valid cells. The residual equals initial plus snowfall minus final ground,
+canopy and melt. The balance ends at transfer to the film. Recentring
+precedes that step. The overlap retains both stores and new cells estimate
+them from the precipitation history and projected cover.
+`prime_surface_wetness` replaces both snow and water history with an
+exposure at current conditions. Zero seconds clears both.
+
+### Snow on branches
+
+Generated wood uses the same canopy history as foliage. In the current
+uniform weather field, interception, capacity and thaw scale with projected
+cover. Dividing by that area gives the same depth as the full crown column.
+The renderer sends that depth and local up once per frame. Detailed branch
+vertices raise the upper surface after wind and contact, with less relief
+on steep sides and inside the crown. The shadow uses the same displacement.
+Needles and distant plant images retain material coverage only.
+
+Use **Relevo máximo nos galhos** (`branch_relief_mm`, 0–100 mm) to limit
+the silhouette change. Zero keeps colour coverage. Changing this limit
+preserves the water balance. To change actual retention, edit interception
+and `canopy_capacity_mm`. The deposit shares the projected crown inventory
+across branches. It adds no separate collision shape or mechanical load.
+
+### Grass emerging through snow
+
+Colour coverage and burial are separate. The grass renderer samples snow
+thickness in metres at each planted root, using the same rolling patch and
+open-air estimate as the ground. A 20 mm layer may cover the soil in white
+while most of a tall blade still projects above it. The surface stays at
+the original terrain elevation. The shader treats the point where a blade
+emerges from the snow as its support. Wind, gusts and contact bend only
+the exposed length. For height `y` above the planted root and local depth
+`d`, the free height is `h = max(y − d, 0)`. Lateral bending scales with
+`h²`, so both displacement and slope reach zero at the support. Contact
+probes shorten with the exposed blade and body exclusion uses the final
+rendered height. As snow melts the free length grows again, preserving
+the original planting identities. The grass height used for rain impacts
+also decreases with burial.
+
+The renderer compares depth with the generated height of each blade or
+stalk including tuft gain and template peaks. GPU compaction can drop
+covered organs before drawing. Shadows and direct drawing use the same
+height bound. When the shallowest depth exceeds the tallest possible
+organ, the renderer retains its buffers and skips block selection, grass
+drawing and grass shadows. Capture metadata exposes
+`adapter.planet_grass.buried_by_snow`, `draws` and `shadow_blocks`.
+
+Use **Aplicar precipitação anterior** for an accelerated preview. At
+24 mm/h of solid precipitation and 100 kg/m³, 12,000 seconds give 0.8 m
+in the open. The preview replaces the previous stores. To observe thaw
+instead, disable precipitation and raise the surface temperature.
+
+There are no new collision shapes, individual branch loads, footprints,
+roof occlusion or global snow saves.
+Outside the patch the renderer uses reference ground and crown coverage.
+Local Earthwork sites retain their own checkpointed inventory described below.
 
 ### Authoring and runtime controls
 

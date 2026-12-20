@@ -1,5 +1,8 @@
 struct FieldVertex { p: vec4<f32>, n: vec4<f32> };
-struct FieldParams {metric:vec4<f32>,grid:vec4<u32>,color:vec4<f32>,levels:array<vec4<u32>,6>,profile:array<vec4<f32>,2>,transform:mat4x4<f32>,domain:vec4<u32>,shape:array<vec4<f32>,2>,gradient:vec4<f32>,wind:vec4<u32>,exclusion:vec4<u32>,clumps:array<vec4<f32>,3>,blade_light:vec4<f32>,waves:array<vec4<f32>,2>,contact:array<vec4<f32>,25>};
+struct FieldSnow {
+    axis_x:vec4<f32>, axis_z:vec4<f32>, metric:vec4<f32>, depth:array<vec4<f32>,256>
+};
+struct FieldParams {metric:vec4<f32>,grid:vec4<u32>,color:vec4<f32>,levels:array<vec4<u32>,6>,profile:array<vec4<f32>,2>,transform:mat4x4<f32>,domain:vec4<u32>,shape:array<vec4<f32>,2>,gradient:vec4<f32>,wind:vec4<u32>,exclusion:vec4<u32>,clumps:array<vec4<f32>,3>,blade_light:vec4<f32>,waves:array<vec4<f32>,2>,contact:array<vec4<f32>,25>,peak:vec4<f32>,snow:FieldSnow};
 struct BladeVertex {root:vec4<f32>,center:vec4<f32>};
 @group(1) @binding(0) var<storage,read> field_heights:array<f32>;
 @group(1) @binding(1) var<storage,read> field_vertices:array<FieldVertex>;
@@ -94,6 +97,34 @@ fn excluded_organ(cell:vec2<i32>,organ:u32)->bool {
     }
     return false;
 }
+// Both the compact selection and the vertex path query the same rooted
+// position, before bending. Thickness in metres is independent of albedo.
+fn field_snow_cell(p:vec2<u32>)->f32 {
+    return field.snow.depth[p.y*8u+p.x/4u][p.x%4u];
+}
+fn field_snow_depth(base:vec3<f32>)->f32 {
+    let m=field.snow.metric;
+    let q=vec4<f32>(base,1.);
+    let uv=vec2<f32>(dot(q,field.snow.axis_x),dot(q,field.snow.axis_z))/m.z-0.5;
+    let half_side=(m.w-1.)*0.5;
+    let edge=half_side-max(abs(uv.x-half_side),abs(uv.y-half_side));
+    if edge<=0. {return m.x;}
+    let i=vec2<u32>(floor(uv));
+    let t=fract(uv);
+    let a=mix(field_snow_cell(i),field_snow_cell(i+vec2<u32>(1,0)),t.x);
+    let b=mix(field_snow_cell(i+vec2<u32>(0,1)),field_snow_cell(i+vec2<u32>(1,1)),t.x);
+    return mix(m.x,mix(a,b,t.y),smoothstep(0.,3.,edge));
+}
+fn field_organ_height(h2:u32,stalk:bool,tuft_id:u32)->f32 {
+    let t=f32(field_hash(h2^0xa341316cu)&65535u)/65536.0;
+    let limits=select(field.shape[0].xy,field.shape[0].zw,stalk);
+    var h=mix(limits.x,limits.y,t);
+    if field.clumps[1].w>0.0 {h*=mix(field.clumps[0].y,field.clumps[0].z,f32(field_hash(tuft_id^0x51ed27u)&65535u)/65536.0);}
+    return h;
+}
+fn field_buried(depth:f32,h:f32,stalk:bool)->bool {
+    return depth>=h*select(field.peak.x,field.peak.y,stalk)+0.0001;
+}
 fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
     let level=field.levels[block.w];let side=field.grid.z;let count=side/level.z;
     let plant=vertex/level.y;let lx=plant%count*level.z;let lz=plant/count*level.z;
@@ -108,6 +139,8 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
     var color=field.color.xyz*(0.82+f32(h&255u)/255.0*0.30);
     var hidden=root.y < -900000.0;
     var excluded=false;var wave_crest=0.0;
+    var burial=0.;
+    var free_height=0.;
     var constrain=false;
     var anchor=vec3<f32>(0.);
     if field.grid.w>0u {
@@ -152,11 +185,21 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
         if field.domain.y>0u {width=1.0;}
         var p=(aux.center.xyz-aux.root.xyz)+(v.p.xyz-aux.center.xyz)*width;
         if field.domain.y>0u {
-            let t=f32(field_hash(h2^0xa341316cu)&65535u)/65536.0;
             let stalk=u32(aux.root.w)==field.domain.z;
-            let limits=select(field.shape[0].xy,field.shape[0].zw,stalk);
-            p.y*=mix(limits.x,limits.y,t)/aux.center.w;
-            if tufted {p.y*=mix(field.clumps[0].y,field.clumps[0].z,f32(field_hash(tuft_id^0x51ed27u)&65535u)/65536.0);}
+            let organ_height=field_organ_height(h2,stalk,tuft_id);
+            if field.snow.metric.x>0. {
+                burial=field_snow_depth(world_base);
+                free_height=max(organ_height-burial,0.);
+                if field_buried(burial,organ_height,stalk) {
+                    // Fallback, non-compacted and shadow paths skip all wind,
+                    // contact and colour work for this hidden organ.
+                    var buried:VertexOut;
+                    buried.clip=vec4<f32>(2.,2.,2.,1.);
+                    buried.world=vec3<f32>(0.,-1000000.,0.);
+                    return buried;
+                }
+            }
+            p.y*=organ_height/aux.center.w;
             if stalk && f32(field_hash(h2^0xc8013ea4u)&65535u)/65536.0>=field.shape[1].z {excluded=true;}
             let fade=smoothstep(field.shape[1].x,field.shape[1].y,distance(world_base,globals.view_position.xyz));
             if f32(field_hash(h2^0xad90777du)&65535u)/65536.0<fade {hidden=true;}
@@ -179,8 +222,11 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
             position+=vec3<f32>(out_dir.x*k,-0.35*k*k/max(h,0.05),out_dir.y*k);
         }
         let touch=globals.contact[1].x>0.0 && field.domain.y>0u && all(abs(world_base)<vec3<f32>(2.5));
-        if (field.wind.z>0u || touch) && !hidden && !excluded {
-            var bend=vec2<f32>(0.0);let h=max(position.y-base.y,0.0);
+        // The static tuft shape crosses the snow at its undisturbed position.
+        // Only the length above this support contributes to wind or contact.
+        let h=max(position.y-base.y-burial,0.0);
+        if (field.wind.z>0u || touch) && !hidden && !excluded && (burial==0. || h>0.) {
+            var bend=vec2<f32>(0.0);
             if field.wind.z>0u {
                 bend=field_bend(world_base);
                 if field.waves[1].y>0.0 || field.waves[1].z>0.0 {
@@ -190,7 +236,7 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
                     let phase=f32(h2&1023u)/1023.0*6.2831853;
                     let flutter=field.waves[1].z*(0.4+crest)*sin(field.waves[0].w*(7.0+f32((h2>>10u)&7u))+phase)*h;
                     bend+=vec2<f32>(-field.waves[0].y,field.waves[0].x)*flutter;
-                    wave_crest=crest;
+                    wave_crest=crest*select(1.,smoothstep(0.,0.15,h),burial>0.);
                 }
             }
             var pressed=0.0;
@@ -198,11 +244,13 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
                 let response=field.contact[min(u32(aux.root.w),24u)].xy;
                 constrain=response.x>0. && h>0.002;
                 anchor=world_base;
-                // All vertices of a blade share its load. Probe near the foot
-                // and partway up the wind-bent stem, then bend about the root.
+                // The terrain plane represents the top of the snow. Keep both
+                // contact samples within the exposed part of a short tip.
                 let rotation=mat3x3<f32>(field.transform[0].xyz,field.transform[1].xyz,field.transform[2].xyz);
-                let low=plant_contact(world_base+rotation*vec3<f32>(0.0,0.13,0.0),response.y);
-                let mid=plant_contact(world_base+rotation*vec3<f32>(0.19*bend.x,0.43,0.19*bend.y),response.y);
+                let reach=select(1.,min(1.,free_height/0.43),burial>0.);
+                let offset=0.19*reach*reach;
+                let low=plant_contact(world_base+rotation*vec3<f32>(0.0,0.13*reach,0.0),response.y);
+                let mid=plant_contact(world_base+rotation*vec3<f32>(offset*bend.x,0.43*reach,offset*bend.y),response.y);
                 let load=mix(mid,low,smoothstep(-0.06,0.06,low.w-mid.w));
                 let push=(transpose(rotation)*load.xyz).xz;
                 pressed=response.x*smoothstep(0.0,0.39,load.w);
@@ -214,10 +262,8 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
                 }
                 bend=mix(bend,direction*amplitude,pressed);
             }
-            // A cantilever: the offset grows with the square of height over
-            // the field's tallest blade, so a blade bends along one smooth
-            // curve, and the normal follows the curve's slope (2 h / H) with
-            // no crease where an old clamp used to end.
+            // Keep the same stiffness scale as snow rises. Both h²/H and
+            // its slope 2h/H vanish where the blade emerges.
             let ratio=h/max(field.shape[0].y,0.05);
             let compliance=mix(ratio,min(ratio,0.94),pressed);
             position+=vec3<f32>(bend.x*h*compliance,-0.5*dot(bend,bend)*h*compliance*compliance,bend.y*h*compliance);
@@ -249,13 +295,15 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
             color=mix(color*tone,field.clumps[2].xyz*mix(0.75,1.05,along),dry*mix(0.45,1.0,along));
         }
         // A bent crest turns the blades' lit, paler side toward the sky.
-        let lift=clamp((position.y-base.y)/max(field.shape[0].y,0.05),0.0,1.0);
+        let lift=clamp((position.y-base.y-burial)/max(field.shape[0].y,0.05),0.0,1.0);
         color*=1.0+field.waves[1].w*wave_crest*(0.4+0.6*lift);
         color=mix(color,vec3<f32>(dot(color,vec3<f32>(0.3,0.5,0.2))),field.waves[1].w*wave_crest*0.25);
     }
     if excluded {position.y=-1000000.0;hidden=true;}
     if field.domain.y>0u {
         position=(field.transform*vec4<f32>(position,1.0)).xyz;
+        // Resolve body exclusion at the height actually shown on screen.
+        if burial>0. {position-=field.transform[1].xyz*burial;}
         if constrain {position=plant_boundary(anchor,position);}
         normal=normalize((field.transform*vec4<f32>(normal,0.0)).xyz);
     }

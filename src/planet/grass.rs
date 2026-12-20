@@ -367,6 +367,7 @@ pub(crate) struct State {
 }
 #[derive(Clone)]
 pub(crate) struct Frame {
+    pub snow: Option<Arc<super::wet::SnowField>>,
     pub contact: Contact,
     pub config: Config,
     pub exclusion: Option<Arc<super::groundcover::Baked>>,
@@ -385,9 +386,16 @@ impl State {
         let half = config.half_cells() as i32;
         [p.x, p.z].map(|v| ((v / f64::from(config.spacing()) / 16.).floor() as i32) * 16 - half)
     }
-    pub fn frame(&self, current: Anchor, materials: usize, wind_response: Option<f32>) -> Frame {
+    pub fn frame(
+        &self,
+        current: Anchor,
+        materials: usize,
+        wind_response: Option<f32>,
+        snow: Option<Arc<super::wet::SnowField>>,
+    ) -> Frame {
         let q = self.anchor.rotation_to(current).as_quat();
         Frame {
+            snow,
             contact: self.contact,
             wind_response,
             config: self.config,

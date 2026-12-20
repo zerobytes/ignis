@@ -114,7 +114,16 @@ impl Gpu {
             velocity_angle: [p.velocity[0], p.velocity[1], p.velocity[2], p.angle],
             color: p.color,
             shape: [p.aspect, p.softness, f32::from(p.align_velocity), p.age],
-            material: [base + p.material, u32::from(p.rain_streak), 0, 0],
+            material: [
+                base + p.material,
+                if p.snowflake {
+                    2
+                } else {
+                    u32::from(p.rain_streak)
+                },
+                0,
+                0,
+            ],
         }));
         if !self.staging.is_empty() {
             if self.staging.len() > self.capacity {
