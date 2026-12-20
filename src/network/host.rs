@@ -1,4 +1,4 @@
-//! Synchronous world side of the optional backend. No socket, serde or await here.
+//! World admission and tick-boundary snapshots. Transport and periodic writes run off-thread.
 use super::{
     protocol::*,
     replica::Frame,
@@ -16,6 +16,7 @@ use std::{
     sync::{Arc, atomic::Ordering},
 };
 pub struct Host {
+    progress: Option<super::persistence::Runtime>,
     authority: Authority,
     backend: Backend,
     links: BTreeMap<u64, (u64, Arc<Link>)>,
@@ -68,6 +69,15 @@ impl Host {
                 }
             }
         };
+        let providers =
+            match super::persistence::Config::configured().map_err(|e| invalid(e.to_string()))? {
+                None => providers,
+                Some(config) => Some(
+                    providers
+                        .ok_or_else(|| invalid("Persistent worlds require accounts"))?
+                        .with_persistence(config),
+                ),
+            };
         Self::start(engine, address, capacity, relevance, providers)
     }
     pub fn launch_with_providers(
@@ -86,19 +96,37 @@ impl Host {
         relevance: Option<super::relevance::Relevance>,
         providers: Option<super::providers::Providers>,
     ) -> Result<Self> {
-        let mut authority = match &providers {
-            Some(p) => Authority::with_providers(engine, capacity, p)?,
-            None => Authority::new(engine, capacity)?,
+        let (progress, mut restored) = match providers.as_ref().and_then(|p| p.persistence.clone())
+        {
+            Some(config) => {
+                let (progress, mut candidate) =
+                    super::persistence::Runtime::prepare(config, engine)
+                        .map_err(|e| invalid(format!("Persistent world: {e}")))?;
+                if let Some(c) = candidate.as_mut() {
+                    engine.prepare_restored_engine(c)?;
+                }
+                (Some(progress), candidate)
+            }
+            None => (None, None),
         };
-        let content = Arc::new(super::content::Content::capture(engine, authority.world()));
+        let target = restored.as_mut().unwrap_or(engine);
+        let mut authority = match &providers {
+            Some(p) => Authority::with_providers(target, capacity, p)?,
+            None => Authority::new(target, capacity)?,
+        };
+        let content = Arc::new(super::content::Content::capture(target, authority.world()));
         let backend = match Backend::launch(providers, address, capacity, content, relevance) {
             Ok(b) => b,
             Err(e) => {
-                authority.close(engine);
+                authority.close(target);
                 return Err(invalid(e.to_string()));
             }
         };
+        if let Some(candidate) = restored {
+            *engine = candidate;
+        }
         Ok(Self {
+            progress,
             authority,
             backend,
             links: BTreeMap::new(),
@@ -130,10 +158,22 @@ impl Host {
                 continue;
             }
             let welcome = match open.request {
-                Request::Character(proof) => self
-                    .authority
-                    .join_character(engine, now, &proof)
-                    .map_err(|_| Rejection::Unavailable),
+                Request::Character(proof) => {
+                    if self.progress.as_ref().is_some_and(|p| !p.allows(&proof)) {
+                        Err(Rejection::Unavailable)
+                    } else {
+                        let result = self
+                            .authority
+                            .join_character(engine, now, &proof)
+                            .map_err(|_| Rejection::Unavailable);
+                        if result.is_ok()
+                            && let Some(p) = &mut self.progress
+                        {
+                            p.remember(&proof);
+                        }
+                        result
+                    }
+                }
                 Request::Anonymous => self
                     .authority
                     .join(engine, now)
@@ -160,10 +200,16 @@ impl Host {
         }
         for (&id, (generation, link)) in &self.links {
             if !self.authority.is_connected(id, *generation) {
+                if let Some(p) = &mut self.progress {
+                    p.request();
+                }
                 link.close();
                 continue;
             }
             if link.closed.load(Ordering::Relaxed) {
+                if let Some(p) = &mut self.progress {
+                    p.request();
+                }
                 self.authority.disconnect(engine, id, *generation, now);
                 continue;
             }
@@ -196,6 +242,14 @@ impl Host {
         self.links
             .retain(|_, (_, link)| !link.closed.load(Ordering::Relaxed));
         self.owner_sent.retain(|id, _| self.links.contains_key(id));
+        if !engine.playing
+            && let Some(p) = &mut self.progress
+        {
+            if let Err(error) = p.save(engine, false) {
+                self.close(engine);
+                return Err(error);
+            }
+        }
         Ok(())
     }
     pub fn before_tick(&mut self, engine: &mut Engine) -> Result<()> {
@@ -216,6 +270,9 @@ impl Host {
             return Err(invalid(format!(
                 "Multiplayer outcome overflow/world invalid: {reason:?}"
             )));
+        }
+        if let Some(p) = &mut self.progress {
+            p.save(engine, false)?;
         }
         let snapshot = self
             .previous
@@ -317,6 +374,45 @@ impl Host {
             "worst_tick_ms": (self.worst_tick.as_secs_f64() * 1e6).round() / 1000.,
         })
     }
+    fn progress(&mut self, engine: &Engine) -> Result<&mut super::persistence::Runtime> {
+        if self.closed || !self.authority.valid(engine) {
+            return Err(invalid("Inactive multiplayer world"));
+        }
+        self.progress
+            .as_mut()
+            .ok_or_else(|| invalid("Persistent progress is disabled"))
+    }
+    pub fn read_progress(
+        &mut self,
+        engine: &Engine,
+        character: Option<&str>,
+    ) -> Result<serde_json::Value> {
+        self.progress(engine)?.read(character)
+    }
+    pub fn set_progress(
+        &mut self,
+        engine: &Engine,
+        character: Option<&str>,
+        expected_revision: u64,
+        schema: u32,
+        data: &serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        self.progress(engine)?
+            .update(engine, character, expected_revision, schema, data)
+    }
+    pub fn flush(&mut self, engine: &Engine) -> Result<serde_json::Value> {
+        let progress = self.progress(engine)?;
+        progress.save(engine, true)?;
+        Ok(progress.inspect())
+    }
+    pub fn shutdown(&mut self, engine: &mut Engine) -> Result<()> {
+        if self.progress.is_some() && !self.closed {
+            self.flush(engine)?;
+            engine.playing = false;
+        }
+        self.close(engine);
+        Ok(())
+    }
     pub fn close(&mut self, engine: &mut Engine) {
         if self.closed {
             return;
@@ -331,6 +427,6 @@ impl Host {
     }
     pub fn inspect(&self) -> serde_json::Value {
         let c = &self.backend.counters;
-        serde_json::json!({"transport":*self.backend.info.lock().unwrap(),"closed":self.closed,"domain":self.authority.inspect(),"accepted":c.accepted.load(Ordering::Relaxed),"closed_connections":c.closed.load(Ordering::Relaxed),"snapshot_payload_bytes":c.sent_bytes.load(Ordering::Relaxed),"earthwork_feed_bytes":c.ground_bytes.load(Ordering::Relaxed),"input_payload_bytes":c.received_bytes.load(Ordering::Relaxed),"owner_update_bytes":c.owner_bytes.load(Ordering::Relaxed),"full_frames":c.full_frames.load(Ordering::Relaxed),"delta_frames":c.delta_frames.load(Ordering::Relaxed),"reordered_acks":c.reordered_acks.load(Ordering::Relaxed),"encoded_packets":self.backend.hub.lock().unwrap().encoded,"relevance":self.backend.hub.lock().unwrap().relevance.as_deref(),"deferred_actor_updates":self.backend.encoder.as_ref().map(|e|e.stats.deferred.load(Ordering::Relaxed)),"encoder":self.backend.encoder.as_ref().map(|e|{let s=&e.stats;let f=s.frames.load(Ordering::Relaxed);serde_json::json!({"threads":e.threads,"frames":f,"skipped_frames":s.skipped.load(Ordering::Relaxed),"mean_ms":s.micros.load(Ordering::Relaxed) as f64/f.max(1) as f64/1000.,"last_ms":s.last_micros.load(Ordering::Relaxed) as f64/1000.})}),"links":self.links.iter().map(|(&id,(_,l))|serde_json::json!({"session":id,"snapshot_bytes":l.sent.load(Ordering::Relaxed)})).collect::<Vec<_>>(),"tick":self.tick_report(),"connected":self.links.len(),"snapshot_hz":10,"control_per_second":128,"datagrams_per_second":128})
+        serde_json::json!({"persistence":self.progress.as_ref().map(|p|p.inspect()),"transport":*self.backend.info.lock().unwrap(),"closed":self.closed,"domain":self.authority.inspect(),"accepted":c.accepted.load(Ordering::Relaxed),"closed_connections":c.closed.load(Ordering::Relaxed),"snapshot_payload_bytes":c.sent_bytes.load(Ordering::Relaxed),"earthwork_feed_bytes":c.ground_bytes.load(Ordering::Relaxed),"input_payload_bytes":c.received_bytes.load(Ordering::Relaxed),"owner_update_bytes":c.owner_bytes.load(Ordering::Relaxed),"full_frames":c.full_frames.load(Ordering::Relaxed),"delta_frames":c.delta_frames.load(Ordering::Relaxed),"reordered_acks":c.reordered_acks.load(Ordering::Relaxed),"encoded_packets":self.backend.hub.lock().unwrap().encoded,"relevance":self.backend.hub.lock().unwrap().relevance.as_deref(),"deferred_actor_updates":self.backend.encoder.as_ref().map(|e|e.stats.deferred.load(Ordering::Relaxed)),"encoder":self.backend.encoder.as_ref().map(|e|{let s=&e.stats;let f=s.frames.load(Ordering::Relaxed);serde_json::json!({"threads":e.threads,"frames":f,"skipped_frames":s.skipped.load(Ordering::Relaxed),"mean_ms":s.micros.load(Ordering::Relaxed) as f64/f.max(1) as f64/1000.,"last_ms":s.last_micros.load(Ordering::Relaxed) as f64/1000.})}),"links":self.links.iter().map(|(&id,(_,l))|serde_json::json!({"session":id,"snapshot_bytes":l.sent.load(Ordering::Relaxed)})).collect::<Vec<_>>(),"tick":self.tick_report(),"connected":self.links.len(),"snapshot_hz":10,"control_per_second":128,"datagrams_per_second":128})
     }
 }

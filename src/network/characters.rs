@@ -110,25 +110,7 @@ pub struct FileCharacters {
 impl FileCharacters {
     pub fn open(path: &Path) -> Result<Self> {
         let path = path.canonicalize()?;
-        let mut lock_name = path.as_os_str().to_os_string();
-        lock_name.push(".lock");
-        let mut options = OpenOptions::new();
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            options.share_mode(0);
-        }
-        let lock = options
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(lock_name)?;
-        #[cfg(unix)]
-        rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)
-            .context("Character store is in use")?;
-        #[cfg(not(any(unix, windows)))]
-        anyhow::bail!("Character store requires file locking");
+        let lock = lock_file(&path)?;
         let mut data = Vec::new();
         File::open(&path)?
             .take(MAX_BYTES + 1)
@@ -323,4 +305,27 @@ pub fn execute(address: std::net::SocketAddr, operation: Operation) -> Result<Re
             .characters(operation)
             .await
     })
+}
+
+pub(super) fn lock_file(path: &Path) -> Result<File> {
+    let mut lock_name = path.as_os_str().to_os_string();
+    lock_name.push(".lock");
+    let mut options = OpenOptions::new();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(0);
+    }
+    let lock = options
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(lock_name)?;
+    #[cfg(unix)]
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)
+        .context("Character store is in use")?;
+    #[cfg(not(any(unix, windows)))]
+    anyhow::bail!("Character store requires file locking");
+    Ok(lock)
 }

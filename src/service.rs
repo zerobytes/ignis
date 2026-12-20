@@ -1186,11 +1186,18 @@ impl Service {
                 self.network_host.as_ref().unwrap().inspect()
             }
             Command::StopMultiplayerHost => {
-                if let Some(mut host) = self.network_host.take() {
-                    host.close(&mut self.engine);
+                if let Some(host) = self.network_host.as_mut() {
+                    host.shutdown(&mut self.engine)?;
                 }
+                self.network_host = None;
                 json!({"state":"stopped"})
             }
+            Command::FlushMultiplayerProgress => self.network_host.as_mut()
+                .ok_or_else(|| invalid("No multiplayer host"))?.flush(&self.engine)?,
+            Command::InspectMultiplayerProgress {character} => self.network_host.as_mut()
+                .ok_or_else(|| invalid("No multiplayer host"))?.read_progress(&self.engine,character.as_deref())?,
+            Command::SetMultiplayerProgress {character,expected_revision,schema,data} => self.network_host.as_mut()
+                .ok_or_else(|| invalid("No multiplayer host"))?.set_progress(&self.engine,character.as_deref(),*expected_revision,*schema,data)?,
             Command::InspectMultiplayerHost => self
                 .network_host
                 .as_ref()

@@ -505,6 +505,18 @@ pub enum Command {
     },
     StopMultiplayerHost,
     InspectMultiplayerHost,
+    FlushMultiplayerProgress,
+    InspectMultiplayerProgress {
+        #[serde(default)]
+        character: Option<String>,
+    },
+    SetMultiplayerProgress {
+        #[serde(default)]
+        character: Option<String>,
+        expected_revision: u64,
+        schema: u32,
+        data: serde_json::Value,
+    },
     ConnectMultiplayer {
         address: String,
         certificate_der: String,

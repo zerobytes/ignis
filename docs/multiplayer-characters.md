@@ -2,8 +2,7 @@
 
 A game can offer character creation on a private server without a database.
 The bundled file provider stores the identity, owner, display name, retirement
-state and binding to an authored Player. Gameplay progress still depends on
-world saves. Creating a character does not spawn a new body.
+state and binding to an authored Player. Enable [world persistence](multiplayer-persistence.md) to save gameplay progress. Creating a character does not spawn a new body.
 
 ## Start a world
 
