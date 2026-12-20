@@ -12,7 +12,7 @@ use glam::{DVec3, Vec2, Vec3};
 use serde::Serialize;
 mod flow;
 
-const SIDE: usize = 32;
+const SIDE: usize = water::regional::SIDE;
 const N: usize = SIDE * SIDE;
 const SPACING: f32 = 0.75;
 const HALF: f32 = SIDE as f32 * SPACING * 0.5;
@@ -92,6 +92,10 @@ pub struct SnowBalance {
 }
 #[derive(Clone, Serialize)]
 pub struct Hydraulics {
+    pub soil_mm: f64,
+    pub soil_saturation: f64,
+    pub intercepted_mm: f64,
+    pub cell_m: f32,
     pub volume_l: f64,
     pub displaced_l: f64,
     pub velocity_m_s: [f32; 3],
@@ -110,6 +114,8 @@ pub(crate) struct Gpu {
     pub snow_cells: [[u32; 4]; N / 16],
     pub crown: [f32; 4],
     pub sky_cover: SkyCover,
+    pub levels: [[f32; 4]; flow::LEVELS],
+    pub runoff: [[[u32; 4]; N / 4]; flow::LEVELS],
 }
 
 /// Snow thickness for generated vegetation. Keep the physical depth separate
@@ -292,8 +298,8 @@ impl Patch {
         }
         self.origin = origin;
         self.cells = cells;
-        if let Some(old) = self.flow.take() {
-            self.flow = Some(flow::Flow::new(origin, &self.cells, Some(&old)));
+        if let Some(flow) = &mut self.flow {
+            flow.rebuild(world, self.anchor, origin, &self.cells);
         }
     }
     pub(super) fn select(&mut self, s: &Surfaces) {
@@ -308,7 +314,7 @@ impl Patch {
             }
         } else if s.puddle_model == PuddleModel::Earthwork {
             if self.flow.is_none() && !self.cells.is_empty() {
-                self.flow = Some(flow::Flow::new(self.origin, &self.cells, None));
+                self.flow = Some(flow::Flow::new());
             }
         } else {
             self.flow = None;
@@ -399,9 +405,11 @@ impl Patch {
         let current = world.anchor.origin_in(self.anchor);
         let mut centre = Vec2::new(current.x as f32, current.z as f32);
         if current.length() > 256. {
+            if let Some(f) = &mut self.flow {
+                f.shift(Vec2::new(current.x as f32, current.z as f32));
+            }
             self.anchor = world.anchor;
             self.cells.clear();
-            self.flow = None;
             centre = Vec2::ZERO;
         }
         if self.cells.is_empty()
@@ -440,16 +448,9 @@ impl Patch {
         let dry = elapsed * drying_factor;
         self.select(settings);
         let loss = (settings.evaporation_mm_h * drying_factor).min(1000.);
-        let excess = self
-            .open
+        self.open
             .step(settings, rain, (melt * 1000.) as f32, dry, 1., 1.);
-        if self.flow.is_some() {
-            // Seed new sites with at most the immobile film, never an
-            // extrapolated basin of moving water at the edge of the window.
-            self.open.pool_mm =
-                (self.open.pool_mm + excess - loss * elapsed / 3600.).clamp(0., water::WET * 1000.);
-        }
-        let mut runoff = [0.; N];
+        let mut released = [melt; N];
         let litres = f64::from(SPACING).powi(2) * 1000.;
         let mut balance = SnowBalance::default();
         for (i, site) in self.cells.iter_mut().enumerate() {
@@ -463,7 +464,8 @@ impl Patch {
                 balance.ground_l += site.snow.ground * litres;
                 balance.canopy_l += site.snow.canopy * litres;
                 balance.melt_l += melt * litres;
-                runoff[i] = site.film.step(
+                released[i] = melt;
+                site.film.step(
                     settings,
                     rain,
                     (melt * 1000.) as f32,
@@ -479,8 +481,25 @@ impl Patch {
             - balance.melt_l;
         self.balance = balance;
         if let Some(flow) = &mut self.flow {
-            let foot = body_radius.map(|radius| (current.as_vec3(), radius));
-            flow.advance(&mut self.cells, &runoff, elapsed, loss, foot);
+            if flow.levels.is_empty() {
+                flow.rebuild(world, self.anchor, self.origin, &self.cells);
+            }
+            let foot = body_radius.map(|radius| {
+                (
+                    current.as_vec3() + Vec3::Y * self.anchor.pose.altitude_meters as f32,
+                    radius,
+                )
+            });
+            flow.advance(
+                &mut self.cells,
+                &released,
+                melt,
+                dose - solid,
+                seconds,
+                loss,
+                foot,
+                settings,
+            );
         }
     }
     fn coord(&self, local: Vec2) -> Vec2 {
@@ -499,7 +518,14 @@ impl Patch {
         let p = a
             .point_in(self.anchor, Vec3::from(point).as_dvec3())
             .as_vec3();
-        let cell = self.site(Vec2::new(p.x, p.z))?;
+        let pos = Vec2::new(p.x, p.z);
+        let regional = self.flow.as_ref().and_then(|f| f.sample(pos));
+        let fallback = Site {
+            film: self.open,
+            snow: self.reference,
+            ..Default::default()
+        };
+        let cell = self.site(pos).or(regional.map(|_| &fallback))?;
         let [soil, bark, leaf, grass, stone] = cell.film.levels(s);
         let threshold = if self.flow.is_some() {
             water::WET * 1000.
@@ -508,16 +534,24 @@ impl Patch {
         };
         Some(Reading {
             puddle_model: s.puddle_model,
-            hydraulics: self.flow.as_ref().map(|flow| {
-                let grid = &flow.grid;
-                let velocity = water::at(grid, p).map_or(Vec3::ZERO, |(_, _, v)| v);
+            hydraulics: regional.map(|(level, i)| {
+                let flow = self.flow.as_ref().unwrap();
+                let grid = &level.grid;
+                let vel = water::velocity(grid, i);
+                let stores = level.stores[i];
                 Hydraulics {
-                    volume_l: water::volume(grid) * 1000.,
-                    displaced_l: grid.water.displaced_volume(SPACING) * 1000.,
-                    velocity_m_s: (self.anchor.rotation_to(a) * velocity.as_dvec3())
-                        .as_vec3()
-                        .to_array(),
-                    balance: serde_json::json!(grid.water.balance),
+                    soil_mm: stores.soil * 1000.,
+                    soil_saturation: (stores.soil * 1000. / s.soil_storage.capacity_mm.max(0.001))
+                        .min(1.),
+                    intercepted_mm: stores.canopy * 1000.,
+                    cell_m: grid.cell,
+                    volume_l: water::volume(&flow.levels[0].grid) * 1000.,
+                    displaced_l: flow.levels[0].grid.water.displaced_volume(SPACING) * 1000.,
+                    velocity_m_s: (self.anchor.rotation_to(a)
+                        * DVec3::new(vel.x.into(), 0., vel.y.into()))
+                    .as_vec3()
+                    .to_array(),
+                    balance: serde_json::json!(flow.totals),
                 }
             }),
             soil,
@@ -526,7 +560,9 @@ impl Patch {
             grass,
             stone,
             exposure: through(cell, s),
-            puddle_mm: if s.puddles { cell.film.pool_mm } else { 0. },
+            puddle_mm: regional.map_or(cell.film.pool_mm, |(level, i)| {
+                level.grid.water.depth[i] * 1000.
+            }),
             puddle_cells: self
                 .cells
                 .iter()
@@ -579,6 +615,15 @@ impl Patch {
         }
         Some(field)
     }
+    pub(super) fn draw_water(
+        &self,
+        current: Anchor,
+        out: &mut Vec<crate::render_earthwork::Chunk>,
+    ) {
+        if let Some(flow) = &self.flow {
+            flow.draw(self.anchor, current, out);
+        }
+    }
     pub(super) fn gpu(&self, current: Anchor, s: &Surfaces, tick: u64) -> Gpu {
         let mut gpu = Gpu::zeroed();
         let q = self.anchor.rotation_to(current).as_quat();
@@ -607,6 +652,17 @@ impl Patch {
                 0.
             },
         ];
+        if let Some(f) = &self.flow
+            && !f.levels.is_empty()
+        {
+            gpu.levels = f.mapping();
+            for (dst, src) in gpu.runoff.iter_mut().zip(f.atlas.chunks_exact(N / 4)) {
+                dst.copy_from_slice(src);
+            }
+            if f.totals.surface_m3 > 0. || f.totals.soil_m3 > 0. {
+                gpu.water[3] = 1.;
+            }
+        }
         for (i, r) in s.profiles.entries().iter().enumerate() {
             gpu.profiles[i] = [levels[i], r.darkening, r.roughness, r.sheen];
         }

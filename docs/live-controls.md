@@ -81,8 +81,9 @@ to game presentations. The controls never change the game's resolution.
   capture, retention, drying, darkening, roughness and sky reflection.
   Choose **Visual** or **Fluidos · Earthwork** under **Poças nas depressões**.
   Clear and apply the same interval after each switch for a fresh comparison.
-  The experimental option shows local flow, displaced volume and total water
-  in the moving window. It exposes reference evaporation in mm/h.
+  Earthwork is the default. **Armazenamento no solo e nas copas** sets
+  storage, infiltration, seepage and drip rates. The panel separates
+  material wetness from physical soil saturation and local water volume.
   See [precipitation receivers](weather.md#precipitation-receivers) and
   [snow on branches](weather.md#snow-on-branches).
 - **Clima → Vento** adjusts the same horizontal mean as the **Vento** tab.
@@ -119,9 +120,8 @@ to game presentations. The controls never change the game's resolution.
 
 Adjustments are local to the running session. Reopening the project loads
 the authored values. All controls use the same gameplay commands as MCP.
-Planetary rain drives a local film and splash response. The optional Earthwork
-mode meters water in the local window. Soil infiltration, gas forcing and the
-player's movement remain unchanged.
+Planetary rain drives local films and splashes. Earthwork exchanges water
+across five resolutions. Switching to Visual clears the regional inventory.
 
 ## Gameplay and MCP
 

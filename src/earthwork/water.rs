@@ -17,6 +17,7 @@ pub const MAX_SOURCES: usize = 16;
 pub const HYDRAULICS_VERSION: u32 = 163;
 mod hydraulics;
 pub(crate) mod mix;
+pub(crate) mod regional;
 pub(crate) use hydraulics::displace;
 pub use hydraulics::{Axis, Displacer, discharge, rates};
 pub use mix::Liquid;
@@ -823,7 +824,7 @@ pub fn step(grid: &mut Grid, params: &Water, materials: &[super::Material], dt: 
 }
 
 /// Mean water velocity in column `c` from the flux through its faces.
-fn velocity(grid: &Grid, c: usize) -> glam::Vec2 {
+pub(crate) fn velocity(grid: &Grid, c: usize) -> glam::Vec2 {
     let (nx, i, k) = (grid.nx, c % grid.nx, c / grid.nx);
     let f = &grid.water.flux;
     let east = f[c][0] - if i + 1 < nx { f[c + 1][1] } else { 0. };
@@ -1235,6 +1236,18 @@ pub fn chunk_vertices(
     cz: usize,
     params: &Water,
 ) -> Vec<crate::render::Vertex> {
+    surface_vertices(grid, cx, cz, params, WET)
+}
+
+/// Sub-centimetre planetary sheets are shaded on the ground. Deeper
+/// columns also contribute geometry to the regular water pass.
+pub(crate) fn surface_vertices(
+    grid: &Grid,
+    cx: usize,
+    cz: usize,
+    params: &Water,
+    threshold: f32,
+) -> Vec<crate::render::Vertex> {
     let (x0, x1, z0, z1) = chunk_range([grid.nx as u32, grid.nz as u32], cx, cz);
     let (nx, nz) = (grid.nx, grid.nz);
     let w = &grid.water;
@@ -1245,7 +1258,7 @@ pub fn chunk_vertices(
         for k in b.saturating_sub(1)..b.min(nz) {
             for i in a.saturating_sub(1)..a.min(nx) {
                 let c = k * nx + i;
-                if w.depth[c] > WET {
+                if w.depth[c] > threshold {
                     sum += surface(c);
                     n += 1.;
                 }
@@ -1260,7 +1273,7 @@ pub fn chunk_vertices(
         for i in x0..x1 {
             let c = k * nx + i;
             let d = w.depth[c];
-            if d <= WET {
+            if d <= threshold {
                 continue;
             }
             let own = surface(c);
@@ -1286,9 +1299,14 @@ pub fn chunk_vertices(
             } else {
                 w.tint(c, params, colour, coverage)
             };
+            let fade = if threshold > WET {
+                ((d - threshold) / threshold).min(1.)
+            } else {
+                1.
+            };
             for t in [0, 2, 1, 0, 3, 2] {
                 let mut v = super::vertex(p[t], normal.to_array(), colour.to_array());
-                v.material_projection_weights = [coverage, 0., 0.];
+                v.material_projection_weights = [coverage * fade, 0., 0.];
                 out.push(v);
             }
         }

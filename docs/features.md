@@ -97,7 +97,7 @@ Build editable planar landscapes and landforms, or explore the opt-in planetary 
 
 | Capability | What you can do | Technical contracts |
 | --- | --- | --- |
-| Planetary weather | Adjust wind-driven rain and snow, storm light, humidity haze, wet surfaces and puddles in Play. Optional shallow water runs in a bounded moving window. | [Weather](weather.md) · [Live controls](live-controls.md) |
+| Planetary weather | Adjust wind-driven rain and snow, storm light, humidity haze, wet surfaces and puddles in Play. Control soil storage and infiltration. Follow shallow water across five terrain resolutions. | [Weather](weather.md) · [Live controls](live-controls.md) |
 | Snow and thaw | Tune tumbling flakes separately from deposition. Inspect local ground and canopy stores, meltwater and snow depth. | [Snow on planetary surfaces](weather.md#snow-on-planetary-surfaces) |
 | Local precipitation | Inspect snow, meltwater and discharge at ordinary Earthwork sites. | [Earthwork](earthwork.md) |
 | Editable terrain and ridges | Fixed sampled and procedural sources use one sampler. Raising, lowering, leveling, noise and anisotropic Ridge generate native topography with editable recipes and a defined datum. | [Terrain](terrain.md) · [Representative world](representative-world.md) · [Terrain collision](terrain-collision.md) |

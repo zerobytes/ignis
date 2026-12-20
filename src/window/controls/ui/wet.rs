@@ -172,6 +172,18 @@ pub(super) fn show(
                 );
             }
             if let Some(h) = w.hydraulics {
+                hint(
+                    ui,
+                    format!(
+                        "Solo · {:.1} mm armazenados · {:.1}% de saturação",
+                        h.soil_mm,
+                        h.soil_saturation * 100.
+                    ),
+                );
+                hint(
+                    ui,
+                    format!("Chuva retida na copa · {:.2} mm", h.intercepted_mm),
+                );
                 hint(ui, format!("Água em 24 × 24 m · {:.1} L", h.volume_l));
                 hint(
                     ui,
@@ -268,8 +280,16 @@ pub(super) fn show(
             if s.puddle_model == PuddleModel::Earthwork {
                 hint(
                     ui,
-                    "A água escoa pelo relevo. A primeira camada de 1 mm fica retida.",
+                    "A água escoa entre regiões. O primeiro milímetro permanece no relevo e pode infiltrar ou evaporar.",
                 );
+                ui.collapsing("Armazenamento no solo e nas copas",|ui|{
+                    row(ui,"Capacidade do solo",&mut s.soil_storage.capacity_mm,0. ..=1000.," mm",1);
+                    row(ui,"Infiltração máxima",&mut s.soil_storage.infiltration_mm_h,0. ..=1000.," mm/h",2);
+                    row(ui,"Retorno à superfície",&mut s.soil_storage.seepage_mm_h,0. ..=1000.," mm/h",2);
+                    row(ui,"Capacidade da copa",&mut s.canopy_storage_mm,0. ..=1000.," mm",2);
+                    row(ui,"Gotejamento",&mut s.canopy_drip_mm_h,0. ..=1000.," mm/h",2);
+                    hint(ui,"Capacidade zero torna o solo impermeável. A água das poças também pode infiltrar até o solo saturar.");
+                });
                 number(
                     ui,
                     "Evaporação de referência",

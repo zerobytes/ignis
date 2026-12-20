@@ -59,7 +59,10 @@ event first and preserve unrelated fields. Defaults apply when absent.
   "enabled": true,
   "pre_rain_s": 300,
   "puddles": true,
-  "puddle_model": "visual",
+  "puddle_model": "earthwork",
+  "soil_storage": {"capacity_mm": 60, "infiltration_mm_h": 12, "seepage_mm_h": 0.2},
+  "canopy_storage_mm": 1.5,
+  "canopy_drip_mm_h": 3,
   "evaporation_mm_h": 4,
   "puddle_capacity_mm": 3,
   "drain_seconds": 720,
@@ -112,47 +115,58 @@ use open-air wetness. The profiles describe how much of each material's
 capacity is filled at a place. Surface orientation and crown position
 modulate the rendered result. The dry materials remain shared and unchanged.
 
-Excess soil film feeds the selected puddle model exactly once.
-Water reflects the sky and develops procedural rings
-while rain falls. A falling sample below a contact can spend the rest of
-its slot on a short ballistic splash. Ground height, grass height and crown
-coverage are approximations. Individual leaves, roofs and overhangs are
-not traced. Both models shade the terrain without changing its geometry,
-friction or plant height.
+Material films describe appearance. Rain impacts sample local grass, ground,
+canopy and pool height. Individual leaves, roofs and overhangs are not traced.
 
 ### Puddle models
 
-- `visual` (default) retains local overflow according to slope and concavity.
-  `puddle_capacity_mm` and `drain_seconds` control this model only.
-- `earthwork` (experimental) runs Earthwork's shallow-water solver on the
-  sampled terrain with open edges. The first millimetre stays immobile.
-  Shallow film reflects the sky in low parts of the sub-cell detail.
-  This shading consumes the measured depth without changing the inventory.
-  Head differences drive the remaining water between cells. A colliding
-  player's footprint displaces the water via a sphere at the base of the
-  body. This is a one-way approximation. Wind, humidity and temperature
-  scale the reference `evaporation_mm_h` (0–1000), including after rain stops.
-  The grid receives plain water. It does not instantiate editable sites,
-  liquid mixtures, erosion or groundwater on the planet.
+- `earthwork` (default) sends rain and meltwater through the shared Earthwork
+  soil and shallow-water code. Rain can fill the local crown reservoir up to
+  `canopy_storage_mm` times projected interception. Water drips at
+  `canopy_drip_mm_h`. Melt bypasses the crown. Material film capture and
+  drying never subtract from the physical inventory.
+- `visual` uses slope and concavity to retain local film overflow.
+  `puddle_capacity_mm` and `drain_seconds` apply only here. Switching out
+  of Earthwork discards regional history. Clear before comparing models.
 
-Switching carries current depths across and resets flow history. For a
-matched comparison select a model and apply the same rain duration to each.
-The preview deposits an estimated net dose and settles it for up to four
-seconds. It does not replay the entire history. Normal play advances the
-solver every 0.1 s. Recentring preserves depth and flux in the overlap.
-New sites estimate retained film. Water leaving the window is discarded.
-The local balance covers a solver step, excluding changes of window,
-material interception, preview losses before injection and atmosphere.
+`soil_storage` sets one planetary topsoil profile. Standing water and
+throughfall share the same infiltration rate and remaining pore capacity.
+A zero capacity seals the surface. Seepage returns to the surface.
+Wind, humidity and temperature scale a single `evaporation_mm_h` budget.
+Surface water evaporates first, then stored soil water. The first millimetre
+resists lateral flow but can infiltrate or evaporate. A player's foot
+displaces local water. This coupling is one-way.
+
+Five nested 32 × 32 grids sample terrain at 0.75, 3, 12, 48 and 192 m.
+The inner grid uses collision terrain and generated crowns. Outer grids use
+planet elevations and open-air precipitation at the current weather reference.
+A shared edge transfers cubic metres in both directions. Covered parent
+cells do not receive precipitation or simulate flow. On movement, groups of
+16 columns merge by area. Refinement fills the lowest children first.
+Soil, canopy storage and liquid survive changes in resolution. The regional
+boundary is closed and spans 6144 m per side. Outside it, previously visited
+coarse cells retain their session inventory and exchange water vertically.
+Unvisited columns start from open-air history. Lateral flow there is suspended.
+This tangent grid is a regional approximation without global watershed routing,
+erosion, groundwater layers or save-file persistence.
+
+During normal play the solver runs every 0.1 s. Ground shading interpolates
+saturation, velocity and depth across resolutions. The three finest levels
+also draw Earthwork water geometry above 2.5% of cell width. This does not
+change player collision height. Manual doses use a limited settle time.
 
 Read `inspect_planet_runtime.surface_wetness` or call
-`Engine::surface_wetness(point)`. The point uses metres in the active
-surface anchor. The lookup uses its horizontal position. Outside the patch,
-before the first sample or with the feature disabled the result is null.
-The report includes saturation fractions, local exposure, liquid rate,
-pool depth in mm, cell count above 0.1 mm (1 mm for Earthwork) and the
-deepest cell position. `hydraulics` reports window volume and displaced
-volume in litres, local flow velocity in m/s and the last Earthwork balance
-in cubic metres. It is null in visual mode.
+`Engine::surface_wetness(point)` in metres relative to the active anchor.
+Points outside active coverage return null. Film and snow beyond the fine
+grid use open-air estimates. Pool count, deepest point and `hydraulics.volume_l`
+refer to the inner grid. `hydraulics.cell_m`, `soil_mm`, `soil_saturation`,
+`intercepted_mm`, `velocity_m_s` and `puddle_mm` describe the sampled column.
+The regional `hydraulics.balance` reports the most recent batch in m³,
+including each interface's inward and outward volumes, ordered finest first.
+The residual covers the active area after remapping.
+`last_remap_residual_m3` measures inventory drift at the latest resolution
+change, accounting for arrivals and departures. Parked storage is
+reported separately. `step_ms` excludes grid construction and rendering.
 Capture metadata reports rebounding samples in `adapter.particles.rain_impacts`.
 
 ```json
@@ -325,8 +339,7 @@ Projected crowns intercept the configured fraction of incoming snow up to
 cover). Excess falls to the ground. Surface temperature equals local air
 temperature plus `surface_offset_c` (−100 to 100 °C). Each degree above
 zero melts up to `melt_mm_h_per_c` (0–100) per hour even after precipitation
-stops. Both stores share that budget. Melt reaches the soil film once,
-bypassing crown interception. Overflow uses the selected puddle model.
+stops. Both stores share that budget. Melt bypasses crown interception and reaches the selected surface model once.
 Disabling the surface feature suspends the stores. Disabling precipitation
 alone lets existing snow thaw.
 

@@ -208,6 +208,15 @@ impl World {
             .map(std::sync::Arc::new)
     }
 
+    pub(crate) fn draw_surface_water(&self, out: &mut Vec<crate::render_earthwork::Chunk>) {
+        if let Some(state) = &self.precipitation
+            && state.settings.event.surfaces.enabled
+            && let Some(patch) = &state.patch
+        {
+            patch.draw_water(self.anchor, out);
+        }
+    }
+
     pub(crate) fn water_frame(
         &self,
         tick: u64,

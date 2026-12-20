@@ -39,6 +39,8 @@ struct Globals {
     // Local up and visible depth of retained crown snow in metres.
     crown:vec4<f32>,
     sky_cover:array<vec4<u32>,64>,
+    runoff_levels:array<vec4<f32>,5>,
+    runoff_cells:array<vec4<u32>,1280>,
 };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var shadow_map: texture_depth_2d;
@@ -1174,6 +1176,31 @@ fn rain_site(p:vec2<u32>,kind:u32)->vec4<f32> {
     cell.w=f32((packed>>select(24u,28u,kind==5u))&15u)/15.;
     return cell;
 }
+// World-aligned samples of soil saturation, horizontal velocity and
+// compressed physical depth. Use the same overlap for rising and falling LOD.
+fn runoff_site(level:u32,p:vec2<u32>)->vec4<f32>{
+    let i=level*1024u+p.y*32u+p.x;
+    return unpack4x8unorm(globals.runoff_cells[i/4u][i%4u]);
+}
+fn runoff_at(p:vec2<f32>)->vec4<f32>{
+    var sum=vec4<f32>(0.);
+    var left=1.;
+    for(var l=0u;l<5u;l++){
+        let tile=globals.runoff_levels[l];
+        let uv=(p-tile.xy)/tile.z-0.5;
+        let edge=15.5-max(abs(uv.x-15.5),abs(uv.y-15.5));
+        if edge<=0. {continue;}
+        let i=vec2<u32>(floor(uv));
+        let t=fract(uv);
+        let a=mix(runoff_site(l,i),runoff_site(l,i+vec2<u32>(1,0)),t.x);
+        let b=mix(runoff_site(l,i+vec2<u32>(0,1)),runoff_site(l,i+vec2<u32>(1,1)),t.x);
+        let w=left*smoothstep(0.,4.,edge);
+        sum+=w*mix(a,b,t.y);
+        left-=w;
+        if left<=0. {break;}
+    }
+    return sum+left*vec4<f32>(0.,128./255.,128./255.,0.);
+}
 fn rain_field(coord:vec2<f32>,dry:vec4<f32>,kind:u32)->vec4<f32> {
     let uv=coord/globals.film_water.x-0.5;
     let edge=15.5-max(abs(uv.x-15.5),abs(uv.y-15.5));
@@ -1258,10 +1285,27 @@ fn rain_film(kind:u32,world:vec3<f32>,n:vec3<f32>,rest:vec3<f32>,index:u32)->Rai
         let sample=rain_field(uv,vec4<f32>(globals.film_profiles[0].x,globals.film_profiles[3].x,0.,wet),kind);
         if kind==1u {
             wet=sample.x;
-            if sample.z>0.01 {
+            var sheet=sample.z;
+            var flow=vec2<f32>(0.);
+            if globals.runoff_levels[0].w>0. {
+                let region=runoff_at(p);
+                let mm=3.*region.w/max(0.001,1.-region.w);
+                flow=(region.yz*255.-128.)/31.;
+                wet=max(wet,max(region.x,smoothstep(0.,0.8,mm)));
+                let still=smoothstep(0.97,1.,exposed);
+                let current=min(1.,length(flow)*0.8);
+                sheet=clamp(0.18*still*min(1.,mm*mm)+max(0.,mm-1.)*0.28+current*0.28*smoothstep(0.7,1.6,mm),0.,1.);
+            }
+            if sheet>0.01 {
                 let detail=meadow_wave_noise(p*1.27)+0.48*meadow_wave_noise(p*4.1)+0.15*meadow_wave_noise(p*11.);
-                pool=smoothstep(0.65,0.86,sqrt(sample.z)*1.08+0.47-detail*0.79);
-                let wave=rain_rings(p,globals.film_water.y)*globals.film_water.z*sample.x;
+                pool=smoothstep(0.65,0.86,sqrt(sheet)*1.08+0.47-detail*0.79);
+                var wave=rain_rings(p,globals.film_water.y)*globals.film_water.z*wet;
+                let speed=length(flow);
+                if speed>0.03 {
+                    let dir=flow/speed;
+                    let phase=dot(p,dir)*12.-globals.film_water.y*min(16.,speed*12.);
+                    wave+=dir*sin(phase+detail*5.)*min(0.55,speed*0.4);
+                }
                 let delta=wave.x*globals.film_x.xyz+wave.y*globals.film_z.xyz;
                 local_n=normalize(mix(n,up+delta*0.34,0.95*pool));
             }
@@ -1916,7 +1960,28 @@ fn transparent_surface(in: VertexOut, front: bool, multiplier:f32, tint:vec3<f32
     out.additive = vec4<f32>(0.0);
     let weight = clamp(1.0/(1.0+0.01*length(in.world-globals.view_position.xyz)), 0.01, 1.0);
     var surface = shaded.color;
-    if globals.atmosphere_up.w > 0.0 {
+    if globals.runoff_levels[0].w>0. {
+        let p=vec2<f32>(dot(globals.film_x.xyz,in.world)+globals.film_x.w,
+                        dot(globals.film_z.xyz,in.world)+globals.film_z.w)+globals.film_origin.xy;
+        let region=runoff_at(p);
+        let flow=(region.yz*255.-128.)/31.;
+        let t=globals.film_water.y;
+        let speed=length(flow);
+        let drift=flow/max(1.,speed)*0.7;
+        // Cross-fade short advection periods so shear cannot stretch
+        // the ripples indefinitely. Both clocks wrap at the same phase.
+        let phase=fract(t*0.5);
+        let q=p*vec2<f32>(3.2,5.6);
+        let a=meadow_wave_noise(q-drift*(phase*2.));
+        let b=meadow_wave_noise(q-drift*(fract(phase+0.5)*2.));
+        let swell=meadow_wave_noise(p*1.12+vec2<f32>(-0.24,0.16)*t);
+        let detail=mix(b,a,1.-abs(phase*2.-1.));
+        let eye=normalize(globals.view_position.xyz-in.world);
+        let glancing=pow(1.-abs(dot(eye,ambient_up())),3.);
+        let sky=select(globals.atmosphere.xyz,globals.weather_sky.xyz,globals.weather_sky.w>0.);
+        let ripple=(swell-0.5)*0.056+(detail-0.5)*0.073*(1.-smoothstep(15.,90.,length(in.world-globals.view_position.xyz)));
+        surface=max(vec3<f32>(0.),mix(surface,sky,0.09+0.46*glancing)+ripple*vec3<f32>(0.72,0.85,1.));
+    } else if globals.atmosphere_up.w > 0.0 {
         let t = globals.atmosphere_up.w;
         let p = in.world.xz;
         let ripple = sin(9.0*p.y - 4.0*t + 2.0*sin(p.x*3.7+t)) * cos(4.0*p.x + 11.0*p.y - 2.5*t);

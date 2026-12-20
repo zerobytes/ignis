@@ -50,6 +50,61 @@ pub struct Soil {
     pub seepage_mm_h: f64,
 }
 
+/// A single stationary permeable layer, shared by authored sites and
+/// generated terrain. Stored depths and exchanges are metres of water.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Reservoir {
+    pub capacity_mm: f64,
+    pub infiltration_mm_h: f64,
+    pub seepage_mm_h: f64,
+}
+
+impl Default for Reservoir {
+    fn default() -> Self {
+        Self {
+            capacity_mm: 60.,
+            infiltration_mm_h: 12.,
+            seepage_mm_h: 0.2,
+        }
+    }
+}
+
+impl Reservoir {
+    pub(crate) fn valid(self) -> bool {
+        (0. ..=1000.).contains(&self.capacity_mm)
+            && (0. ..=1000.).contains(&self.infiltration_mm_h)
+            && (0. ..=1000.).contains(&self.seepage_mm_h)
+    }
+
+    pub(crate) fn exchange(self, held: &mut f64, available: f64, dt: f64) -> f64 {
+        let capacity = self.capacity_mm * 0.001;
+        let seep = (*held - capacity)
+            .max(self.seepage_mm_h * dt / 3_600_000.)
+            .min(*held);
+        *held -= seep;
+        let uptake = available
+            .min(self.infiltration_mm_h * dt / 3_600_000.)
+            .min((capacity - *held).max(0.));
+        *held += uptake;
+        available - uptake + seep
+    }
+}
+
+pub(crate) fn intercept(
+    held: &mut f64,
+    input: f64,
+    fraction: f64,
+    capacity: f64,
+    drip: f64,
+) -> f64 {
+    let release = held.min(drip);
+    *held -= release;
+    let caught = (input * fraction).min((capacity - *held).max(0.));
+    *held += caught;
+    release - caught
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Canopy {
@@ -393,12 +448,14 @@ pub(crate) fn step(
         {
             let tree = &w.canopies[id as usize - 1];
             let drip = s.retained[c].min(tree.drip_mm_h * dt / 3_600_000.);
-            s.retained[c] -= drip;
-            let caught = (liquid * tree.interception)
-                .min((tree.capacity_mm * 0.001 - s.retained[c]).max(0.));
-            s.retained[c] += caught;
+            liquid += intercept(
+                &mut s.retained[c],
+                liquid,
+                tree.interception,
+                tree.capacity_mm * 0.001,
+                drip,
+            );
             s.drip_m3 += drip * area;
-            liquid += drip - caught;
         }
         if s.snow[c] > 0. || solid > 0. {
             let surface = w.air(t - dt * 0.5, y) + w.surface_offset_c;
@@ -415,21 +472,16 @@ pub(crate) fn step(
                 .last()
                 .and_then(|l| s.profiles[l.material as usize])
                 .map(|i| &w.soils[i]);
-            let capacity = soil.map_or(0., |p| p.capacity_mm * 0.001);
-            let seep = (*held - capacity)
-                .max(soil.map_or(0., |p| p.seepage_mm_h * dt / 3_600_000.))
-                .min(*held);
-            *held -= seep;
-            if let Some(p) = soil
-                && g.water.depth[c] <= water::WET
-            {
-                let uptake = liquid
-                    .min(p.infiltration_mm_h * dt / 3_600_000.)
-                    .min((capacity - *held).max(0.));
-                *held += uptake;
-                liquid -= uptake;
-            }
-            liquid += seep;
+            let profile = Reservoir {
+                capacity_mm: soil.map_or(0., |p| p.capacity_mm),
+                infiltration_mm_h: if g.water.depth[c] <= water::WET {
+                    soil.map_or(0., |p| p.infiltration_mm_h)
+                } else {
+                    0.
+                },
+                seepage_mm_h: soil.map_or(0., |p| p.seepage_mm_h),
+            };
+            liquid = profile.exchange(held, liquid, dt);
         }
         let chunk = (k / CHUNK) * g.chunks_x + i / CHUNK;
         let mut d = g.water.depth[c];

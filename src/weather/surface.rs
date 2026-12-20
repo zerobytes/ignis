@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PuddleModel {
-    #[default]
     Visual,
+    #[default]
     Earthwork,
 }
 
@@ -19,6 +19,9 @@ pub struct Surfaces {
     pub pre_rain_s: f32,
     pub puddles: bool,
     pub puddle_model: PuddleModel,
+    pub soil_storage: crate::earthwork::weather::Reservoir,
+    pub canopy_storage_mm: f64,
+    pub canopy_drip_mm_h: f64,
     pub evaporation_mm_h: f32,
     pub puddle_capacity_mm: f32,
     pub drain_seconds: f32,
@@ -33,7 +36,10 @@ impl Default for Surfaces {
             enabled: true,
             pre_rain_s: 300.,
             puddles: true,
-            puddle_model: PuddleModel::Visual,
+            puddle_model: PuddleModel::Earthwork,
+            soil_storage: Default::default(),
+            canopy_storage_mm: 1.5,
+            canopy_drip_mm_h: 3.,
             evaporation_mm_h: 4.,
             puddle_capacity_mm: 3.,
             drain_seconds: 720.,
@@ -51,6 +57,9 @@ impl Surfaces {
     pub(crate) fn valid(self) -> bool {
         self.snow.valid()
             && Self::LEAD.contains(&self.pre_rain_s)
+            && self.soil_storage.valid()
+            && (0. ..=1000.).contains(&self.canopy_storage_mm)
+            && (0. ..=1000.).contains(&self.canopy_drip_mm_h)
             && Self::DRAIN.contains(&self.drain_seconds)
             && Self::POOL.contains(&self.puddle_capacity_mm)
             && (0. ..=1000.).contains(&self.evaporation_mm_h)
