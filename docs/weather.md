@@ -457,14 +457,18 @@ Three passes move excess relief to supported neighbours. This bounded
 approximation borrows the settling principle from Earthwork. The weather
 column remains the sole inventory of snow.
 
-Both camera and shadow passes use a single 20 cm support grid. Beyond
-24 m from the tree origin the mesh drops the interior fans of the cells
-while retaining the same perimeter, beam bindings and smoothed normals.
+Both camera and shadow passes use a single 20 cm support grid. Within
+12 m of the tree origin, the mesh subdivides edges where the loaded surface
+turns by more than about 24 degrees. The generator uses the Loop edge
+stencil to round the lips and relaxes the resulting mesh once. The coarser mesh skips subdivision and the interior
+fans of the cells. Both levels share the original boundary anchors.
 Accumulation reveals a growing subset of a fixed threshold field in the
 plant's horizontal rest coordinates. The weather controls relief separately.
 At full cover and at least 29.9 mm of visible depth both levels skip shoots
-whose rest bounds fit inside the estimated deposit. This is a rest-pose
-estimate and can differ after deformation.
+whose vertices lie inside both loaded meshes with 8 mm clearance along
+the vertical axis. The generator records this once per template. It is
+a rest-pose estimate and can differ after deformation. The shared shoot
+geometry remains resident for exposed copies and thaw.
 
 With precomputed snow enabled, the generator also projects the loaded
 surface into the tree's cropped octahedral frames. An RG8 layer retains

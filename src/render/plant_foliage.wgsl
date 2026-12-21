@@ -204,8 +204,10 @@ fn crown_deposit(c:FoliageCopy,vertex:u32)->VertexOut {
     let sky=smoothstep(-0.85,0.65,dot(n,globals.crown.xyz));
     let direct=max(0.,dot(n,-normalize(globals.light.xyz)));
     let sun=visibility(in.world+n*0.008);
-    let fill=mix(0.31,0.68,sky);
-    let light=mix(fill,1.,globals.light.w)+(1.-globals.light.w)*(1.-fill)*sun*direct;
+    let fill=mix(0.46,0.74,sky);
+    // Diffuse skylight under the rolled edge and broad, soft direct light.
+    let light=mix(fill,0.85+0.15*sky,globals.light.w)
+        +(1.-globals.light.w)*(1.-fill)*sun*(0.16+0.84*direct);
     let color=atmosphere_surface(in.color*light,in.world);
     if drift_missing(in.rest) {discard;}
     if in.image_share>0. && plant_image_pixel(in.clip.xy,in.image_share) {discard;}

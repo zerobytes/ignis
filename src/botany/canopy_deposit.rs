@@ -87,6 +87,60 @@ fn settle(grid: &mut Grid, cell: f32) {
     }
 }
 
+// A vertical ray through the full-load mesh must hit the upper skin
+// above and the underside below. Keep exposed tips and a small margin.
+struct Skin(Vec<(Vec3, Vec3, Vec3, f32)>);
+
+impl Skin {
+    fn new(samples: &[Sample], indices: &[u32]) -> Self {
+        let point = |index: u32| {
+            let v = &samples[index as usize];
+            v.base + Vec3::Y * v.relief
+        };
+        Self(
+            indices
+                .chunks_exact(3)
+                .filter_map(|t| {
+                    let a = point(t[0]);
+                    let b = point(t[1]) - a;
+                    let c = point(t[2]) - a;
+                    let area = b.cross(c).y;
+                    (area.abs() > 1e-8).then(|| (a, b, c, area.recip()))
+                })
+                .collect(),
+        )
+    }
+
+    fn contains(&self, point: Vec3) -> bool {
+        let mut above = f32::INFINITY;
+        let mut below = f32::NEG_INFINITY;
+        let mut sides = (false, false);
+        for &(a, b, c, inv) in &self.0 {
+            let q = point - a;
+            let u = q.cross(c).y * inv;
+            if !(0.0..=1.).contains(&u) {
+                continue;
+            }
+            let v = b.cross(q).y * inv;
+            if v < 0. || u + v > 1. {
+                continue;
+            }
+            let dy = b.y * u + c.y * v - q.y;
+            if dy.abs() < 0.008 {
+                return false;
+            }
+            if dy > 0. && dy < above {
+                above = dy;
+                sides.0 = inv > 0.;
+            } else if dy < 0. && dy > below {
+                below = dy;
+                sides.1 = inv < 0.;
+            }
+        }
+        sides.0 && sides.1
+    }
+}
+
 impl Surface {
     fn patch(
         &mut self,
@@ -94,7 +148,7 @@ impl Surface {
         cell: f32,
         shoots: &[usize],
         placements: &[[f32; 8]],
-        extent: [f32; 6],
+        shoot_mesh: &[[f32; 3]],
     ) {
         // A single protruding tip must not carry a slice of the canopy.
 
@@ -114,38 +168,7 @@ impl Surface {
         }
         grid.retain(|k, _| supported.binary_search(k).is_ok());
         settle(&mut grid, cell);
-        // Full-load variant. Keep shoots crossing the edge or lower skin.
-        for &id in shoots {
-            let p = placements[id];
-            let rot = Quat::from_array([p[4], p[5], p[6], p[7]]);
-            let mut lo = Vec3::splat(f32::INFINITY);
-            let mut hi = -lo;
-            for i in 0..8 {
-                let corner = Vec3::new(
-                    extent[i & 1],
-                    extent[2 + ((i >> 1) & 1)],
-                    extent[4 + (i >> 2)],
-                );
-                let q = Vec3::from_slice(&p) + rot * (corner * p[3]);
-                lo = lo.min(q);
-                hi = hi.max(q);
-            }
-            let a = (lo / cell).floor().as_ivec3();
-            let b = (hi / cell).floor().as_ivec3();
-            if (a.x..=b.x).all(|x| {
-                (a.z..=b.z).all(|z| {
-                    grid.get(&(x, z)).is_some_and(|c| {
-                        c.top - 0.064 < lo.y
-                            && c.top + c.depth - 0.035 > hi.y
-                            && [(x - 1, z), (x + 1, z), (x, z - 1), (x, z + 1)]
-                                .iter()
-                                .all(|k| grid.contains_key(k))
-                    })
-                })
-            }) {
-                self.buried.push(id as u32);
-            }
-        }
+        let coarse_start = self.coarse.len();
         let start = self.samples.len();
         let first = self.indices.len();
         let mut corners = BTreeMap::new();
@@ -188,9 +211,10 @@ impl Surface {
             );
             // Drop only the interior fan. Both levels share the entire
             // boundary, smoothed supports, normals and beam bindings.
-            let [a,b,c,d] = ring;
-            self.coarse.extend([a[0],b[0],c[0],a[0],c[0],d[0],
-                                a[1],c[1],b[1],a[1],d[1],c[1]]);
+            let [a, b, c, d] = ring;
+            self.coarse.extend([
+                a[0], b[0], c[0], a[0], c[0], d[0], a[1], c[1], b[1], a[1], d[1], c[1],
+            ]);
             for j in 0..4 {
                 let a = ring[j];
                 let b = ring[(j + 1) % 4];
@@ -219,9 +243,32 @@ impl Surface {
                 }
             }
             for (v, &(sum, n)) in patch.iter_mut().zip(&sums) {
-                let q = v.base.extend(v.relief).lerp(sum / n.max(1.), 0.42);
+                let q = v.base.extend(v.relief).lerp(sum / n.max(1.), 0.32);
                 v.base = q.truncate();
                 v.relief = q.w;
+            }
+        }
+        self.round_patch(first, start);
+        // Test the actual shoot vertices against both loaded skins. An
+        // oriented box also includes empty space between the needles.
+        let coarse = Skin::new(&self.samples, &self.coarse[coarse_start..]);
+        let mut fine = None;
+        for &id in shoots {
+            let p = placements[id];
+            let origin = Vec3::from_slice(&p);
+            let rot = Quat::from_array([p[4], p[5], p[6], p[7]]);
+            let inside = |skin: &Skin| {
+                shoot_mesh
+                    .iter()
+                    .all(|&v| skin.contains(origin + rot * (Vec3::from(v) * p[3])))
+            };
+            if !shoot_mesh.is_empty()
+                && inside(&coarse)
+                && inside(
+                    fine.get_or_insert_with(|| Skin::new(&self.samples, &self.indices[first..])),
+                )
+            {
+                self.buried.push(id as u32);
             }
         }
         for tri in self.indices[first..].chunks_exact(3) {
@@ -239,10 +286,89 @@ impl Surface {
             v.normal = v.normal.try_normalize().unwrap_or(Vec3::Y);
         }
     }
+    // Both incident faces must agree to split an edge. Use the full-load
+    // dihedral angle so flat areas stay cheap and the decision never changes
+    // as snow accumulates. All interpolation includes the unloaded surface.
+    fn round_patch(&mut self, first: usize, start: usize) {
+        let triangles = self.indices.split_off(first);
+        let mut edges = BTreeMap::new();
+        let key = |a: u32, b: u32| (a.min(b), a.max(b));
+        let point = |id: u32| {
+            let v = &self.samples[id as usize];
+            v.base.extend(v.relief)
+        };
+        let mut splits = BTreeMap::new();
+        for face in triangles.chunks_exact(3) {
+            let full = |i: usize| {
+                let p = point(face[i]);
+                p.truncate() + Vec3::Y * p.w
+            };
+            let n = (full(1) - full(0))
+                .cross(full(2) - full(0))
+                .normalize_or_zero();
+            for j in 0..3 {
+                let (a, b) = key(face[j], face[(j + 1) % 3]);
+                let q = point(face[(j + 2) % 3]);
+                if let Some((normal, other)) = edges.insert((a, b), (n, q)) {
+                    if n.dot(normal) < 0.91 {
+                        let mid = (point(a) + point(b)) * 0.375 + (q + other) * 0.125;
+                        splits.insert((a, b), mid);
+                    }
+                }
+            }
+        }
+        let mut ids = BTreeMap::new();
+        for ((a, b), mid) in splits {
+            ids.insert((a, b), self.samples.len() as u32);
+            self.samples.push(Sample {
+                base: mid.truncate(),
+                relief: mid.w,
+                normal: Vec3::ZERO,
+                code: self.samples[a as usize].code,
+            });
+        }
+        for face in triangles.chunks_exact(3) {
+            let mid = [0, 1, 2].map(|j| ids.get(&key(face[j], face[(j + 1) % 3])).copied());
+            let Some(j) = (0..3).find(|&i| mid[i].is_some() && mid[(i + 2) % 3].is_none()) else {
+                if let [Some(x), Some(y), Some(z)] = mid {
+                    self.indices
+                        .extend([face[0], x, z, face[1], y, x, face[2], z, y, x, y, z]);
+                } else {
+                    self.indices.extend_from_slice(face);
+                }
+                continue;
+            };
+            let [a, b, c] = [0, 1, 2].map(|i| face[(j + i) % 3]);
+            let x = mid[j].unwrap();
+            self.indices.extend([a, x, c]);
+            if let Some(y) = mid[(j + 1) % 3] {
+                self.indices.extend([x, b, y, x, y, c]);
+            } else {
+                self.indices.extend([x, b, c]);
+            }
+        }
+        // Relax the old corners as well as the newly inserted points. The
+        // coarse mesh uses these same relaxed anchors at the transition.
+        let mut sums = vec![(glam::Vec4::ZERO, 0f32); self.samples.len() - start];
+        for tri in self.indices[first..].chunks_exact(3) {
+            for j in 0..3 {
+                let v = &self.samples[tri[(j + 1) % 3] as usize];
+                let entry = &mut sums[tri[j] as usize - start];
+                entry.0 += v.base.extend(v.relief);
+                entry.1 += 1.;
+            }
+        }
+        for (v, (sum, count)) in self.samples[start..].iter_mut().zip(sums) {
+            let q = v.base.extend(v.relief).lerp(sum / count.max(1.), 0.38);
+            v.base = q.truncate();
+            v.relief = q.w;
+        }
+    }
+
     fn pair(&mut self, base: Vec3, depth: f32, rim: f32, code: u32) -> [u32; 2] {
         let i = self.samples.len() as u32;
         for relief in [
-            depth * (1. - rim) - 0.045 * rim,
+            depth * (1. - rim * rim) - 0.025 * rim,
             -0.086 - 0.24 * depth + 0.032 * rim,
         ] {
             self.samples.push(Sample {
@@ -261,8 +387,8 @@ pub(crate) fn bake(
     placements: &[[f32; 8]],
     bindings: &[u32],
     max_cells: usize,
-    extent: [f32; 6],
-) -> [Surface;2] {
+    shoot_mesh: &[[f32; 3]],
+) -> [Surface; 2] {
     let cell = 0.20_f32;
     let mut groups = BTreeMap::new();
     let mut count = 0;
@@ -358,7 +484,7 @@ pub(crate) fn bake(
                 island.insert((x, z), c);
             }
             if island.len() >= 4 {
-                surface.patch(island, cell, &shoots, placements, extent);
+                surface.patch(island, cell, &shoots, placements, shoot_mesh);
             }
         }
         if let (Some(tree), Some(axis)) = (tree, axis) {
@@ -367,6 +493,8 @@ pub(crate) fn bake(
             }
         }
     }
+    surface.buried.sort_unstable();
+    surface.buried.dedup();
     let mut coarse = Surface {
         indices: std::mem::take(&mut surface.coarse),
         buried: surface.buried.clone(),

@@ -874,8 +874,8 @@ impl State {
                             p.rig.as_deref(),
                             &f.placements,
                             &bindings,
-                            (available_vertices / 10).min(available_indices / 48),
-                            f.card.extent,
+                            (available_vertices / 34).min(available_indices / 192),
+                            &g.positions,
                         )
                     }));
                     let patch = &levels[lod];

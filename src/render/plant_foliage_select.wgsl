@@ -37,7 +37,7 @@ fn select_rotate(q:vec4<f32>,v:vec3<f32>)->vec3<f32> {let t=2.0*cross(q.xyz,v);r
     // shoot must never discard the rest of the boughs.
     if id.x==0u && select_params.snow.x>0. {
         let distance_to_tree=distance(plant.position_scale.xyz,select_params.eye.xyz);
-        let fine=distance_to_tree<24.;
+        let fine=distance_to_tree<12.;
         let draw=4u*job.kind+select(3u,2u,fine);
         let k=atomicAdd(&select_args[draw*5u+1u],1u);
         let entry=(job.plant<<SELECT_PLACEMENT_BITS)|job.first;

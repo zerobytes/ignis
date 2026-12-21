@@ -993,7 +993,7 @@ pub(crate) fn compile_placed(
                     tree.as_ref().map_or(0, |t| t.bind(Vec3::from_slice(point)))
                 }).collect();
                 variants.push(super::canopy_deposit::bake(
-                    tree.as_deref(), &f.placements, &bindings, MAX_BYTES / 512, f.card.extent,
+                    tree.as_deref(), &f.placements, &bindings, MAX_BYTES / 4096, &p.assets[f.asset].geometry.positions,
                 ));
             }
             if let Some(image) = &mut p.impostor {
@@ -1091,7 +1091,7 @@ pub fn recipe_hash(r: &Recipe) -> Result<[u8; 32]> {
     // Bumped when the generator changes how levels are derived from a recipe.
     sink.0.update(b"ignis-plant-levels-39");
     if r.settings.canopy_snow == Some(true) {
-        sink.0.update(b"supported-canopy-3");
+        sink.0.update(b"supported-canopy-5");
     }
     serde_json::to_writer(&mut sink, r).map_err(|e| invalid(e.to_string()))?;
     Ok(sink.0.finish().as_ref().try_into().unwrap())
