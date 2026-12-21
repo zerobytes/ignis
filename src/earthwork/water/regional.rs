@@ -1,7 +1,7 @@
 //! Nested shallow-water grids. Each column owns its area exactly once.
 //! The interior of a coarser grid is a hole, not a second simulation of
 //! the refined area. Shared faces exchange cubic metres, never depths.
-use super::{Grid, WET, Water};
+use super::{Grid, WET, Water, incident_columns};
 use crate::earthwork::{Document, Site};
 use crate::render::Vertex;
 use glam::{IVec2, Vec2, Vec3};
@@ -252,7 +252,6 @@ pub(crate) fn stitch(inner: &Level, threshold: f32, fine: &mut [Vertex], coarse:
     let max_lift = 0.5 * cell;
     let origin = inner.start.as_vec2() * cell;
     let local = |v: &Vertex| ((Vec2::new(v.position[0], v.position[2]) - origin) / cell).round();
-    let side = SIDE as i32;
     let half = SIDE as f32 * 0.5;
     let radius = |p: Vec2| (p - Vec2::splat(half)).abs().max_element();
 
@@ -261,12 +260,12 @@ pub(crate) fn stitch(inner: &Level, threshold: f32, fine: &mut [Vertex], coarse:
         if radius(p) != half {
             continue;
         }
-        let p = p.as_ivec2();
+        let [vx, vz] = p.to_array().map(|axis| axis as usize);
         // When only the outer grid has a sheet, fade its open edge into
         // the ground film too. A corner can belong to up to four columns.
-        let joined = ((p.y - 1).max(0)..p.y.min(side)).any(|z| {
-            ((p.x - 1).max(0)..p.x.min(side)).any(|x| {
-                let i = z as usize * SIDE + x as usize;
+        let joined = incident_columns(vz, SIDE).any(|z| {
+            incident_columns(vx, SIDE).any(|x| {
+                let i = z * SIDE + x;
                 let depth = inner.grid.water.depth[i];
                 let head = inner.grid.column_top(i) + depth + inner.grid.water.exclusion(i);
                 depth > threshold && (head - v.position[1]).abs() <= max_lift
@@ -276,7 +275,7 @@ pub(crate) fn stitch(inner: &Level, threshold: f32, fine: &mut [Vertex], coarse:
             v.material_projection_weights[0] = 0.;
             continue;
         }
-        border[(p.y / RATIO) as usize][(p.x / RATIO) as usize] = Some(Surface::read(v));
+        border[vz / RATIO as usize][vx / RATIO as usize] = Some(Surface::read(v));
     }
 
     let ratio = RATIO as f32;

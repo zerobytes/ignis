@@ -1241,6 +1241,12 @@ pub fn mark_meshed(grid: &mut Grid, cx: usize, cz: usize) {
     grid.water.stale[cz * grid.chunks_x + cx] = false;
 }
 
+// The vertex at k touches columns k-1 and k. Keep the upper bound exclusive
+// so the first and last vertices each include their one incident column.
+fn incident_columns(k: usize, count: usize) -> std::ops::Range<usize> {
+    k.saturating_sub(1)..(k + 1).min(count)
+}
+
 /// Triangles of the water surface over one chunk: one quad per wet column,
 /// corners at the mean surface of the wet columns around them.
 pub fn chunk_vertices(
@@ -1278,8 +1284,8 @@ pub(crate) fn surface_vertices(
             let (mut low, mut high) = (f32::INFINITY, f32::NEG_INFINITY);
             let (mut dx, mut dz) = (0., 0.);
             let (mut pairs_x, mut pairs_z) = (0., 0.);
-            for k in b.saturating_sub(1)..b.min(nz) {
-                for i in a.saturating_sub(1)..a.min(nx) {
+            for k in incident_columns(b, nz) {
+                for i in incident_columns(a, nx) {
                     let c = k * nx + i;
                     if w.depth[c] <= threshold {
                         continue;
