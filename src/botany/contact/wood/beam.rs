@@ -161,6 +161,7 @@ impl Motion {
                 mode.bends.clear();
             }
         }
+        let mut publish = false;
         if active || (force > 0. && !nearby.is_empty()) {
             self.unloaded.clear();
             self.unloaded.extend_from_slice(frames);
@@ -246,6 +247,7 @@ impl Motion {
             let curved = modes.iter().filter(|m| !m.bends.is_empty()).count();
             self.curved += curved;
             if active || curved > 0 {
+                publish = true;
                 // Include branches carried into the controller by a parent.
                 nearby.clear();
                 let center = q.conjugate() * (body.center - origin) / scale;
@@ -264,16 +266,22 @@ impl Motion {
                 }
             }
         }
-        let joints = Arc::make_mut(&mut self.palette.joints);
-        self.palette
-            .addresses
-            .insert(instance.id.clone(), base as u32 + 1);
-        joints.extend(frames.iter().map(|f| {
-            [
-                f.rotation.to_array(),
-                f.translation.extend(blend).to_array(),
-            ]
-        }));
+        // Keep the absolute pose for colliders. Only contact relative to
+        // the wind-loaded pose may change the renderer's continuous sway.
+        if publish {
+            let joints = Arc::make_mut(&mut self.palette.joints);
+            self.palette
+                .addresses
+                .insert(instance.id.clone(), joints.len() as u32 + 1);
+            joints.extend(frames.iter().zip(&self.unloaded).map(|(f, rest)| {
+                if f.rotation == rest.rotation && f.translation == rest.translation {
+                    return [Quat::IDENTITY.to_array(), [0., 0., 0., blend]];
+                }
+                let rotation = (f.rotation * rest.rotation.conjugate()).normalize();
+                let translation = f.translation - rotation * rest.translation;
+                [rotation.to_array(), translation.extend(blend).to_array()]
+            }));
+        }
         Some(base)
     }
 }

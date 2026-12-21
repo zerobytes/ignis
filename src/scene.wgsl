@@ -2546,14 +2546,16 @@ fn beam_vertex(i:StaticInstance,p:vec3<f32>,base:u32,code:u32)->BeamVertex{
     let t=f32(code>>20u)/4095.;
     let a=beam_fetch(j,0u);let b=beam_fetch(j+1u,0u);
     let u=beam_fetch(j,1u);let v=beam_fetch(j+1u,1u);
-    let local=mix(beam_rotate(a,p)+u.xyz,beam_rotate(b,p)+v.xyz,t);
+    let m=mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz);
+    let rest=i.translation.xyz+m*p;
+    let sway=plant_sway(i,p,rest);
+    // Uniform-scale instances. Apply only the residual bend in tree space.
+    let w=p+transpose(m)*(sway-rest)/max(dot(i.y.xyz,i.y.xyz),1e-12);
+    let delta=mix((beam_rotate(a,w)-w)+u.xyz,(beam_rotate(b,w)-w)+v.xyz,t);
     let rot=normalize(mix(a,select(-b,b,dot(a,b)>=0.),t));
     let weight=u.w;
     out.rotation=normalize(mix(out.rotation,select(-rot,rot,rot.w>=0.),weight));
-    let m=mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz);
-    let rest=i.translation.xyz+m*p;
-    var moved=i.translation.xyz+m*local;
-    if weight<1. {moved=mix(plant_sway(i,p,rest),moved,weight);}
+    var moved=sway+(m*delta)*weight;
     if globals.contact[1].y>0. && (u32(materials.items[i.material].wind2.w)&255u)>0u{
         // Bound joints already resolve the path. Project residual overlap only.
         moved=plant_boundary(moved,moved);
