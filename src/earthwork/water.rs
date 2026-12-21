@@ -575,6 +575,18 @@ pub fn drain(grid: &mut Grid, shape: &Shape) -> f32 {
 
 /// Advances the water of one site by `dt` seconds.
 pub fn step(grid: &mut Grid, params: &Water, materials: &[super::Material], dt: f32) {
+    step_columns(grid, params, materials, dt, None);
+}
+
+/// Covered parent columns have no local faces. The finer grid owns their
+/// inventory and exchanges water across its perimeter separately.
+fn step_columns(
+    grid: &mut Grid,
+    params: &Water,
+    materials: &[super::Material],
+    dt: f32,
+    owned: Option<&[bool]>,
+) {
     const G: f32 = 9.81;
     let (nx, nz, cell) = (grid.nx, grid.nz, grid.cell);
     let (cxn, czn) = (grid.chunks_x, grid.chunks_z);
@@ -651,7 +663,7 @@ pub fn step(grid: &mut Grid, params: &Water, materials: &[super::Material], dt: 
                             let d = depth[c];
                             // A film of WET stays: it wets the ground but does
                             // not flow, so a puddle does not spread forever.
-                            if d <= WET {
+                            if d <= WET || owned.is_some_and(|mask| !mask[c]) {
                                 *slot = [0.; 4];
                                 continue;
                             }
@@ -670,6 +682,7 @@ pub fn step(grid: &mut Grid, params: &Water, materials: &[super::Material], dt: 
                             };
                             for (face, n) in around.into_iter().enumerate() {
                                 let other = match n {
+                                    Some(n) if owned.is_some_and(|mask| !mask[n]) => None,
                                     Some(n) => Some(heights[n] + depth[n]),
                                     None if open => Some(heights[c]),
                                     None => None,
@@ -1251,7 +1264,7 @@ pub(crate) fn surface_vertices(
     let (x0, x1, z0, z1) = chunk_range([grid.nx as u32, grid.nz as u32], cx, cz);
     let (nx, nz) = (grid.nx, grid.nz);
     let w = &grid.water;
-    let surface = |c: usize| grid.origin.y + grid.columns[c].height + w.depth[c] + w.exclusion(c);
+    let surface = |c: usize| grid.column_top(c) + w.depth[c] + w.exclusion(c);
     // Share height and shading normal at every wet corner, including
     // corners on a chunk boundary. Only differences across wet faces
     // contribute slope. A dry neighbour is not a drop to the ground.
@@ -1262,6 +1275,7 @@ pub(crate) fn surface_vertices(
             let mut sum = 0.;
             let mut count = 0.;
             let mut corner_depth = 0.;
+            let (mut low, mut high) = (f32::INFINITY, f32::NEG_INFINITY);
             let (mut dx, mut dz) = (0., 0.);
             let (mut pairs_x, mut pairs_z) = (0., 0.);
             for k in b.saturating_sub(1)..b.min(nz) {
@@ -1271,6 +1285,8 @@ pub(crate) fn surface_vertices(
                         continue;
                     }
                     let y = surface(c);
+                    low = low.min(y);
+                    high = high.max(y);
                     sum += y;
                     corner_depth += w.depth[c];
                     count += 1.;
@@ -1310,7 +1326,11 @@ pub(crate) fn surface_vertices(
             } else {
                 [0.; 2]
             };
-            corners.push((position, normal.to_array(), values));
+            // A regional sheet can meet another pool across a bank, even
+            // diagonally. Only share a corner within half a cell of every
+            // contributing head. Otherwise each sheet ends at its own level.
+            let split = threshold > WET && (high - y).max(y - low) > grid.cell * 0.5;
+            corners.push((position, normal.to_array(), values, split));
         }
     }
     let mut out = Vec::new();
@@ -1336,7 +1356,12 @@ pub(crate) fn surface_vertices(
                 }
             });
             for t in [0, 2, 1, 0, 3, 2] {
-                let (position, normal, [absorb, alpha]) = corners[quad[t]];
+                let (mut position, mut normal, [absorb, mut alpha], split) = corners[quad[t]];
+                if split {
+                    position[1] = surface(c);
+                    normal = glam::Vec3::Y.to_array();
+                    alpha = 0.;
+                }
                 let (colour, coverage) =
                     local.unwrap_or_else(|| (shallow.lerp(deep, absorb), alpha));
                 let mut v = super::vertex(position, normal, colour.to_array());

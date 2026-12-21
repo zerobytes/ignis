@@ -22,8 +22,6 @@ pub(crate) struct Level {
     pub start: IVec2,
     pub stores: Vec<Stores>,
     pub active: Vec<bool>,
-    // Keep actual ground heights also for covered columns.
-    pub bed: Vec<f32>,
     links: Vec<Link>,
 }
 #[derive(Clone, Copy)]
@@ -71,7 +69,6 @@ impl Level {
             start,
             stores: vec![Stores::default(); COUNT],
             active: vec![true; COUNT],
-            bed: vec![0.; COUNT],
             links: Vec::new(),
         }
     }
@@ -83,7 +80,6 @@ impl Level {
             let p = self.start + xy(i);
             let j = outer.index(parent(p)).unwrap();
             outer.active[j] = false;
-            outer.grid.columns[j].height = 1e12;
             for d in [IVec2::X, IVec2::Y, -IVec2::X, -IVec2::Y] {
                 if self.index(p + d).is_none() {
                     let coarse = outer.index(parent(p + d)).unwrap();
@@ -94,6 +90,10 @@ impl Level {
                 }
             }
         }
+    }
+    pub fn step(&mut self, params: &Water, dt: f32) {
+        self.grid.water.wet.fill(true);
+        super::step_columns(&mut self.grid, params, &[], dt, Some(&self.active));
     }
     pub fn exchange(&mut self, outer: &mut Self, dt: f32, damping: f32) -> [f64; 2] {
         let mut transfer = [0.; 2];
@@ -168,14 +168,16 @@ impl Level {
         let film = stock.liquid.min(f64::from(WET));
         let mut mobile = (stock.liquid - film) * 16.;
         if mobile > 0. {
-            indices.sort_unstable_by(|a, b| self.bed[*a].total_cmp(&self.bed[*b]));
+            let bed = |i: usize| self.grid.columns[i].height;
+            indices.sort_unstable_by(|&a, &b| bed(a).total_cmp(&bed(b)));
         }
         for k in (0..16).rev() {
             let i = indices[k];
             let fill = if mobile > 0. {
+                let height = self.grid.columns[i].height;
                 let relief: f64 = indices[..k]
                     .iter()
-                    .map(|&j| f64::from(self.bed[i] - self.bed[j]))
+                    .map(|&j| f64::from(height - self.grid.columns[j].height))
                     .sum();
                 ((mobile - relief) / (k + 1) as f64).max(0.)
             } else {
@@ -247,6 +249,7 @@ pub(crate) fn stitch(inner: &Level, threshold: f32, fine: &mut [Vertex], coarse:
     const LAST: usize = SIDE / RATIO as usize;
     let mut border = [[None; LAST + 1]; LAST + 1];
     let cell = inner.grid.cell;
+    let max_lift = 0.5 * cell;
     let origin = inner.start.as_vec2() * cell;
     let local = |v: &Vertex| ((Vec2::new(v.position[0], v.position[2]) - origin) / cell).round();
     let side = SIDE as i32;
@@ -261,12 +264,17 @@ pub(crate) fn stitch(inner: &Level, threshold: f32, fine: &mut [Vertex], coarse:
         let p = p.as_ivec2();
         // When only the outer grid has a sheet, fade its open edge into
         // the ground film too. A corner can belong to up to four columns.
-        let wet = ((p.y - 1).max(0)..p.y.min(side)).any(|z| {
-            ((p.x - 1).max(0)..p.x.min(side))
-                .any(|x| inner.grid.water.depth[z as usize * SIDE + x as usize] > threshold)
+        let joined = ((p.y - 1).max(0)..p.y.min(side)).any(|z| {
+            ((p.x - 1).max(0)..p.x.min(side)).any(|x| {
+                let i = z as usize * SIDE + x as usize;
+                let depth = inner.grid.water.depth[i];
+                let head = inner.grid.column_top(i) + depth + inner.grid.water.exclusion(i);
+                depth > threshold && (head - v.position[1]).abs() <= max_lift
+            })
         });
-        if !wet {
+        if !joined {
             v.material_projection_weights[0] = 0.;
+            continue;
         }
         border[(p.y / RATIO) as usize][(p.x / RATIO) as usize] = Some(Surface::read(v));
     }
@@ -290,13 +298,20 @@ pub(crate) fn stitch(inner: &Level, threshold: f32, fine: &mut [Vertex], coarse:
         let t = distance / ratio;
         let keep = t * t * (3. - 2. * t);
         let original = Surface::read(v);
-        let target = match (a, b) {
-            (Some(a), Some(b)) => a.blend(b, q.fract().max_element()),
-            _ => Surface {
-                coverage: 0.,
-                ..original
-            },
-        };
-        target.blend(original, keep).write(v);
+        // A shallow-water mesh cannot represent a vertical connection.
+        // A missing or incompatible neighbour only changes opacity, never
+        // elevation. Keep split corners at their own column's height.
+        if let (Some(a), Some(b)) = (a, b)
+            && original.coverage > 0.
+            && a.coverage > 0.
+            && b.coverage > 0.
+        {
+            let target = a.blend(b, q.fract().max_element());
+            if (target.height - original.height).abs() <= max_lift {
+                target.blend(original, keep).write(v);
+                continue;
+            }
+        }
+        v.material_projection_weights[0] *= keep;
     }
 }

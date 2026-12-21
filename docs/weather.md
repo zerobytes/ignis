@@ -141,7 +141,9 @@ Five nested 32 × 32 grids sample terrain at 0.75, 3, 12, 48 and 192 m.
 The inner grid uses collision terrain and generated crowns. Outer grids use
 planet elevations and open-air precipitation at the current weather reference.
 A shared edge transfers cubic metres in both directions. Covered parent
-cells do not receive precipitation or simulate flow. On movement, groups of
+cells retain their terrain elevations. The ownership mask excludes them
+from precipitation and blocks local flow on both sides of each covered
+face, leaving transfers to the shared edge. On movement, groups of
 16 columns merge by area. Refinement fills the lowest children first.
 Soil, canopy storage and liquid survive changes in resolution. The regional
 boundary is closed and spans 6144 m per side. Outside it, previously visited
@@ -217,8 +219,11 @@ saturation, velocity and depth across resolutions. The three finest levels
 also draw Earthwork water geometry above 2.5% of cell width. Across the
 last four rows of each finer mesh, the surface blends towards the adjoining
 coarse edge. Elevation, normal, colour and opacity share the same interpolation
-at the boundary. Where only one level has a sheet, its exposed edge fades
-into the wet ground. This changes only the rendered vertices. The solver
+at a connected boundary. A corner more than half a cell vertically from
+any contributing water level splits into separate edges at each column's
+own height. A coarse edge can move a fine vertex by at most half a fine
+cell. Missing or incompatible neighbours fade into the wet ground instead
+of forming a wall. These limits apply only to the rendered vertices. The solver
 retains its column volumes and player collision height stays unchanged.
 Manual doses use a limited settle time.
 

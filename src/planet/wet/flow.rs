@@ -100,13 +100,12 @@ impl Flow {
                 let bed = if l == 0 && cells[i].height.is_finite() {
                     cells[i].height + anchor.pose.altitude_meters as f32
                 } else if let Some((o, j)) = prior {
-                    o.bed[j]
+                    o.grid.columns[j].height
                 } else {
                     let pos = next.centre(i) - self.offset;
                     let (unit, _) = anchor.unproject(Vec3::new(pos.x, 0., pos.y).as_dvec3());
                     world.sampler.height(unit) as f32
                 };
-                next.bed[i] = bed;
                 next.grid.columns[i].height = bed;
                 if let Some((o, j)) = prior {
                     next.grid.water.copy_flow(i, &o.grid.water, j);
@@ -262,8 +261,7 @@ impl Flow {
                 }
                 water::waves::displace_feet(&mut self.levels[0].grid, feet, s.waves.contact);
                 for level in &mut self.levels {
-                    level.grid.water.wet.fill(true);
-                    water::step(&mut level.grid, &self.params, &[], h);
+                    level.step(&self.params, h);
                 }
             }
         } else if !wet {
