@@ -2,7 +2,7 @@ struct FieldVertex { p: vec4<f32>, n: vec4<f32> };
 struct FieldSnow {
     axis_x:vec4<f32>, axis_z:vec4<f32>, metric:vec4<f32>, depth:array<vec4<f32>,256>
 };
-struct FieldParams {metric:vec4<f32>,grid:vec4<u32>,color:vec4<f32>,levels:array<vec4<u32>,6>,profile:array<vec4<f32>,2>,transform:mat4x4<f32>,domain:vec4<u32>,shape:array<vec4<f32>,2>,gradient:vec4<f32>,wind:vec4<u32>,exclusion:vec4<u32>,clumps:array<vec4<f32>,3>,blade_light:vec4<f32>,waves:array<vec4<f32>,2>,contact:array<vec4<f32>,25>,peak:vec4<f32>,snow:FieldSnow};
+struct FieldParams {metric:vec4<f32>,grid:vec4<u32>,color:vec4<f32>,levels:array<vec4<u32>,6>,profile:array<vec4<f32>,2>,transform:mat4x4<f32>,domain:vec4<u32>,shape:array<vec4<f32>,2>,gradient:vec4<f32>,wind:vec4<u32>,exclusion:vec4<u32>,clumps:array<vec4<f32>,3>,blade_light:vec4<f32>,waves:array<vec4<f32>,2>,contact:array<vec4<f32>,25>,peak:vec4<f32>,snow:FieldSnow,water:array<vec4<u32>,1280>};
 struct BladeVertex {root:vec4<f32>,center:vec4<f32>};
 @group(1) @binding(0) var<storage,read> field_heights:array<f32>;
 @group(1) @binding(1) var<storage,read> field_vertices:array<FieldVertex>;
@@ -225,9 +225,30 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
         // The static tuft shape crosses the snow at its undisturbed position.
         // Only the length above this support contributes to wind or contact.
         let h=max(position.y-base.y-burial,0.0);
-        if (field.wind.z>0u || touch) && !hidden && !excluded && (burial==0. || h>0.) {
+        let hydraulic=field.domain.y>0u && field.peak.z>0. && globals.runoff_levels[0].w>0.;
+        if (field.wind.z>0u || touch || hydraulic) && !hidden && !excluded && (burial==0. || h>0.) {
             var bend=vec2<f32>(0.0);
-            if field.wind.z>0u {
+            var current=vec2<f32>(0.);
+            var air=1.;
+            var submerged=0.;
+            if hydraulic && h>0. {
+                let root=vec4<f32>(world_base,1.);
+                let coord=vec2<f32>(dot(root,globals.film_x),dot(root,globals.film_z))+globals.film_origin.xy;
+                let water=blade_water(coord);
+                if water.z>0.001 {
+                    // Integrate curvature from the snow line to this vertex.
+                    // A submerged segment carries its slope into the free tip.
+                    submerged=min(1.,water.z/h);
+                    air=1.-submerged;
+                    let impulse=water.xy-1.6*local_slope(coord);
+                    let flow=globals.film_x.xyz*impulse.x+globals.film_z.xyz*impulse.y;
+                    let v=vec2<f32>(dot(field.transform[0].xyz,flow),dot(field.transform[2].xyz,flow));
+                    let speed=length(v);
+                    current=v*(0.42*speed/(0.12+speed*speed));
+                    if field.exclusion.y>0u && bitcast<f32>(field.wind.w)<=0. {current=vec2<f32>(0.);}
+                }
+            }
+            if field.wind.z>0u && air>0. {
                 bend=field_bend(world_base);
                 if field.waves[1].y>0.0 || field.waves[1].z>0.0 {
                     let crest=gust_wave(xz);
@@ -239,6 +260,9 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
                     wave_crest=crest*select(1.,smoothstep(0.,0.15,h),burial>0.);
                 }
             }
+            let wind_bend=bend;
+            bend=mix(current,wind_bend,air*air);
+            wave_crest*=air*air;
             var pressed=0.0;
             if touch {
                 let response=field.contact[min(u32(aux.root.w),24u)].xy;
@@ -267,7 +291,10 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
             let ratio=h/max(field.shape[0].y,0.05);
             let compliance=mix(ratio,min(ratio,0.94),pressed);
             position+=vec3<f32>(bend.x*h*compliance,-0.5*dot(bend,bend)*h*compliance*compliance,bend.y*h*compliance);
-            normal.y-=dot(normal.xz,bend)*2.0*compliance;
+            // Slope uses the first power of exposed length. Preserve the
+            // existing body-contact correction on top of the fluid response.
+            let slope=bend+(wind_bend-current)*(air*submerged*(1.-pressed));
+            normal.y-=dot(normal.xz,slope)*2.0*compliance;
             normal=normalize(normal);
         }
         let height=clamp((v.p.y-aux.root.y)/field.profile[1].w,0.0,1.0);
@@ -310,6 +337,34 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
     var out:VertexOut;out.clip=globals.view_projection*vec4<f32>(position,1.0);out.world=position;
     out.normal=normal;
     out.color=color;out.rest=position;out.material=0u;out.material_projection_weights=abs(out.normal);if hidden {out.clip=vec4<f32>(2.0,2.0,2.0,1.0);}return out;
+}
+// Same regional coordinates and transition weights as runoff_at. Decode
+// depth in metres before interpolation so the shoreline stays continuous.
+fn blade_water_cell(level:u32,p:vec2<u32>)->vec3<f32>{
+    let i=level*1024u+p.y*32u+p.x;
+    let word=field.water[i/4u][i%4u];
+    if word==0u {return vec3<f32>(0.);}
+    let velocity=(vec2<f32>(f32((word>>16u)&255u),f32(word>>24u))-128.)/31.;
+    return vec3<f32>(velocity,f32(word&65535u)*0.001);
+}
+fn blade_water(p:vec2<f32>)->vec3<f32>{
+    var sum=vec3<f32>(0.);
+    var left=1.;
+    for(var l=0u;l<5u;l++){
+        let tile=globals.runoff_levels[l];
+        let uv=(p-tile.xy)/tile.z-0.5;
+        let edge=15.5-max(abs(uv.x-15.5),abs(uv.y-15.5));
+        if edge<=0. {continue;}
+        let i=vec2<u32>(floor(uv));
+        let t=fract(uv);
+        let a=mix(blade_water_cell(l,i),blade_water_cell(l,i+vec2<u32>(1,0)),t.x);
+        let b=mix(blade_water_cell(l,i+vec2<u32>(0,1)),blade_water_cell(l,i+vec2<u32>(1,1)),t.x);
+        let w=left*smoothstep(0.,4.,edge);
+        sum+=w*mix(a,b,t.y);
+        left-=w;
+        if left<=0. {break;}
+    }
+    return sum;
 }
 @vertex fn vs_field(@location(0) block:vec4<u32>,@builtin(vertex_index) vertex:u32)->VertexOut{return field_surface(block,vertex,false);}
 @vertex fn vs_field_shadow(@location(0) block:vec4<u32>,@builtin(vertex_index) vertex:u32)->ShadowOut{let v=field_surface(block,vertex,true);var out:ShadowOut;out.clip=globals.shadow_projection*vec4<f32>(v.world,1.0);out.rest=v.rest;out.material=0u;if v.world.y < -900000.0 {out.clip=vec4<f32>(2.0,2.0,2.0,1.0);}return out;}

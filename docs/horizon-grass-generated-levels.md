@@ -86,3 +86,29 @@ triangle count: the next limit is per instance and per vertex, not geometry.
 
 To use it in a project, set `rendering.generated_levels` in the grass
 configuration and prepare the templates again (`prepare_planet_grass`).
+
+## Grass in moving water
+
+Planet grass reads the active Earthwork puddle grids in the same local
+coordinates as the water surface. Each frame with mobile water carries
+five 32 × 32 layers, with depth in millimetres and the existing two flow
+velocity bytes per cell. Linear depth retains the distinction between a
+shallow puddle and a flooded blade even when film shading has saturated.
+Inner cells are averaged into the next layer for filtering at grid seams.
+The capture field `planet_grass.hydraulic_bend` indicates that a water
+field is available. Individual roots can still be dry.
+
+For a vertex at height h above the snow support, the wind contribution
+scales with the square of the fraction of h above water. This follows
+from integrating the blade's existing quadratic bend over the exposed
+length. The submerged length contributes the complementary displacement
+and carries its slope into the tip. Full immersion suppresses gusts,
+flutter and their highlight. Standing water alone adds no movement.
+The current is projected into the grass frame and combined with the
+downhill slope of local contact waves as a visual impulse. Water bend
+saturates at 0.42 within the normal wind envelope. Body contact still
+applies afterwards. Camera and shadow geometry share this deformation.
+
+The response is one-way. Grass does not change the hydraulic inventory
+or obstruct flow. It samples a water column at the root and does not
+simulate buoyancy, individual stem inertia or underwater turbulence.

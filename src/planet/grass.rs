@@ -389,6 +389,7 @@ pub(crate) struct State {
 }
 #[derive(Clone)]
 pub(crate) struct Frame {
+    pub water: Option<Arc<super::wet::GrassWater>>,
     pub snow: Option<Arc<super::wet::SnowField>>,
     pub contact: Contact,
     pub config: Config,
@@ -414,9 +415,11 @@ impl State {
         materials: usize,
         wind_response: Option<f32>,
         snow: Option<Arc<super::wet::SnowField>>,
+        water: Option<Arc<super::wet::GrassWater>>,
     ) -> Frame {
         let q = self.anchor.rotation_to(current).as_quat();
         Frame {
+            water,
             snow,
             contact: self.contact,
             wind_response,

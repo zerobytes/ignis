@@ -201,6 +201,15 @@ impl World {
         }
         Some(reading)
     }
+    pub(crate) fn grass_water(&self) -> Option<std::sync::Arc<super::wet::GrassWater>> {
+        let state = self.precipitation.as_ref()?;
+        let settings = &state.settings.event.surfaces;
+        if !settings.enabled || !settings.puddles {
+            return None;
+        }
+        state.patch.as_ref()?.grass_water()
+    }
+
     pub(crate) fn grass_snow(&self) -> Option<std::sync::Arc<super::wet::SnowField>> {
         let state = self.precipitation.as_ref()?;
         let settings = &state.settings.event.surfaces;

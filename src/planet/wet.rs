@@ -134,6 +134,10 @@ pub(crate) struct SnowField {
     pub depth: [[f32; 4]; N / 4],
 }
 
+/// The film atlas compresses depth for shading and saturates in deep pools.
+/// Keep millimetres alongside its two signed velocity bytes for vegetation.
+pub(crate) type GrassWater = [[[u32; 4]; N / 4]; flow::LEVELS];
+
 pub(super) enum Exposure {
     Batch,
     Preview(f32),
@@ -620,6 +624,46 @@ impl Patch {
             snow_balance: self.balance,
         })
     }
+    pub(super) fn grass_water(&self) -> Option<std::sync::Arc<GrassWater>> {
+        use water::regional::{RATIO, xy};
+        let flow = self.flow.as_ref()?;
+        if flow.levels.len() != flow::LEVELS || flow.totals.surface_m3 <= 0. {
+            return None;
+        }
+        let mut data: GrassWater = Zeroable::zeroed();
+        let mut wet = false;
+        for (l, level) in flow.levels.iter().enumerate() {
+            for i in 0..N {
+                let mm = if level.active[i] {
+                    let depth = level.grid.water.depth[i];
+                    if depth <= water::WET {
+                        continue;
+                    }
+                    wet = true;
+                    (depth * 1000.).round().min(65535.) as u32
+                } else {
+                    // Match the atlas transition without averaging encoded depths.
+                    let inner = &flow.levels[l.checked_sub(1)?];
+                    let j = inner.index((level.start + xy(i)) * RATIO)?;
+                    let mut sum = 0;
+                    let n = RATIO as usize;
+                    for z in 0..n {
+                        for x in 0..n {
+                            let k = j + z * SIDE + x;
+                            sum += data[l - 1][k / 4][k % 4] & 65535;
+                        }
+                    }
+                    sum / (n * n) as u32
+                };
+                if mm > 0 {
+                    let pixel = flow.atlas[(l * N + i) / 4][i % 4];
+                    data[l][i / 4][i % 4] = mm | ((pixel & 0x00ffff00) << 8);
+                }
+            }
+        }
+        wet.then(|| std::sync::Arc::new(data))
+    }
+
     pub(super) fn snow_field(&self, current: Anchor, settings: &Surfaces) -> Option<SnowField> {
         let density = settings.snow.density_kg_m3;
         let open = deposit::depth(self.reference.total(), density) as f32;

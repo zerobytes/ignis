@@ -623,6 +623,7 @@ struct Params {
     // Maximum template height relative to its scaling denominator, per role.
     peak: [f32; 4],
     snow: crate::planet::wet::SnowField,
+    water: crate::planet::wet::GrassWater,
 }
 /// Gust waves of planet grass: [direction x, direction z, front offset m,
 /// time s] and [1/wavelength, strength, flutter, sheen]; zero without wind.
@@ -659,6 +660,7 @@ pub struct Stats {
     pub source_sites: usize,
     pub visible_blocks: usize,
     pub buried_by_snow: bool,
+    pub hydraulic_bend: bool,
     pub selected_sites: usize,
     pub triangles: usize,
     pub gpu_bytes: u64,
@@ -1178,6 +1180,7 @@ impl Gpu {
             contact: Default::default(),
             peak: [0.; 4],
             snow: Zeroable::zeroed(),
+            water: Zeroable::zeroed(),
             wind: [
                 pack.tiles[0]
                     * pack.tiles[1]
@@ -1469,6 +1472,11 @@ impl Gpu {
         wind: Option<&crate::wind::grid::Source>,
     ) -> Result<()> {
         self.stats.buried_by_snow = false;
+        self.stats.hydraulic_bend = frame.water.is_some();
+        self.params.peak[2] = if self.stats.hydraulic_bend { 1. } else { 0. };
+        if let Some(water) = frame.water.as_deref() {
+            self.params.water = *water;
+        }
         if let Some(snow) = frame.snow.as_deref() {
             let config = frame.config;
             let mut peak = self.params.peak[0] * config.blade_height_meters[1];
@@ -1585,7 +1593,7 @@ impl Gpu {
             .map(|m| m * transform);
         let player = transform.inverse().transform_point3(Vec3::ZERO);
         let tallest = self.params.shape[0].into_iter().fold(0., f32::max);
-        let wind_margin = if self.params.wind[2] > 0 { tallest * 0.5 } else { 0. };
+        let wind_margin = if self.params.wind[2] > 0 || self.stats.hydraulic_bend { tallest * 0.5 } else { 0. };
         let contact_margin = tallest * self.params.clumps[0][2].max(1.) * 1.12;
         let bounds = if self.stats.buried_by_snow { &[][..] } else { self.bounds.as_slice() };
         for (i, b) in bounds.iter().enumerate() {
