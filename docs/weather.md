@@ -464,10 +464,15 @@ stencil to round the lips and relaxes the resulting mesh once. The coarser mesh 
 fans of the cells. Both levels share the original boundary anchors.
 Accumulation reveals a growing subset of a fixed threshold field in the
 plant's horizontal rest coordinates. The weather controls relief separately.
-At full cover and at least 29.9 mm of visible depth both levels skip shoots
-whose vertices lie inside both loaded meshes with 8 mm clearance along
-the vertical axis. The generator records this once per template. It is
-a rest-pose estimate and can differ after deformation. The shared shoot
+The generator records per-shoot minimum depth and coverage. For each
+vertex, vertical intersections with both meshes bound the relief needed
+to maintain 8 mm clearance from the upper and lower skins. Coverage is
+bounded by the maximum noise lattice value over the shoot footprint.
+Thresholds round up to millimetres and 32nds of coverage. The GPU skips
+enclosed shoots before selecting cards or geometry in both passes and
+restores them as snow melts. Both snow meshes must fit the buffer budget.
+Legacy data without thresholds requires full coverage and 30 mm relief.
+These are rest-pose estimates and can differ after deformation. Shared
 geometry remains resident for exposed copies and thaw.
 
 With precomputed snow enabled, the generator also projects the loaded
@@ -480,6 +485,9 @@ images. Geometry remains subject to the shared buffer budget.
 Capture statistics under `plant_foliage` report `snow_ready_templates`,
 `deposit_triangles` and `buried_shoots` across templates. These are source
 counts, independent of how many placements are visible this frame.
+`snow_culled_copies` counts camera copies meeting the current thresholds
+before frustum rejection, using template prefix sums without GPU readback.
+It does not measure how many copies would have been visible.
 
 Use **Relevo máximo nos galhos** (`branch_relief_mm`, 0–100 mm) to limit
 the silhouette change. Zero keeps colour coverage. Changing this limit

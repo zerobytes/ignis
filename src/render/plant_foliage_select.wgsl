@@ -24,6 +24,7 @@ struct SelectParams {planes:array<vec4<f32>,6>,eye:vec4<f32>,lod:vec4<f32>,snow:
 @group(0) @binding(5) var<storage,read_write> select_args:array<atomic<u32>>;
 // Entries: plant and placement, then the card's scale (f32 bits).
 @group(0) @binding(6) var<storage,read_write> select_list:array<vec2<u32>>;
+@group(0) @binding(7) var<storage,read> select_metadata:array<u32>;
 const SELECT_PLACEMENT_BITS:u32=21u;
 fn select_rotate(q:vec4<f32>,v:vec3<f32>)->vec3<f32> {let t=2.0*cross(q.xyz,v);return v+q.w*t+cross(q.xyz,t);}
 @compute @workgroup_size(64) fn select_foliage(@builtin(global_invocation_id) id:vec3<u32>) {
@@ -45,7 +46,10 @@ fn select_rotate(q:vec4<f32>,v:vec3<f32>)->vec3<f32> {let t=2.0*cross(q.xyz,v);r
     }
     var c=select_placements[placement];
     if c.position_scale.w<0. {
-        if select_params.snow.x>=0.0299 && select_params.snow.y>=0.999 {return;}
+        if select_params.snow.z>0. {
+            let limits=select_metadata[3u*placement+2u];
+            if u32(select_params.snow.z)>=(limits&255u) && u32(select_params.snow.w)>=(limits>>8u) {return;}
+        }
         c.position_scale.w=abs(c.position_scale.w);
     }
     let s=plant.position_scale.w;

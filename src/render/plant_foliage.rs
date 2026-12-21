@@ -87,6 +87,7 @@ struct Template {
     indices: std::ops::Range<u32>,
     base_vertex: i32,
     snow_ranges: [std::ops::Range<u32>; 2],
+    burial_counts: Vec<u32>,
     placements: std::ops::Range<u32>,
     /// Its card serves copies up to this many times the geometry length.
     reach: f32,
@@ -109,6 +110,7 @@ pub(crate) struct Stats {
     pub deposit_triangles: [usize; 2],
     pub snow_ready_templates: usize,
     pub buried_shoots: usize,
+    pub snow_culled_copies: usize,
     pub placements: usize,
     pub buffer_bytes: u64,
     pub card_bytes: u64,
@@ -246,6 +248,7 @@ impl State {
                     ),
                     entry(5, compute, storage(false, false)),
                     entry(6, compute, storage(false, false)),
+                    entry(7, compute, storage(true, false)),
                 ],
             },
         );
@@ -532,6 +535,14 @@ impl State {
             self.upload_plants(device, queue, &plants);
             self.uploaded = plants;
         }
+        // Same bins as the GPU. Count rejected camera copies before the
+        // frustum without GPU readback or walking individual shoots.
+        let depth = (snow[0]*1000.).clamp(0.,30.) as usize;
+        let cover = (snow[1]*32.).clamp(0.,32.) as usize;
+        self.stats.snow_culled_copies = self.near.iter()
+            .flat_map(|p| &self.pack_templates[p.pack[0] as usize])
+            .map(|&t| self.templates[t].burial_counts.get(depth*33+cover).copied().unwrap_or(0) as usize)
+            .sum();
         // Frustum planes (inward) from the rows of the view projection.
         let m = view_projection.transpose();
         let rows = [m.x_axis, m.y_axis, m.z_axis, m.w_axis];
@@ -565,7 +576,7 @@ impl State {
                 bytemuck::bytes_of(&SelectParams {
                     planes,
                     eye: [eye.x, eye.y, eye.z, focal_px],
-                    snow: [snow[0], snow[1], 0., 0.],
+                    snow: [snow[0], snow[1], depth as f32, cover as f32],
                     lod: [geometry_px, cull, air_density, thin_px],
                 }),
             );
@@ -735,6 +746,10 @@ impl State {
                         binding: 6,
                         resource: lists.list.as_entire_binding(),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: self.template_of.as_entire_binding(),
+                    },
                 ],
             }));
             lists.draw = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -848,7 +863,7 @@ impl State {
                         .rig
                         .as_ref()
                         .map_or(0, |tree| tree.bind(glam::Vec3::from_slice(placement)));
-                    template_of.extend([t, binding]);
+                    template_of.extend([t, binding, 0]);
                     bindings.push(binding);
                 }
                 let e = f.card.extent;
@@ -884,14 +899,6 @@ impl State {
                     {
                         return 0..0;
                     }
-                    // Signed scale only in the render buffer. The high-detail
-                    // covered variant can omit these copies before card selection.
-                    if lod == 0 && !patch.indices.is_empty() {
-                        for &id in &patch.buried {
-                            placements[start as usize + id as usize][3] *= -1.;
-                        }
-                        stats.buried_shoots += patch.buried.len();
-                    }
                     available_vertices -= patch.samples.len();
                     available_indices -= patch.indices.len();
                     let base = vertices.len() as u32;
@@ -914,12 +921,36 @@ impl State {
                     indices.extend(patch.indices.iter().map(|&i| base + i));
                     offset..indices.len() as u32
                 });
+                let mut burial_counts = Vec::new();
+                // Never suppress foliage if either LOD failed its buffer budget.
+                if snow_ranges.iter().all(|r| !r.is_empty())
+                    && let Some(levels) = cached.or(fallback.as_ref())
+                    && !levels[0].buried.is_empty()
+                {
+                    let patch = &levels[0];
+                    burial_counts.resize(31*33,0u32);
+                    for (k,&id) in patch.buried.iter().enumerate() {
+                        let [d,c] = patch.burial.get(k).copied().unwrap_or([30,32]);
+                        let at = start as usize + id as usize;
+                        placements[at][3] = -placements[at][3].abs();
+                        template_of[3*at+2] = u32::from(d) | (u32::from(c)<<8);
+                        burial_counts[d as usize*33+c as usize] += 1;
+                    }
+                    for i in 33..burial_counts.len() {
+                        burial_counts[i] += burial_counts[i-33];
+                    }
+                    for row in burial_counts.chunks_exact_mut(33) {
+                        for c in 1..33 { row[c] += row[c-1]; }
+                    }
+                    stats.buried_shoots += patch.buried.len();
+                }
                 for (total, range) in stats.deposit_triangles.iter_mut().zip(&snow_ranges) {
                     *total += range.len() / 3;
                 }
                 self.templates.push(Template {
                     indices: leaf_indices,
                     snow_ranges,
+                    burial_counts,
                     base_vertex,
                     placements: start..placements.len() as u32,
                     reach: f.card.reach,

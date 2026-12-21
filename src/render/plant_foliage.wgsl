@@ -42,7 +42,7 @@ fn foliage_copy(instance:u32)->FoliageCopy {
     let plant=foliage_plants[entry>>FOLIAGE_PLACEMENT_BITS];
     out.instance=foliage_instance(plant);
     out.beam=plant.material.w;
-    out.code=foliage_template_of[2u*out.placement+1u];
+    out.code=foliage_template_of[3u*out.placement+1u];
     out.image_share=1.0-plant.tint.w;
     out.shadow_share=bitcast<f32>(plant.material.z);
     return out;
@@ -76,7 +76,7 @@ fn foliage_local(c:FoliageCopy,p:vec3<f32>)->vec3<f32> {
 const FOLIAGE_CORNERS=array<vec2<f32>,6>(vec2<f32>(0.0,0.0),vec2<f32>(1.0,0.0),vec2<f32>(0.0,1.0),vec2<f32>(0.0,1.0),vec2<f32>(1.0,0.0),vec2<f32>(1.0,1.0));
 struct FoliageCardCorner {local:vec3<f32>,uv:vec2<f32>,layer:u32};
 fn foliage_card_corner(c:FoliageCopy,vertex:u32)->FoliageCardCorner {
-    let card=foliage_cards[foliage_template_of[2u*c.placement]];
+    let card=foliage_cards[foliage_template_of[3u*c.placement]];
     let plane=vertex/6u;let q=FOLIAGE_CORNERS[vertex%6u];
     var p=vec3<f32>(mix(card.low.x,card.high.x,q.x),0.0,0.0);
     if plane==0u {p.y=mix(card.low.y,card.high.y,q.y);} else {p.z=mix(card.low.z,card.high.z,q.y);}

@@ -31,6 +31,9 @@ pub(crate) struct Sample {
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Surface {
     pub buried: Vec<u32>,
+    /// Parallel to buried. Millimetres of relief and 32nds of coverage.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub burial: Vec<[u8; 2]>,
     pub samples: Vec<Sample>,
     pub indices: Vec<u32>,
     #[serde(skip)]
@@ -89,7 +92,29 @@ fn settle(grid: &mut Grid, cell: f32) {
 
 // A vertical ray through the full-load mesh must hit the upper skin
 // above and the underside below. Keep exposed tips and a small margin.
-struct Skin(Vec<(Vec3, Vec3, Vec3, f32)>);
+struct Skin(Vec<(Vec3, Vec3, Vec3, f32, Vec3)>);
+
+// Upper bound for scene.wgsl drift_missing over the shoot footprint.
+// Smooth interpolation never exceeds the largest lattice corner.
+fn required_cover(lo: Vec3, hi: Vec3) -> u8 {
+    let a = (lo * 2.5).floor().as_ivec3();
+    let b = (hi * 2.5).floor().as_ivec3();
+    if b.x.saturating_sub(a.x) > 8 || b.z.saturating_sub(a.z) > 8 {
+        return 32;
+    }
+    let mut peak = 0;
+    for x in a.x..=b.x.saturating_add(1) {
+        for z in a.z..=b.z.saturating_add(1) {
+            let mut h = (x as u32).wrapping_mul(1597334677)
+                ^ (z as u32).wrapping_mul(2798796415)
+                ^ 0xb41f583d;
+            h = (h ^ (h >> 16)).wrapping_mul(2246822519);
+            h = (h ^ (h >> 13)).wrapping_mul(3266489917);
+            peak = peak.max((h ^ (h >> 16)) & 16777215);
+        }
+    }
+    (peak * 32 / 16777215 + 1).min(32) as u8
+}
 
 impl Skin {
     fn new(samples: &[Sample], indices: &[u32]) -> Self {
@@ -105,17 +130,31 @@ impl Skin {
                     let b = point(t[1]) - a;
                     let c = point(t[2]) - a;
                     let area = b.cross(c).y;
-                    (area.abs() > 1e-8).then(|| (a, b, c, area.recip()))
+                    (area.abs() > 1e-8).then(|| {
+                        (
+                            a,
+                            b,
+                            c,
+                            area.recip(),
+                            Vec3::new(
+                                samples[t[0] as usize].relief,
+                                samples[t[1] as usize].relief,
+                                samples[t[2] as usize].relief,
+                            ),
+                        )
+                    })
                 })
                 .collect(),
         )
     }
 
-    fn contains(&self, point: Vec3) -> bool {
-        let mut above = f32::INFINITY;
-        let mut below = f32::NEG_INFINITY;
+    // The vertex shader grows positive relief linearly and negative relief
+    // with sqrt(growth) until saturation. Bound both conservatively while
+    // keeping the same vertical ray (the rest XZ coordinates never move).
+    fn required_growth(&self, point: Vec3) -> Option<f32> {
         let mut sides = (false, false);
-        for &(a, b, c, inv) in &self.0 {
+        let mut growth = 0.0_f32;
+        for &(a, b, c, inv, relief) in &self.0 {
             let q = point - a;
             let u = q.cross(c).y * inv;
             if !(0.0..=1.).contains(&u) {
@@ -126,18 +165,26 @@ impl Skin {
                 continue;
             }
             let dy = b.y * u + c.y * v - q.y;
-            if dy.abs() < 0.008 {
-                return false;
-            }
-            if dy > 0. && dy < above {
-                above = dy;
-                sides.0 = inv > 0.;
-            } else if dy < 0. && dy > below {
-                below = dy;
-                sides.1 = inv < 0.;
+            let weights = Vec3::new(1. - u - v, u, v);
+            let up = weights.dot(relief.max(Vec3::ZERO));
+            // Check every intersection, including the last 80% of extra
+            // positive growth above nominal full load.
+            if dy >= 0.008 {
+                sides.0 |= inv > 0.;
+                if up > 0. {
+                    growth = growth.max(1. - (dy - 0.008) / up);
+                }
+            } else if dy + 0.8 * up <= -0.008 {
+                sides.1 |= inv < 0.;
+                let down = -weights.dot(relief);
+                if down > 0. {
+                    growth = growth.max(1. + (dy + 0.008) / down);
+                }
+            } else {
+                return None;
             }
         }
-        sides.0 && sides.1
+        (sides.0 && sides.1).then_some(growth)
     }
 }
 
@@ -257,18 +304,29 @@ impl Surface {
             let p = placements[id];
             let origin = Vec3::from_slice(&p);
             let rot = Quat::from_array([p[4], p[5], p[6], p[7]]);
-            let inside = |skin: &Skin| {
-                shoot_mesh
-                    .iter()
-                    .all(|&v| skin.contains(origin + rot * (Vec3::from(v) * p[3])))
+            if shoot_mesh.is_empty() {
+                continue;
+            }
+            let mut lo = Vec3::splat(f32::INFINITY);
+            let mut hi = -lo;
+            let mut threshold = |skin: &Skin| {
+                shoot_mesh.iter().try_fold(0.0_f32, |growth, &v| {
+                    let point = origin + rot * (Vec3::from(v) * p[3]);
+                    lo = lo.min(point);
+                    hi = hi.max(point);
+                    Some(growth.max(skin.required_growth(point)?))
+                })
             };
-            if !shoot_mesh.is_empty()
-                && inside(&coarse)
-                && inside(
+            if let Some(a) = threshold(&coarse)
+                && let Some(b) = threshold(
                     fine.get_or_insert_with(|| Skin::new(&self.samples, &self.indices[first..])),
                 )
             {
                 self.buried.push(id as u32);
+                self.burial.push([
+                    (a.max(b) * 30.).ceil().clamp(1., 30.) as u8,
+                    required_cover(lo, hi),
+                ]);
             }
         }
         for tri in self.indices[first..].chunks_exact(3) {
@@ -493,11 +551,18 @@ pub(crate) fn bake(
             }
         }
     }
-    surface.buried.sort_unstable();
-    surface.buried.dedup();
+    let mut records: Vec<_> = surface
+        .buried
+        .drain(..)
+        .zip(surface.burial.drain(..))
+        .collect();
+    records.sort_unstable();
+    records.dedup_by_key(|r| r.0);
+    (surface.buried, surface.burial) = records.into_iter().unzip();
     let mut coarse = Surface {
         indices: std::mem::take(&mut surface.coarse),
         buried: surface.buried.clone(),
+        burial: surface.burial.clone(),
         ..Default::default()
     };
     let mut remap = vec![None; surface.samples.len()];

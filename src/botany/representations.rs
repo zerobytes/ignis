@@ -372,6 +372,8 @@ impl Pack {
                 || snow.iter().zip(&self.foliage).any(|(levels, f)| levels.iter().any(|level| {
                     level.indices.len() % 3 != 0
                         || level.indices.iter().any(|&i| i as usize >= level.samples.len())
+                        || (!level.burial.is_empty() && level.burial.len() != level.buried.len())
+                        || level.burial.iter().any(|[d,c]| !(1..=30).contains(d) || !(1..=32).contains(c))
                         || level.buried.iter().any(|&i| i as usize >= f.placements.len())
                         || level.samples.iter().any(|s| !s.base.is_finite()
                             || !s.normal.is_finite() || !s.relief.is_finite())
@@ -1091,7 +1093,7 @@ pub fn recipe_hash(r: &Recipe) -> Result<[u8; 32]> {
     // Bumped when the generator changes how levels are derived from a recipe.
     sink.0.update(b"ignis-plant-levels-39");
     if r.settings.canopy_snow == Some(true) {
-        sink.0.update(b"supported-canopy-5");
+        sink.0.update(b"supported-canopy-6");
     }
     serde_json::to_writer(&mut sink, r).map_err(|e| invalid(e.to_string()))?;
     Ok(sink.0.finish().as_ref().try_into().unwrap())
