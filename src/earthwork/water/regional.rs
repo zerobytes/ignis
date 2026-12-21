@@ -3,7 +3,8 @@
 //! the refined area. Shared faces exchange cubic metres, never depths.
 use super::{Grid, WET, Water};
 use crate::earthwork::{Document, Site};
-use glam::{IVec2, Vec2};
+use crate::render::Vertex;
+use glam::{IVec2, Vec2, Vec3};
 
 pub(crate) const SIDE: usize = 32;
 pub(crate) const COUNT: usize = SIDE * SIDE;
@@ -202,48 +203,100 @@ fn children(p: IVec2) -> [IVec2; 16] {
     std::array::from_fn(|i| p * RATIO + IVec2::new(i as i32 % RATIO, i as i32 / RATIO))
 }
 
-/// At a refinement edge all four short segments must lie on the same
-/// line as the adjacent coarse face. Only modify the presentation mesh.
-pub(crate) fn stitch(
-    inner: &Level,
-    outer: &Level,
-    fine: &mut [crate::render::Vertex],
-    coarse: &[crate::render::Vertex],
-) {
-    if fine.is_empty() {
-        return;
+// At the rim one coarse edge spans RATIO fine edges. The rasterizer
+// interpolates all these attributes, not just elevation. Preserve the
+// interpolated normal length until the fragment shader normalizes it.
+#[derive(Clone, Copy)]
+struct Surface {
+    height: f32,
+    normal: Vec3,
+    color: Vec3,
+    coverage: f32,
+}
+impl Surface {
+    fn read(v: &Vertex) -> Self {
+        Self {
+            height: v.position[1],
+            normal: Vec3::from(v.normal),
+            color: Vec3::from(v.color),
+            coverage: v.material_projection_weights[0],
+        }
     }
-    let mut border = [[None; SIDE + 1]; SIDE + 1];
+
+    fn blend(self, other: Self, t: f32) -> Self {
+        Self {
+            height: self.height * (1. - t) + other.height * t,
+            normal: self.normal.lerp(other.normal, t),
+            color: self.color.lerp(other.color, t),
+            coverage: self.coverage * (1. - t) + other.coverage * t,
+        }
+    }
+
+    fn write(self, v: &mut Vertex) {
+        v.position[1] = self.height;
+        v.normal = self.normal.to_array();
+        v.color = self.color.to_array();
+        v.material_projection_weights[0] = self.coverage;
+    }
+}
+
+/// Match the entire rendered surface across a refinement boundary. The
+/// transition covers one coarse cell on the inner side. Neither hydraulic
+/// grid is modified and no overlapping transparent triangles are added.
+pub(crate) fn stitch(inner: &Level, threshold: f32, fine: &mut [Vertex], coarse: &mut [Vertex]) {
+    const LAST: usize = SIDE / RATIO as usize;
+    let mut border = [[None; LAST + 1]; LAST + 1];
     let cell = inner.grid.cell;
     let origin = inner.start.as_vec2() * cell;
-    let local = |p: [f32; 3]| ((Vec2::new(p[0], p[2]) - origin) / cell).round().as_ivec2();
+    let local = |v: &Vertex| ((Vec2::new(v.position[0], v.position[2]) - origin) / cell).round();
     let side = SIDE as i32;
-    let on_rim = |p: IVec2| {
-        p.min_element() >= 0
-            && p.max_element() <= side
-            && (p.min_element() == 0 || p.max_element() == side)
-    };
+    let half = SIDE as f32 * 0.5;
+    let radius = |p: Vec2| (p - Vec2::splat(half)).abs().max_element();
+
     for v in coarse {
-        let p = local(v.position);
-        if on_rim(p) {
-            border[p.y as usize][p.x as usize] = Some(v.position[1]);
-        }
-    }
-    let ratio = (outer.grid.cell / cell) as i32;
-    let height = |p: IVec2| border[p.y as usize][p.x as usize];
-    for v in fine {
-        let p = local(v.position);
-        if !on_rim(p) {
+        let p = local(v);
+        if radius(p) != half {
             continue;
         }
-        let lo = p / ratio * ratio;
-        let t = (p - lo).max_element() as f32 / ratio as f32;
-        let hi = lo + (p - lo).min(IVec2::ONE) * ratio;
-        if let (Some(a), Some(b)) = (height(lo), height(hi)) {
-            v.position[1] = a + (b - a) * t;
-        } else {
-            // The adjacent sheet is too shallow for a separate surface.
+        let p = p.as_ivec2();
+        // When only the outer grid has a sheet, fade its open edge into
+        // the ground film too. A corner can belong to up to four columns.
+        let wet = ((p.y - 1).max(0)..p.y.min(side)).any(|z| {
+            ((p.x - 1).max(0)..p.x.min(side))
+                .any(|x| inner.grid.water.depth[z as usize * SIDE + x as usize] > threshold)
+        });
+        if !wet {
             v.material_projection_weights[0] = 0.;
         }
+        border[(p.y / RATIO) as usize][(p.x / RATIO) as usize] = Some(Surface::read(v));
+    }
+
+    let ratio = RATIO as f32;
+    for v in fine {
+        let p = local(v);
+        let r = radius(p);
+        let distance = half - r;
+        if distance >= ratio {
+            continue;
+        }
+        // Project towards the rim from the centre. This gives a single
+        // continuous target even where two transition bands meet.
+        let q = ((p - Vec2::splat(half)) * (half / r) + Vec2::splat(half)) / ratio;
+        let q = q.clamp(Vec2::ZERO, Vec2::splat(LAST as f32));
+        let lo = q.floor().as_uvec2();
+        let hi = q.ceil().as_uvec2();
+        let a = border[lo.y as usize][lo.x as usize];
+        let b = border[hi.y as usize][hi.x as usize];
+        let t = distance / ratio;
+        let keep = t * t * (3. - 2. * t);
+        let original = Surface::read(v);
+        let target = match (a, b) {
+            (Some(a), Some(b)) => a.blend(b, q.fract().max_element()),
+            _ => Surface {
+                coverage: 0.,
+                ..original
+            },
+        };
+        target.blend(original, keep).write(v);
     }
 }

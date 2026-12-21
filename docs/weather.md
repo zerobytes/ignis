@@ -214,8 +214,13 @@ slopes plus two vec4 uniforms even when the field sleeps.
 
 During normal play the solver runs every 0.1 s. Ground shading interpolates
 saturation, velocity and depth across resolutions. The three finest levels
-also draw Earthwork water geometry above 2.5% of cell width. This does not
-change player collision height. Manual doses use a limited settle time.
+also draw Earthwork water geometry above 2.5% of cell width. Across the
+last four rows of each finer mesh, the surface blends towards the adjoining
+coarse edge. Elevation, normal, colour and opacity share the same interpolation
+at the boundary. Where only one level has a sheet, its exposed edge fades
+into the wet ground. This changes only the rendered vertices. The solver
+retains its column volumes and player collision height stays unchanged.
+Manual doses use a limited settle time.
 
 Read `inspect_planet_runtime.surface_wetness` or call
 `Engine::surface_wetness(point)` in metres relative to the active anchor.

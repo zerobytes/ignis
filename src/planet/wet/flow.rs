@@ -331,17 +331,13 @@ impl Flow {
             let level = &self.levels[l];
             let threshold = level.grid.cell * 0.025;
             let start = self.surface.len();
-            if level.grid.water.depth.iter().any(|d| *d > threshold) {
-                let mut vertices =
-                    water::surface_vertices(&level.grid, 0, 0, &self.params, threshold);
-                water::regional::stitch(
-                    level,
-                    &self.levels[l + 1],
-                    &mut vertices,
-                    &self.surface[previous],
-                );
-                self.surface.extend(vertices);
-            }
+            let mut vertices = if level.grid.water.depth.iter().any(|d| *d > threshold) {
+                water::surface_vertices(&level.grid, 0, 0, &self.params, threshold)
+            } else {
+                Vec::new()
+            };
+            water::regional::stitch(level, threshold, &mut vertices, &mut self.surface[previous]);
+            self.surface.extend(vertices);
             previous = start..self.surface.len();
         }
         for v in &mut self.surface {
