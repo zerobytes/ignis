@@ -1,10 +1,13 @@
 //! Nested shallow-water grids. Each column owns its area exactly once.
 //! The interior of a coarser grid is a hole, not a second simulation of
 //! the refined area. Shared faces exchange cubic metres, never depths.
-use super::{Grid, WET, Water, incident_columns};
+use super::{Grid, WET, Water};
 use crate::earthwork::{Document, Site};
 use crate::render::Vertex;
 use glam::{IVec2, Vec2, Vec3};
+
+mod transfer;
+pub(crate) use transfer::reconcile;
 
 pub(crate) const SIDE: usize = 32;
 pub(crate) const COUNT: usize = SIDE * SIDE;
@@ -22,12 +25,15 @@ pub(crate) struct Level {
     pub start: IVec2,
     pub stores: Vec<Stores>,
     pub active: Vec<bool>,
+    // Signed outward discharge, including the faces between resolutions.
+    faces: Vec<[f32; 4]>,
     links: Vec<Link>,
 }
 #[derive(Clone, Copy)]
 struct LinkData {
     fine: usize,
     coarse: usize,
+    face: usize,
 }
 struct Link {
     cells: LinkData,
@@ -69,6 +75,7 @@ impl Level {
             start,
             stores: vec![Stores::default(); COUNT],
             active: vec![true; COUNT],
+            faces: vec![[0.; 4]; COUNT],
             links: Vec::new(),
         }
     }
@@ -80,11 +87,15 @@ impl Level {
             let p = self.start + xy(i);
             let j = outer.index(parent(p)).unwrap();
             outer.active[j] = false;
-            for d in [IVec2::X, IVec2::Y, -IVec2::X, -IVec2::Y] {
+            for (face, d) in DIRECTIONS.into_iter().enumerate() {
                 if self.index(p + d).is_none() {
                     let coarse = outer.index(parent(p + d)).unwrap();
                     self.links.push(Link {
-                        cells: LinkData { fine: i, coarse },
+                        cells: LinkData {
+                            fine: i,
+                            coarse,
+                            face,
+                        },
                         flux: 0.,
                     });
                 }
@@ -102,7 +113,9 @@ impl Level {
         let aa = a.cell * a.cell;
         let ab = b.cell * b.cell;
         for link in &mut self.links {
-            let LinkData { fine: i, coarse: j } = link.cells;
+            let LinkData {
+                fine: i, coarse: j, ..
+            } = link.cells;
             let da = a.water.depth[i];
             let db = b.water.depth[j];
             if da <= WET && db <= WET {
@@ -110,14 +123,12 @@ impl Level {
                 continue;
             }
             let head = (a.columns[i].height - b.columns[j].height) + (da - db);
-            // Signed virtual pipe, width of the smaller face. Cap both
-            // directions by available volume and the equilibrium head.
-            let q = link.flux * damping + 9.81 * dt * a.cell * head;
+            // Limit the pressure correction, not the existing current.
+            // Equal surfaces can still carry water through this face.
             let limit = head.abs() / (aa.recip() + ab.recip());
-            let vol = (dt * q).clamp(
-                -((db - WET).max(0.) * ab).min(limit),
-                ((da - WET).max(0.) * aa).min(limit),
-            );
+            let pressure = (9.81 * dt * dt * a.cell * head).clamp(-limit, limit);
+            let vol = (dt * link.flux * damping + pressure)
+                .clamp(-(db - WET).max(0.) * ab, (da - WET).max(0.) * aa);
             transfer[usize::from(vol > 0.)] += f64::from(vol.abs());
             link.flux = vol / dt;
             a.water.depth[i] -= vol / aa;
@@ -126,6 +137,9 @@ impl Level {
         transfer
     }
 }
+
+// Same face order as Field::flux. Opposite faces differ by one bit.
+const DIRECTIONS: [IVec2; 4] = [IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y];
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Inventory {
@@ -150,20 +164,34 @@ impl Level {
         for i in 0..COUNT {
             if !outer.active[i] {
                 let mut sum = Inventory::default();
+                let mut faces = [0.; 4];
                 for p in children(outer.start + xy(i)) {
-                    let s = self.inventory(self.index(p).unwrap());
+                    let j = self.index(p).unwrap();
+                    let s = self.inventory(j);
+                    let q = p - parent(p) * RATIO;
+                    for (face, edge) in [q.x == RATIO - 1, q.x == 0, q.y == RATIO - 1, q.y == 0]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        if edge {
+                            faces[face] += self.faces[j][face];
+                        }
+                    }
                     sum.liquid += s.liquid / 16.;
                     sum.stores.soil += s.stores.soil / 16.;
                     sum.stores.canopy += s.stores.canopy / 16.;
                     sum.stores.remainder += s.stores.remainder / 16.;
                 }
                 outer.assign(i, sum);
+                outer.faces[i] = faces;
             }
         }
     }
     // Prolong a coarse column into its lowest subcells at a common
     // surface elevation. Retain the stationary film across the footprint.
-    pub fn refine(&mut self, p: IVec2, stock: Inventory) {
+    pub fn refine(&mut self, p: IVec2, outer: &Level, j: usize) {
+        let stock = outer.inventory(j);
+        let faces = outer.faces[j];
         let mut indices = children(p).map(|q| self.index(q).unwrap());
         let film = stock.liquid.min(f64::from(WET));
         let mut mobile = (stock.liquid - film) * 16.;
@@ -184,6 +212,8 @@ impl Level {
                 0.
             };
             mobile -= fill;
+            let local = self.start + xy(i) - p * RATIO;
+            self.faces[i] = transfer::subcell_faces(local, faces);
             self.assign(
                 i,
                 Inventory {
@@ -203,6 +233,29 @@ impl Level {
 }
 fn children(p: IVec2) -> [IVec2; 16] {
     std::array::from_fn(|i| p * RATIO + IVec2::new(i as i32 % RATIO, i as i32 / RATIO))
+}
+
+pub(crate) struct Sheet {
+    pub centre: Vec2,
+    pub threshold: f32,
+    pub outermost: bool,
+}
+
+impl Sheet {
+    // Follow the player continuously inside the overlap. At the nearest
+    // possible grid edge both sheets already use the same optical cutoff.
+    pub fn fade(&self, position: [f32; 3], cell: f32, depth: f32) -> f32 {
+        let distance = Vec2::new(position[0], position[2]).distance(self.centre) / cell;
+        let t = ((distance - 6.) / 5.).clamp(0., 1.);
+        let blend = t * t * (3. - 2. * t);
+        let threshold = self.threshold * (1. + (RATIO - 1) as f32 * blend);
+        let coverage = ((depth - threshold) / threshold).clamp(0., 1.);
+        if self.outermost {
+            coverage * (1. - blend)
+        } else {
+            coverage
+        }
+    }
 }
 
 // At the rim one coarse edge spans RATIO fine edges. The rasterizer
@@ -242,75 +295,101 @@ impl Surface {
     }
 }
 
-/// Match the entire rendered surface across a refinement boundary. The
-/// transition covers one coarse cell on the inner side. Neither hydraulic
-/// grid is modified and no overlapping transparent triangles are added.
-pub(crate) fn stitch(inner: &Level, threshold: f32, fine: &mut [Vertex], coarse: &mut [Vertex]) {
-    const LAST: usize = SIDE / RATIO as usize;
-    let mut border = [[None; LAST + 1]; LAST + 1];
+// Clockwise perimeter coordinate in fine cells. Every corner belongs to
+// exactly one slot and the last interval wraps around to the first.
+fn rim(p: Vec2) -> usize {
+    let [x, z] = p.to_array().map(|v| v as usize);
+    if z == 0 {
+        x
+    } else if x == SIDE {
+        SIDE + z
+    } else if z == SIDE {
+        3 * SIDE - x
+    } else {
+        4 * SIDE - z
+    }
+}
+
+/// Reconstruct a shared edge from the two actual meshes. Each mesh alone
+/// has a one-sided sample there, with no slope across the missing face.
+pub(crate) fn stitch(inner: &Level, fine: &mut [Vertex], coarse: &mut [Vertex]) {
+    const LEN: usize = 4 * SIDE;
+    const STRIDE: usize = RATIO as usize;
     let cell = inner.grid.cell;
-    let max_lift = 0.5 * cell;
     let origin = inner.start.as_vec2() * cell;
     let local = |v: &Vertex| ((Vec2::new(v.position[0], v.position[2]) - origin) / cell).round();
     let half = SIDE as f32 * 0.5;
-    let radius = |p: Vec2| (p - Vec2::splat(half)).abs().max_element();
-
+    let center = Vec2::splat(half);
+    let radius = |p: Vec2| (p - center).abs().max_element();
+    let mut edge = [None; LEN];
+    let mut shared = [None; LEN / STRIDE];
+    for v in fine.iter() {
+        let p = local(v);
+        if radius(p) == half && v.material_projection_weights[0] > 0. {
+            edge[rim(p)] = Some(Surface::read(v));
+        }
+    }
+    let ratio = RATIO as f32;
+    let span = 0.5 * cell * (1. + ratio);
     for v in coarse {
         let p = local(v);
-        if radius(p) != half {
+        if radius(p) != half || v.material_projection_weights[0] == 0. {
             continue;
         }
-        let [vx, vz] = p.to_array().map(|axis| axis as usize);
-        // When only the outer grid has a sheet, fade its open edge into
-        // the ground film too. A corner can belong to up to four columns.
-        let joined = incident_columns(vz, SIDE).any(|z| {
-            incident_columns(vx, SIDE).any(|x| {
-                let i = z * SIDE + x;
-                let depth = inner.grid.water.depth[i];
-                let head = inner.grid.column_top(i) + depth + inner.grid.water.exclusion(i);
-                depth > threshold && (head - v.position[1]).abs() <= max_lift
-            })
-        });
-        if !joined {
+        let k = rim(p);
+        let outer = Surface::read(v);
+        let Some(near) = edge[k].filter(|s| (outer.height - s.height).abs() <= 0.5 * span) else {
             v.material_projection_weights[0] = 0.;
             continue;
+        };
+        // The inner centre is closer to the interface by the grid ratio.
+        // Interpolate by physical distance and recover the cross-edge slope.
+        let mut joint = near.blend(outer, 1. / (1. + ratio));
+        let slope = (outer.height - near.height) / span;
+        let dir = (p - center) / half;
+        if dir.x.abs() == 1. {
+            joint.normal.x = -dir.x * slope * joint.normal.y;
         }
-        border[vz / RATIO as usize][vx / RATIO as usize] = Some(Surface::read(v));
+        if dir.y.abs() == 1. {
+            joint.normal.z = -dir.y * slope * joint.normal.y;
+        }
+        joint.normal = joint.normal.normalize_or(Vec3::Y);
+        joint.write(v);
+        shared[k / STRIDE] = Some(joint);
     }
 
-    let ratio = RATIO as f32;
     for v in fine {
         let p = local(v);
         let r = radius(p);
         let distance = half - r;
-        if distance >= ratio {
+        if distance >= ratio || v.material_projection_weights[0] == 0. {
             continue;
         }
-        // Project towards the rim from the centre. This gives a single
-        // continuous target even where two transition bands meet.
-        let q = ((p - Vec2::splat(half)) * (half / r) + Vec2::splat(half)) / ratio;
-        let q = q.clamp(Vec2::ZERO, Vec2::splat(LAST as f32));
-        let lo = q.floor().as_uvec2();
-        let hi = q.ceil().as_uvec2();
-        let a = border[lo.y as usize][lo.x as usize];
-        let b = border[hi.y as usize][hi.x as usize];
+        let k = rim(((p - center) * (half / r) + center).round());
+        let a = k / STRIDE;
+        let b = k.div_ceil(STRIDE) % shared.len();
         let t = distance / ratio;
         let keep = t * t * (3. - 2. * t);
-        let original = Surface::read(v);
-        // A shallow-water mesh cannot represent a vertical connection.
-        // A missing or incompatible neighbour only changes opacity, never
-        // elevation. Keep split corners at their own column's height.
-        if let (Some(a), Some(b)) = (a, b)
-            && original.coverage > 0.
-            && a.coverage > 0.
-            && b.coverage > 0.
-        {
-            let target = a.blend(b, q.fract().max_element());
-            if (target.height - original.height).abs() <= max_lift {
+        if let (Some(source), Some(left), Some(right)) = (edge[k], shared[a], shared[b]) {
+            let mut target = left.blend(right, (k % STRIDE) as f32 / ratio);
+            let delta = target.height - source.height;
+            if delta.abs() <= 0.5 * cell {
+                let original = Surface::read(v);
+                // Extend only the correction into the interior. Copying the
+                // rim height here flattens sloping water into a moving shelf.
+                if distance > 0. {
+                    target.height = original.height + delta;
+                    target.coverage = original.coverage;
+                    target.color = original.color;
+                }
                 target.blend(original, keep).write(v);
                 continue;
             }
         }
-        v.material_projection_weights[0] *= keep;
+        // Only an exposed edge fades. Never cut a transparent stripe into
+        // the interior when the rim happens to cross a dry bank.
+        if distance == 0. {
+            v.material_projection_weights[0] = 0.;
+        }
     }
 }

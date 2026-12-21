@@ -355,11 +355,12 @@ fn blade_water(p:vec2<f32>)->vec3<f32>{
         let uv=(p-tile.xy)/tile.z-0.5;
         let edge=15.5-max(abs(uv.x-15.5),abs(uv.y-15.5));
         if edge<=0. {continue;}
+        let w=left*runoff_weight(p,tile.z,edge);
+        if w<=0. {continue;}
         let i=vec2<u32>(floor(uv));
         let t=fract(uv);
         let a=mix(blade_water_cell(l,i),blade_water_cell(l,i+vec2<u32>(1,0)),t.x);
         let b=mix(blade_water_cell(l,i+vec2<u32>(0,1)),blade_water_cell(l,i+vec2<u32>(1,1)),t.x);
-        let w=left*smoothstep(0.,4.,edge);
         sum+=w*mix(a,b,t.y);
         left-=w;
         if left<=0. {break;}

@@ -350,15 +350,6 @@ pub struct Field {
 }
 
 impl Field {
-    /// Transport a column between aligned moving windows of the same medium.
-    /// Exclusion is rebuilt from current bodies, never transported as liquid.
-    pub(crate) fn copy_flow(&mut self, dst: usize, source: &Self, src: usize) {
-        self.depth[dst] = source.depth[src];
-        self.flux[dst] = source.flux[src];
-        for (to, from) in self.parts.iter_mut().zip(&source.parts) {
-            to[dst] = from[src];
-        }
-    }
     pub fn new(site: &Site, nx: usize, nz: usize, chunks: usize) -> Result<Self> {
         Self::allocate(site, nx, nz, chunks, true, true, false)
     }
@@ -844,8 +835,13 @@ fn column_velocity(grid: &Grid, c: usize, i: usize, k: usize) -> glam::Vec2 {
     let west = if i > 0 { f[c - 1][0] } else { 0. } - f[c][1];
     let south = f[c][2] - if k + 1 < grid.nz { f[c + nx][3] } else { 0. };
     let north = if k > 0 { f[c - nx][2] } else { 0. } - f[c][3];
+    face_velocity(grid, c, [east, -west, south, -north])
+}
+
+#[inline]
+fn face_velocity(grid: &Grid, c: usize, q: [f32; 4]) -> glam::Vec2 {
     let section = grid.water.depth[c].max(WET) * grid.cell;
-    glam::Vec2::new(east + west, south + north) * 0.5 / section
+    glam::Vec2::new(q[0] - q[1], q[2] - q[3]) * 0.5 / section
 }
 
 /// Carries sediment with the water, then trades it with the ground: a flow
@@ -1255,7 +1251,7 @@ pub fn chunk_vertices(
     cz: usize,
     params: &Water,
 ) -> Vec<crate::render::Vertex> {
-    surface_vertices(grid, cx, cz, params, WET)
+    surface_vertices(grid, cx, cz, params, None)
 }
 
 /// Sub-centimetre planetary sheets are shaded on the ground. Deeper
@@ -1265,8 +1261,9 @@ pub(crate) fn surface_vertices(
     cx: usize,
     cz: usize,
     params: &Water,
-    threshold: f32,
+    sheet: Option<regional::Sheet>,
 ) -> Vec<crate::render::Vertex> {
+    let threshold = sheet.as_ref().map_or(WET, |s| s.threshold);
     let (x0, x1, z0, z1) = chunk_range([grid.nx as u32, grid.nz as u32], cx, cz);
     let (nx, nz) = (grid.nx, grid.nz);
     let w = &grid.water;
@@ -1321,10 +1318,10 @@ pub(crate) fn surface_vertices(
             // The planetary sheet fades into the wet terrain. Interpolate
             // optical depth across it so a moving crest never changes the
             // colour or opacity of a whole square at once.
-            let values = if threshold > WET {
+            let values = if let Some(sheet) = &sheet {
                 let d = corner_depth / f32::max(1., count);
                 let absorb = 1. - (-d / params.clarity_m).exp();
-                let fade = ((d - threshold) / threshold).clamp(0., 1.);
+                let fade = sheet.fade(position, grid.cell, d);
                 [
                     absorb,
                     (params.opacity + (1. - params.opacity) * absorb) * fade,
@@ -1335,7 +1332,7 @@ pub(crate) fn surface_vertices(
             // A regional sheet can meet another pool across a bank, even
             // diagonally. Only share a corner within half a cell of every
             // contributing head. Otherwise each sheet ends at its own level.
-            let split = threshold > WET && (high - y).max(y - low) > grid.cell * 0.5;
+            let split = sheet.is_some() && (high - y).max(y - low) > grid.cell * 0.5;
             corners.push((position, normal.to_array(), values, split));
         }
     }
@@ -1351,7 +1348,10 @@ pub(crate) fn surface_vertices(
             }
             let first = (k - z0) * stride + i - x0;
             let quad = [first, first + 1, first + stride + 1, first + stride];
-            let local = (threshold <= WET).then(|| {
+            if sheet.is_some() && quad.iter().all(|&j| corners[j].2[1] == 0.) {
+                continue;
+            }
+            let local = sheet.is_none().then(|| {
                 let absorb = 1. - (-d / params.clarity_m).exp();
                 let colour = shallow.lerp(deep, absorb);
                 let coverage = params.opacity + (1. - params.opacity) * absorb;

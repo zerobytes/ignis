@@ -1192,6 +1192,14 @@ fn runoff_site(level:u32,p:vec2<u32>)->vec4<f32>{
     let i=level*1024u+p.y*32u+p.x;
     return unpack4x8unorm(globals.runoff_cells[i/4u][i%4u]);
 }
+// Use the transported observer, not the snapped tile centre. Both grids
+// cover the entire circular overlap at walking speed. The edge guard also
+// handles a player outrunning a weather update.
+fn runoff_weight(p:vec2<f32>,spacing:f32,edge:f32)->f32{
+    let centre=vec2<f32>(globals.film_x.w,globals.film_z.w)+globals.film_origin.xy;
+    let d=(p-centre)/spacing;
+    return (1.-smoothstep(36.,121.,dot(d,d)))*smoothstep(0.,1.,edge);
+}
 fn runoff_at(p:vec2<f32>)->vec4<f32>{
     var sum=vec4<f32>(0.);
     var left=1.;
@@ -1200,11 +1208,12 @@ fn runoff_at(p:vec2<f32>)->vec4<f32>{
         let uv=(p-tile.xy)/tile.z-0.5;
         let edge=15.5-max(abs(uv.x-15.5),abs(uv.y-15.5));
         if edge<=0. {continue;}
+        let w=left*runoff_weight(p,tile.z,edge);
+        if w<=0. {continue;}
         let i=vec2<u32>(floor(uv));
         let t=fract(uv);
         let a=mix(runoff_site(l,i),runoff_site(l,i+vec2<u32>(1,0)),t.x);
         let b=mix(runoff_site(l,i+vec2<u32>(0,1)),runoff_site(l,i+vec2<u32>(1,1)),t.x);
-        let w=left*smoothstep(0.,4.,edge);
         sum+=w*mix(a,b,t.y);
         left-=w;
         if left<=0. {break;}
@@ -1306,6 +1315,16 @@ fn wind_mode(p:vec2<f32>,wind:vec2<f32>,axis:vec2<f32>,k:f32,cycles:f32,phase:f3
     let angle=k*dot(p,axis)-sign(along)*(6.2831853/600.)*cycles*globals.film_water.y+phase;
     return a*vec3<f32>(axis*cos(angle),-k*sin(angle));
 }
+// Reorient amplitude only. Dotting position or elapsed time with a newly
+// sampled velocity would jump the phase whenever the grid changes.
+fn current_ripples(p:vec2<f32>,flow:vec2<f32>,detail:f32)->vec2<f32>{
+    let a=vec2<f32>(0.8,0.6);
+    let b=vec2<f32>(-0.6,0.8);
+    let angles=vec2<f32>(dot(p,a)*11.,dot(p,b)*13.)+vec2<f32>(detail)
+        -globals.film_water.y*(6.2831853/600.)*vec2<f32>(573.,681.);
+    let wave=sin(angles);
+    return a*dot(flow,a)*wave.x+b*dot(flow,b)*wave.y;
+}
 fn wind_waves(p:vec2<f32>,world:vec3<f32>,distance_m:f32)->vec3<f32>{
     if globals.wave_light.z==0. || distance_m>110. { return vec3<f32>(0.); }
     var v=globals.wave_light.xy;
@@ -1383,9 +1402,7 @@ fn rain_film(kind:u32,world:vec3<f32>,n:vec3<f32>,rest:vec3<f32>,index:u32)->Rai
                 var wave=rain_rings(p,globals.film_water.y)*globals.film_water.z*wet;
                 let speed=length(flow);
                 if speed>0.03 {
-                    let dir=flow/speed;
-                    let phase=dot(p,dir)*12.-globals.film_water.y*min(16.,speed*12.);
-                    wave+=dir*sin(phase+detail*5.)*min(0.55,speed*0.4);
+                    wave+=current_ripples(p,flow,detail*5.)*min(0.55/speed,0.4);
                 }
                 if water_depth>0.001 && water_depth<0.04 && globals.wave_map.w>0. {
                     wave-=local_slope(p)*2.5*(1.-smoothstep(0.018,0.04,water_depth));
@@ -2054,10 +2071,9 @@ fn transparent_surface(in: VertexOut, front: bool, multiplier:f32, tint:vec3<f32
         if distance_m<35. {
             let flow=(runoff_at(p).yz*255.-128.)/31.;
             let speed=length(flow);
-            let dir=flow/max(0.001,speed);
             let t=globals.film_water.y;
             let rough=(1.-smoothstep(8.,35.,distance_m));
-            slope+=rough*(dir*min(0.024,speed*0.025)*sin(dot(p,dir)*11.-t*6.+meadow_wave_noise(p)*4.)
+            slope+=rough*(current_ripples(p,flow,meadow_wave_noise(p)*4.)*min(0.024/max(0.001,speed),0.025)
                  +0.18*globals.film_water.z*rain_rings(p,t));
         }
         water.normal=normalize(in.normal-globals.film_x.xyz*slope.x-globals.film_z.xyz*slope.y);

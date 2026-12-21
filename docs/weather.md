@@ -145,6 +145,19 @@ cells retain their terrain elevations. The ownership mask excludes them
 from precipitation and blocks local flow on both sides of each covered
 face, leaving transfers to the shared edge. On movement, groups of
 16 columns merge by area. Refinement fills the lowest children first.
+The solver sums signed discharge along the four child faces that form each
+parent face. Refinement interpolates between opposite face discharges and
+splits them by width. Unchanged local pipes keep their history. Pressure
+corrections at shared faces are limited separately from existing current.
+Velocity readings and the render atlas include those shared faces.
+
+Different terrain samples can put the same volume at different elevations.
+After a resolution change, flooded columns move towards their previous
+surface elevation. Each group of wet columns connected across submerged
+faces compensates its own volume difference. The adjustment is bounded by
+the available mobile depth and cell size. A shallow bank can therefore
+retain some height error. Dry faces and the stationary film do not supply
+compensation. This preserves liquid inventory, not exact kinetic energy.
 Soil, canopy storage and liquid survive changes in resolution. The regional
 boundary is closed and spans 6144 m per side. Outside it, previously visited
 coarse cells retain their session inventory and exchange water vertically.
@@ -214,18 +227,20 @@ slopes plus two vec4 uniforms even when the field sleeps.
 
 ### Regional water readings
 
-During normal play the solver runs every 0.1 s. Ground shading interpolates
-saturation, velocity and depth across resolutions. The three finest levels
-also draw Earthwork water geometry above 2.5% of cell width. Across the
-last four rows of each finer mesh, the surface blends towards the adjoining
-coarse edge. Elevation, normal, colour and opacity share the same interpolation
-at a connected boundary. A corner more than half a cell vertically from
-any contributing water level splits into separate edges at each column's
-own height. A coarse edge can move a fine vertex by at most half a fine
-cell. Missing or incompatible neighbours fade into the wet ground instead
-of forming a wall. These limits apply only to the rendered vertices. The solver
-retains its column volumes and player collision height stays unchanged.
-Manual doses use a limited settle time.
+During normal play the solver runs every 0.1 s. Ground, water and grass
+sample the flow atlas through a radial overlap centred on the player.
+Across 6 to 11 cell widths the finer sheet also transitions from its own
+minimum depth (2.5% of cell width) to the next level's cutoff. The third
+and last geometry level fades into the wet ground. Current ripples use
+world-aligned phases so a change in sampled velocity modulates their
+strength without restarting the pattern.
+
+The two meshes reconstruct their common edge from both sides, weighted by
+the physical distance from each cell centre. The height difference gives
+the slope across the join. The four inner rows receive only the correction
+to the local height, preserving sloping water. Disconnected or excessively
+steep sheets keep separate edges. These presentation choices leave water
+volume and player collision unchanged. Manual doses use a limited settle time.
 
 Read `inspect_planet_runtime.surface_wetness` or call
 `Engine::surface_wetness(point)` in metres relative to the active anchor.

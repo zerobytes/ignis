@@ -505,6 +505,7 @@ impl Patch {
             });
             flow.advance(
                 &mut self.cells,
+                centre,
                 &released,
                 melt,
                 dose - solid,
@@ -568,7 +569,7 @@ impl Patch {
             hydraulics: regional.map(|(level, i)| {
                 let flow = self.flow.as_ref().unwrap();
                 let grid = &level.grid;
-                let vel = water::velocity(grid, i);
+                let vel = level.velocity(i);
                 let stores = level.stores[i];
                 Hydraulics {
                     soil_mm: stores.soil * 1000.,

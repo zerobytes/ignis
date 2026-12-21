@@ -108,8 +108,7 @@ impl Flow {
                 };
                 next.grid.columns[i].height = bed;
                 if let Some((o, j)) = prior {
-                    next.grid.water.copy_flow(i, &o.grid.water, j);
-                    next.stores[i] = o.stores[j];
+                    next.inherit(i, o, j);
                 } else if l == LEVELS - 1 {
                     let arriving = self.parked.remove(&p).unwrap_or(self.background);
                     expected += stock(arriving) * f64::from(spacing).powi(2);
@@ -138,11 +137,12 @@ impl Flow {
                 for j in 0..N {
                     let p = outer.start + xy(j);
                     if !outer.active[j] && old[l].index(p * RATIO).is_none() {
-                        fine.refine(p, outer.inventory(j));
+                        fine.refine(p, outer, j);
                     }
                 }
                 outer.clear_holes();
             }
+            water::regional::reconcile(&old, &mut self.levels);
             self.totals.last_remap_residual_m3 = inventory(&self.levels) - expected;
         }
     }
@@ -197,6 +197,7 @@ impl Flow {
     pub fn advance(
         &mut self,
         cells: &mut [Site],
+        centre: Vec2,
         melt: &[f64; N],
         open_melt: f64,
         rain: f64,
@@ -267,6 +268,13 @@ impl Flow {
         } else if !wet {
             self.levels[0].grid.water.excluded.fill(0.);
         }
+        for level in &mut self.levels {
+            level.record_faces();
+        }
+        for l in 0..LEVELS - 1 {
+            let (fine, outer) = two(&mut self.levels, l);
+            fine.record_links(outer);
+        }
         for (l, level) in self.levels.iter().enumerate() {
             let area = f64::from(level.grid.cell).powi(2);
             for i in 0..N {
@@ -280,7 +288,7 @@ impl Flow {
                 if l == 0 {
                     cells[i].film.pool_mm = level.grid.water.depth[i] * 1000.;
                 }
-                let vel = water::velocity(&level.grid, i);
+                let vel = level.velocity(i);
                 let speed = if col.liquid > f64::from(water::WET) {
                     vel.clamp_length_max(4.)
                 } else {
@@ -325,16 +333,21 @@ impl Flow {
         }
         self.surface.clear();
         let mut previous = 0..0;
-        for l in (0..3).rev() {
+        const SHEETS: usize = 3;
+        for l in (0..SHEETS).rev() {
             let level = &self.levels[l];
-            let threshold = level.grid.cell * 0.025;
+            let sheet = water::regional::Sheet {
+                centre: centre + self.offset,
+                threshold: level.grid.cell * 0.025,
+                outermost: l + 1 == SHEETS,
+            };
             let start = self.surface.len();
-            let mut vertices = if level.grid.water.depth.iter().any(|d| *d > threshold) {
-                water::surface_vertices(&level.grid, 0, 0, &self.params, threshold)
+            let mut vertices = if level.grid.water.depth.iter().any(|d| *d > sheet.threshold) {
+                water::surface_vertices(&level.grid, 0, 0, &self.params, Some(sheet))
             } else {
                 Vec::new()
             };
-            water::regional::stitch(level, threshold, &mut vertices, &mut self.surface[previous]);
+            water::regional::stitch(level, &mut vertices, &mut self.surface[previous]);
             self.surface.extend(vertices);
             previous = start..self.surface.len();
         }
