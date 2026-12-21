@@ -158,6 +158,38 @@ pub(super) struct Patch {
     rate: f32,
     flow: Option<flow::Flow>,
 }
+fn terrain_patch(world: &World, anchor: Anchor, origin: Vec2, side: usize) -> (Vec<f32>, Vec<f32>) {
+    let mut heights = vec![f32::NAN; side * side];
+    let mut slopes = vec![0.; side * side];
+    let q = world.anchor.rotation_to(anchor);
+    let offset = world.anchor.origin_in(anchor);
+    let c = offset.as_vec3();
+    let half = SPACING * (side as f32 * 0.5);
+    let radius = (origin + Vec2::splat(half) - Vec2::new(c.x, c.z))
+        .abs()
+        .max_element()
+        + half
+        + 2.;
+    let bounds = Vec3::new(radius, 80., radius);
+    for surface in &world.surfaces {
+        if let Some(triangles) = surface.triangles(-bounds, bounds) {
+            for tri in triangles {
+                let p = tri.map(|xyz| q * Vec3::from(xyz).as_dvec3() + offset);
+                grass::raster_triangle(
+                    p,
+                    origin.to_array(),
+                    SPACING,
+                    side,
+                    &mut heights,
+                    &mut slopes,
+                    Vec3::Y,
+                );
+            }
+        }
+    }
+    (heights, slopes)
+}
+
 impl Patch {
     /// Planet rendering follows the actor. Lock the directional raster to
     /// the stationary patch on the two light-plane axes, leaving depth and
@@ -201,27 +233,7 @@ impl Patch {
     fn rebuild(&mut self, world: &World, centre: Vec2) {
         let snap = SPACING * 4.;
         let origin = (centre / snap).round() * snap - Vec2::splat(HALF);
-        let mut heights = vec![f32::NAN; N];
-        let mut slopes = vec![0.; N];
-        let q = world.anchor.rotation_to(self.anchor);
-        let offset = world.anchor.origin_in(self.anchor);
-        let bounds = Vec3::new(HALF + 5., 80., HALF + 5.);
-        for surface in &world.surfaces {
-            if let Some(triangles) = surface.triangles(-bounds, bounds) {
-                for tri in triangles {
-                    let p = tri.map(|xyz| q * Vec3::from(xyz).as_dvec3() + offset);
-                    grass::raster_triangle(
-                        p,
-                        origin.to_array(),
-                        SPACING,
-                        SIDE,
-                        &mut heights,
-                        &mut slopes,
-                        Vec3::Y,
-                    );
-                }
-            }
-        }
+        let (heights, slopes) = terrain_patch(world, self.anchor, origin, SIDE);
         let mut cells = vec![Site::default(); N];
         let shift = ((origin - self.origin) / SPACING).round().as_ivec2();
         let canopy = self.canopies(world, origin);
@@ -577,7 +589,7 @@ impl Patch {
                         .min(1.),
                     intercepted_mm: stores.canopy * 1000.,
                     cell_m: grid.cell,
-                    volume_l: water::volume(&flow.levels[0].grid) * 1000.,
+                    volume_l: flow.local_volume_l,
                     displaced_l: flow.levels[0].grid.water.displaced_volume(SPACING) * 1000.,
                     velocity_m_s: (self.anchor.rotation_to(a)
                         * DVec3::new(vel.x.into(), 0., vel.y.into()))
@@ -626,43 +638,15 @@ impl Patch {
         })
     }
     pub(super) fn grass_water(&self) -> Option<std::sync::Arc<GrassWater>> {
-        use water::regional::{RATIO, xy};
         let flow = self.flow.as_ref()?;
-        if flow.levels.len() != flow::LEVELS || flow.totals.surface_m3 <= 0. {
-            return None;
-        }
-        let mut data: GrassWater = Zeroable::zeroed();
-        let mut wet = false;
-        for (l, level) in flow.levels.iter().enumerate() {
-            for i in 0..N {
-                let mm = if level.active[i] {
-                    let depth = level.grid.water.depth[i];
-                    if depth <= water::WET {
-                        continue;
-                    }
-                    wet = true;
-                    (depth * 1000.).round().min(65535.) as u32
-                } else {
-                    // Match the atlas transition without averaging encoded depths.
-                    let inner = &flow.levels[l.checked_sub(1)?];
-                    let j = inner.index((level.start + xy(i)) * RATIO)?;
-                    let mut sum = 0;
-                    let n = RATIO as usize;
-                    for z in 0..n {
-                        for x in 0..n {
-                            let k = j + z * SIDE + x;
-                            sum += data[l - 1][k / 4][k % 4] & 65535;
-                        }
-                    }
-                    sum / (n * n) as u32
-                };
-                if mm > 0 {
-                    let pixel = flow.atlas[(l * N + i) / 4][i % 4];
-                    data[l][i / 4][i % 4] = mm | ((pixel & 0x00ffff00) << 8);
-                }
-            }
-        }
-        wet.then(|| std::sync::Arc::new(data))
+        (flow.totals.surface_m3 > 0.
+            && flow
+                .grass
+                .iter()
+                .flatten()
+                .flatten()
+                .any(|v| v & 65535 != 0))
+        .then(|| std::sync::Arc::new(*flow.grass))
     }
 
     pub(super) fn snow_field(&self, current: Anchor, settings: &Surfaces) -> Option<SnowField> {

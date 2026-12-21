@@ -1243,6 +1243,59 @@ fn incident_columns(k: usize, count: usize) -> std::ops::Range<usize> {
     k.saturating_sub(1)..(k + 1).min(count)
 }
 
+// Use the same wet neighbours and face slopes for authored water
+// and the read-only planetary detail views.
+fn surface_corner(
+    [a, b]: [usize; 2],
+    [nx, nz]: [usize; 2],
+    cell: f32,
+    threshold: f32,
+    at: impl Fn(usize) -> (f32, f32),
+) -> (f32, glam::Vec3, f32, bool) {
+    let mut sum = 0.;
+    let mut count = 0.;
+    let mut corner_depth = 0.;
+    let (mut low, mut high) = (f32::INFINITY, f32::NEG_INFINITY);
+    let (mut dx, mut dz) = (0., 0.);
+    let (mut pairs_x, mut pairs_z) = (0., 0.);
+    for k in incident_columns(b, nz) {
+        for i in incident_columns(a, nx) {
+            let c = k * nx + i;
+            if at(c).1 <= threshold {
+                continue;
+            }
+            let y = at(c).0;
+            low = low.min(y);
+            high = high.max(y);
+            sum += y;
+            corner_depth += at(c).1;
+            count += 1.;
+            if i == a && i > 0 && at(c - 1).1 > threshold {
+                dx += y - at(c - 1).0;
+                pairs_x += 1.;
+            }
+            if k == b && k > 0 && at(c - nx).1 > threshold {
+                dz += y - at(c - nx).0;
+                pairs_z += 1.;
+            }
+        }
+    }
+    let y = sum / f32::max(1., count);
+    let normal = glam::Vec3::new(
+        -dx / f32::max(1., pairs_x),
+        cell,
+        -dz / f32::max(1., pairs_z),
+    )
+    .normalize_or(glam::Vec3::Y);
+
+    (
+        y,
+        normal,
+        corner_depth / f32::max(1., count),
+        (high - y).max(y - low) > cell * 0.5,
+    )
+}
+
 /// Triangles of the water surface over one chunk: one quad per wet column,
 /// corners at the mean surface of the wet columns around them.
 pub fn chunk_vertices(
@@ -1251,19 +1304,7 @@ pub fn chunk_vertices(
     cz: usize,
     params: &Water,
 ) -> Vec<crate::render::Vertex> {
-    surface_vertices(grid, cx, cz, params, None)
-}
-
-/// Sub-centimetre planetary sheets are shaded on the ground. Deeper
-/// columns also contribute geometry to the regular water pass.
-pub(crate) fn surface_vertices(
-    grid: &Grid,
-    cx: usize,
-    cz: usize,
-    params: &Water,
-    sheet: Option<regional::Sheet>,
-) -> Vec<crate::render::Vertex> {
-    let threshold = sheet.as_ref().map_or(WET, |s| s.threshold);
+    let threshold = WET;
     let (x0, x1, z0, z1) = chunk_range([grid.nx as u32, grid.nz as u32], cx, cz);
     let (nx, nz) = (grid.nx, grid.nz);
     let w = &grid.water;
@@ -1275,65 +1316,15 @@ pub(crate) fn surface_vertices(
     let mut corners = Vec::with_capacity(stride * (z1 - z0 + 1));
     for b in z0..=z1 {
         for a in x0..=x1 {
-            let mut sum = 0.;
-            let mut count = 0.;
-            let mut corner_depth = 0.;
-            let (mut low, mut high) = (f32::INFINITY, f32::NEG_INFINITY);
-            let (mut dx, mut dz) = (0., 0.);
-            let (mut pairs_x, mut pairs_z) = (0., 0.);
-            for k in incident_columns(b, nz) {
-                for i in incident_columns(a, nx) {
-                    let c = k * nx + i;
-                    if w.depth[c] <= threshold {
-                        continue;
-                    }
-                    let y = surface(c);
-                    low = low.min(y);
-                    high = high.max(y);
-                    sum += y;
-                    corner_depth += w.depth[c];
-                    count += 1.;
-                    if i == a && i > 0 && w.depth[c - 1] > threshold {
-                        dx += y - surface(c - 1);
-                        pairs_x += 1.;
-                    }
-                    if k == b && k > 0 && w.depth[c - nx] > threshold {
-                        dz += y - surface(c - nx);
-                        pairs_z += 1.;
-                    }
-                }
-            }
-            let y = sum / f32::max(1., count);
-            let normal = glam::Vec3::new(
-                -dx / f32::max(1., pairs_x),
-                grid.cell,
-                -dz / f32::max(1., pairs_z),
-            )
-            .normalize_or(glam::Vec3::Y);
+            let (y, normal, _, _) = surface_corner([a, b], [nx, nz], grid.cell, threshold, |c| {
+                (surface(c), w.depth[c])
+            });
             let position = [
                 grid.origin.x + a as f32 * grid.cell,
                 y,
                 grid.origin.z + b as f32 * grid.cell,
             ];
-            // The planetary sheet fades into the wet terrain. Interpolate
-            // optical depth across it so a moving crest never changes the
-            // colour or opacity of a whole square at once.
-            let values = if let Some(sheet) = &sheet {
-                let d = corner_depth / f32::max(1., count);
-                let absorb = 1. - (-d / params.clarity_m).exp();
-                let fade = sheet.fade(position, grid.cell, d);
-                [
-                    absorb,
-                    (params.opacity + (1. - params.opacity) * absorb) * fade,
-                ]
-            } else {
-                [0.; 2]
-            };
-            // A regional sheet can meet another pool across a bank, even
-            // diagonally. Only share a corner within half a cell of every
-            // contributing head. Otherwise each sheet ends at its own level.
-            let split = sheet.is_some() && (high - y).max(y - low) > grid.cell * 0.5;
-            corners.push((position, normal.to_array(), values, split));
+            corners.push((position, normal.to_array()));
         }
     }
     let mut out = Vec::new();
@@ -1348,28 +1339,16 @@ pub(crate) fn surface_vertices(
             }
             let first = (k - z0) * stride + i - x0;
             let quad = [first, first + 1, first + stride + 1, first + stride];
-            if sheet.is_some() && quad.iter().all(|&j| corners[j].2[1] == 0.) {
-                continue;
-            }
-            let local = sheet.is_none().then(|| {
-                let absorb = 1. - (-d / params.clarity_m).exp();
-                let colour = shallow.lerp(deep, absorb);
-                let coverage = params.opacity + (1. - params.opacity) * absorb;
-                if w.parts.is_empty() {
-                    (colour, coverage)
-                } else {
-                    w.tint(c, params, colour, coverage)
-                }
-            });
+            let absorb = 1. - (-d / params.clarity_m).exp();
+            let colour = shallow.lerp(deep, absorb);
+            let coverage = params.opacity + (1. - params.opacity) * absorb;
+            let (colour, coverage) = if w.parts.is_empty() {
+                (colour, coverage)
+            } else {
+                w.tint(c, params, colour, coverage)
+            };
             for t in [0, 2, 1, 0, 3, 2] {
-                let (mut position, mut normal, [absorb, mut alpha], split) = corners[quad[t]];
-                if split {
-                    position[1] = surface(c);
-                    normal = glam::Vec3::Y.to_array();
-                    alpha = 0.;
-                }
-                let (colour, coverage) =
-                    local.unwrap_or_else(|| (shallow.lerp(deep, absorb), alpha));
+                let (position, normal) = corners[quad[t]];
                 let mut v = super::vertex(position, normal, colour.to_array());
                 v.material_projection_weights = [coverage, 0., 0.];
                 out.push(v);

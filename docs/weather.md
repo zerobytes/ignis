@@ -137,13 +137,28 @@ Surface water evaporates first, then stored soil water. The first millimetre
 resists lateral flow but can infiltrate or evaporate. A player's foot
 displaces local water. This coupling is one-way.
 
-Five nested 32 × 32 grids sample terrain at 0.75, 3, 12, 48 and 192 m.
-The inner grid uses collision terrain and generated crowns. Outer grids use
-planet elevations and open-air precipitation at the current weather reference.
+Five nested hydraulic grids have independent storage and display windows.
+The closest two keep extra columns on every side. The surface material
+patch still spans 24 m. Moving this patch by 3 m changes which columns
+it reads while the nearest hydraulic domain advances in 12 m increments.
+
+| Spacing | Hydraulic columns | Hydraulic width | Display samples |
+| --- | --- | --- | --- |
+| 0.75 m | 96 × 96 | 72 m | 32 × 32 |
+| 3 m | 64 × 64 | 192 m | 32 × 32 |
+| 12 m | 32 × 32 | 384 m | 32 × 32 |
+| 48 m | 32 × 32 | 1536 m | 32 × 32 |
+| 192 m | 32 × 32 | 6144 m | 32 × 32 |
+
+New fine columns sample the collision triangles where available. Resident
+columns keep their bed elevation. Elsewhere the planetary sampler supplies
+the bed. Crown interception and snowmelt use local samples inside the
+material patch and the open-air reference beyond it.
+
 A shared edge transfers cubic metres in both directions. Covered parent
 cells retain their terrain elevations. The ownership mask excludes them
 from precipitation and blocks local flow on both sides of each covered
-face, leaving transfers to the shared edge. On movement, groups of
+face, leaving transfers to the shared edge. When ownership changes, groups of
 16 columns merge by area. Refinement fills the lowest children first.
 The solver sums signed discharge along the four child faces that form each
 parent face. Refinement interpolates between opposite face discharges and
@@ -153,8 +168,9 @@ Velocity readings and the render atlas include those shared faces.
 
 Different terrain samples can put the same volume at different elevations.
 After a resolution change, flooded columns move towards their previous
-surface elevation. Each group of wet columns connected across submerged
-faces compensates its own volume difference. The adjustment is bounded by
+surface elevation. Only transferred columns connected across submerged
+faces share a volume correction. Resident columns keep their original
+depth through the transfer. The adjustment is bounded by
 the available mobile depth and cell size. A shallow bank can therefore
 retain some height error. Dry faces and the stationary film do not supply
 compensation. This preserves liquid inventory, not exact kinetic energy.
@@ -206,7 +222,9 @@ The submerged part of an equivalent leg cylinder produces a distributed
 head on the inner hydraulic grid, capped at a quarter of local depth.
 The player must emit contact force. On the 60 Hz physics clock, changes
 in the immersed moving footprint excite a damped nine-point wave equation.
-The window translates in whole samples and absorbs waves at its edge.
+The window translates in whole samples. A circular band centred on the
+contact absorbs outgoing waves and tapers their visible slopes before
+they reach the storage boundary.
 It sleeps after motion decays. Dry cells block propagation. Wave speed
 uses up to 0.6 m of depth and signed deflection is bounded by 5 cm and
 a quarter of the local depth. The high-frequency field perturbs shading
@@ -229,28 +247,29 @@ slopes plus two vec4 uniforms even when the field sleeps.
 
 During normal play the solver runs every 0.1 s. Ground, water and grass
 sample the flow atlas through a radial overlap centred on the player.
-Across 6 to 11 cell widths the finer sheet also transitions from its own
-minimum depth (2.5% of cell width) to the next level's cutoff. The third
-and last geometry level fades into the wet ground. Current ripples use
-world-aligned phases so a change in sampled velocity modulates their
-strength without restarting the pattern.
+Each coarser display window includes the entire footprint of the finer
+one. It averages depth and soil by area, and surface height and current by
+mobile water volume. These samples never feed back into the solver.
 
-The two meshes reconstruct their common edge from both sides, weighted by
-the physical distance from each cell centre. The height difference gives
-the slope across the join. The four inner rows receive only the correction
-to the local height, preserving sloping water. Disconnected or excessively
-steep sheets keep separate edges. These presentation choices leave water
-volume and player collision unchanged. Manual doses use a limited settle time.
+At each of the first two detail transitions the renderer subdivides the
+actual parent triangles. Vertex height, normal, colour and opacity approach
+the parent interpolation from 6 to 11 cell widths, before the edge of the
+moving window. Each area draws once. The third sheet fades into the wet
+ground. Each level requires a depth of 2.5% of its cell width for geometry.
+Disconnected surfaces fade separately across high banks. Current ripples
+use world-aligned phases. Manual doses use a limited settle time.
 
 Read `inspect_planet_runtime.surface_wetness` or call
 `Engine::surface_wetness(point)` in metres relative to the active anchor.
-Points outside active coverage return null. Film and snow beyond the fine
-grid use open-air estimates. Pool count, deepest point and `hydraulics.volume_l`
-refer to the inner grid. `hydraulics.cell_m`, `soil_mm`, `soil_saturation`,
+Points outside active coverage return null. Film and snow beyond the material
+patch use open-air estimates. Pool count, deepest point and `hydraulics.volume_l`
+refer to the 24 m material patch. `hydraulics.cell_m`, `soil_mm`, `soil_saturation`,
 `intercepted_mm`, `velocity_m_s` and `puddle_mm` describe the sampled column.
 The regional `hydraulics.balance` reports the most recent batch in m³,
 including each interface's inward and outward volumes, ordered finest first.
-The residual covers the active area after remapping.
+The residual covers the active area after remapping. Two cumulative
+counters distinguish display window shifts (`view_shifts`) from hydraulic
+ownership changes (`remaps`). They reset with the hydraulic state.
 `last_remap_residual_m3` measures inventory drift at the latest resolution
 change, accounting for arrivals and departures. Parked storage is
 reported separately. `step_ms` excludes grid construction and rendering.

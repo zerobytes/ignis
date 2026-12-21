@@ -1,6 +1,6 @@
 //! Move the hydraulic state between aligned grids without making a new
 //! pressure front at the edge of a travelling patch.
-use super::{COUNT, Level, RATIO, SIDE, WET, children, parent, xy};
+use super::{Level, RATIO, WET, children, parent, xy};
 use glam::{IVec2, Vec2};
 
 // Interpolate discharge between opposite faces, then split it by width.
@@ -26,12 +26,13 @@ impl Level {
     pub(crate) fn record_faces(&mut self) {
         let flux = &self.grid.water.flux;
         self.faces.fill([0.; 4]);
-        for i in 0..COUNT {
+        for i in 0..self.active.len() {
             if !self.active[i] {
                 continue;
             }
-            for (face, j) in [(0, i + 1), (2, i + SIDE)] {
-                if j >= COUNT || (face == 0 && j % SIDE == 0) || !self.active[j] {
+            for (face, j) in [(0, i + 1), (2, i + self.grid.nx)] {
+                if j >= self.active.len() || (face == 0 && j % self.grid.nx == 0) || !self.active[j]
+                {
                     continue;
                 }
                 let q = flux[i][face] - flux[j][face + 1];
@@ -63,7 +64,7 @@ impl Level {
                 [0.; 4]
             };
             // Preserve even counter-flowing pipes on unchanged local faces.
-            let p = self.start + xy(i);
+            let p = self.start + xy(i, self.grid.nx);
             if self.active[i]
                 && let Some(j) = old.index(p)
                 && old.active[j]
@@ -130,23 +131,27 @@ fn root(indices: &mut [usize], mut i: usize) -> usize {
 // A parent samples a different bed than its children. Merely conserving
 // depth times area therefore creates a step in the free surface. Project the
 // change onto the old head, subtracting its volume-weighted offset within
-// each connected pool. A flat flooded lake gets one common level shift.
-// Never move water across a dry face or use the immobile film as capacity.
+// each connected strip of transferred columns. Resident water is never
+// a reservoir for a distant remap. This also keeps the immobile film intact.
 pub(crate) fn reconcile(old: &[Level], levels: &mut [Level]) {
-    let n = levels.len() * COUNT;
+    let mut starts = vec![0];
+    for level in levels.iter() {
+        starts.push(starts.last().unwrap() + level.active.len());
+    }
+    let n = starts[levels.len()];
     let mut changes = vec![Correction::default(); n];
     let mut changed = false;
     for (l, level) in levels.iter_mut().enumerate() {
         level.restore_flux(&old[l]);
-        for i in 0..COUNT {
+        for i in 0..level.active.len() {
             let depth = level.grid.water.depth[i];
             if !level.active[i] || depth <= WET {
                 continue;
             }
-            let change = &mut changes[l * COUNT + i];
-            // Reserve room for both the local shift and its compensation.
-            change.capacity = f64::from(((depth - WET) * 0.45).min(level.grid.cell * 0.25));
-            if let Some(head) = previous_head(old, l, level.start + xy(i)) {
+            if let Some(head) = previous_head(old, l, level.start + xy(i, level.grid.nx)) {
+                let change = &mut changes[starts[l] + i];
+                // Reserve room for both the local shift and its compensation.
+                change.capacity = f64::from(((depth - WET) * 0.45).min(level.grid.cell * 0.25));
                 change.shift = (head - level.head(i)).clamp(-change.capacity, change.capacity);
                 changed |= change.shift != 0.;
             }
@@ -156,13 +161,13 @@ pub(crate) fn reconcile(old: &[Level], levels: &mut [Level]) {
         return;
     }
     let mut pools: Vec<_> = (0..n).collect();
-    let mut join = |a: usize, b: usize| {
+    let mut join = |l: usize, i: usize, m: usize, j: usize| {
+        let (a, b) = (starts[l] + i, starts[m] + j);
         if changes[a].capacity == 0. || changes[b].capacity == 0. {
             return;
         }
-        let x = &levels[a / COUNT];
-        let y = &levels[b / COUNT];
-        let (i, j) = (a % COUNT, b % COUNT);
+        let x = &levels[l];
+        let y = &levels[m];
         let lower = x.head(i).min(y.head(j));
         let sill = x.grid.columns[i].height.max(y.grid.columns[j].height);
         if lower > f64::from(sill) + f64::from(WET) {
@@ -172,37 +177,40 @@ pub(crate) fn reconcile(old: &[Level], levels: &mut [Level]) {
         }
     };
     for (l, level) in levels.iter().enumerate() {
-        let start = l * COUNT;
-        for i in 0..COUNT {
-            if i % SIDE != 0 {
-                join(start + i - 1, start + i);
+        let side = level.grid.nx;
+        for i in 0..level.active.len() {
+            if i % side != 0 {
+                join(l, i - 1, l, i);
             }
-            if i >= SIDE {
-                join(start + i - SIDE, start + i);
+            if i >= side {
+                join(l, i - side, l, i);
             }
         }
         for link in &level.links {
-            join(start + link.cells.fine, start + COUNT + link.cells.coarse);
+            join(l, link.cells.fine, l + 1, link.cells.coarse);
         }
     }
-    for k in 0..n {
-        let pool = root(&mut pools, k);
-        pools[k] = pool;
-        let area = f64::from(levels[k / COUNT].grid.cell).powi(2);
-        changes[pool].volume += changes[k].shift * area;
-        changes[pool].weight += changes[k].capacity * area;
+    for (l, level) in levels.iter().enumerate() {
+        let area = f64::from(level.grid.cell).powi(2);
+        for k in starts[l]..starts[l + 1] {
+            let pool = root(&mut pools, k);
+            pools[k] = pool;
+            changes[pool].volume += changes[k].shift * area;
+            changes[pool].weight += changes[k].capacity * area;
+        }
     }
-    for k in 0..n {
-        let change = changes[k];
-        if change.capacity > 0. {
-            let pool = changes[pools[k]];
-            let delta = change.shift - change.capacity * (pool.volume / pool.weight);
-            if delta != 0. {
-                let level = &mut levels[k / COUNT];
-                let i = k % COUNT;
-                let mut stock = level.inventory(i);
-                stock.liquid += delta;
-                level.assign(i, stock);
+    for (l, level) in levels.iter_mut().enumerate() {
+        for i in 0..level.active.len() {
+            let k = starts[l] + i;
+            let change = changes[k];
+            if change.capacity > 0. {
+                let pool = changes[pools[k]];
+                let delta = change.shift - change.capacity * (pool.volume / pool.weight);
+                if delta != 0. {
+                    let mut stock = level.inventory(i);
+                    stock.liquid += delta;
+                    level.assign(i, stock);
+                }
             }
         }
     }

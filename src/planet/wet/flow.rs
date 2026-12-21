@@ -12,6 +12,16 @@ use glam::{DVec3, IVec2, Vec2, Vec3};
 use std::collections::HashMap;
 
 pub(super) const LEVELS: usize = 5;
+// Keep the hydraulic boundaries outside the detail windows. A walk
+// across a display tile normally changes only its read addresses.
+const SIDES: [usize; LEVELS] = [96, 64, SIDE, SIDE, SIDE];
+const SNAP: [i32; LEVELS] = [16, 8, RATIO, RATIO, RATIO];
+const SHEETS: usize = 3;
+
+fn start(centre: Vec2, spacing: f32, snap: i32, side: usize) -> IVec2 {
+    (centre / (spacing * snap as f32)).round().as_ivec2() * snap - IVec2::splat(side as i32 / 2)
+}
+
 pub(super) type Atlas = [[u32; 4]; N * LEVELS / 4];
 
 pub(super) struct Flow {
@@ -23,6 +33,10 @@ pub(super) struct Flow {
     parked: HashMap<IVec2, Inventory>,
     background: Inventory,
     pub atlas: Box<Atlas>,
+    pub grass: Box<super::GrassWater>,
+    views: [IVec2; LEVELS],
+    pub local_volume_l: f64,
+    display: Vec<water::regional::View>,
     pub totals: Totals,
     surface: Vec<crate::render::Vertex>,
 }
@@ -40,6 +54,9 @@ pub(super) struct Totals {
     parked_m3: f64,
     residual_m3: f64,
     step_ms: f64,
+    // Count actual hydraulic transfers separately from presentation shifts.
+    remaps: u64,
+    view_shifts: u64,
 }
 fn two(levels: &mut [Level], l: usize) -> (&mut Level, &mut Level) {
     let (a, b) = levels.split_at_mut(l + 1);
@@ -53,7 +70,7 @@ fn inventory(levels: &[Level]) -> f64 {
         .iter()
         .map(|l| {
             let area = f64::from(l.grid.cell).powi(2);
-            (0..N)
+            (0..l.active.len())
                 .filter(|&i| l.active[i])
                 .map(|i| stock(l.inventory(i)) * area)
                 .sum::<f64>()
@@ -73,6 +90,10 @@ impl Flow {
             waves: Default::default(),
             parked: HashMap::new(),
             background: Inventory::default(),
+            views: [IVec2::ZERO; LEVELS],
+            local_volume_l: 0.,
+            grass: Box::new([[[0; 4]; N / 4]; LEVELS]),
+            display: Vec::new(),
             atlas: Box::new([[0; 4]; N * LEVELS / 4]),
             totals: Totals::default(),
         }
@@ -82,6 +103,24 @@ impl Flow {
     }
     pub fn rebuild(&mut self, world: &World, anchor: Anchor, origin: Vec2, cells: &[Site]) {
         let centre = origin + self.offset + Vec2::splat(HALF);
+        let spacing = |l: usize| SPACING * RATIO.pow(l as u32) as f32;
+        let previous_views = self.views;
+        self.views = std::array::from_fn(|l| start(centre, spacing(l), RATIO, SIDE));
+        if !self.levels.is_empty() && previous_views != self.views {
+            self.totals.view_shifts += 1;
+        }
+        let starts: [IVec2; LEVELS] =
+            std::array::from_fn(|l| start(centre, spacing(l), SNAP[l], SIDES[l]));
+        if self.levels.len() == LEVELS && self.levels.iter().zip(starts).all(|(a, b)| a.start == b)
+        {
+            return;
+        }
+        let (heights, _) = super::terrain_patch(
+            world,
+            anchor,
+            starts[0].as_vec2() * SPACING - self.offset,
+            SIDES[0],
+        );
         let mut old = std::mem::take(&mut self.levels);
         let mut expected = inventory(&old);
         // Merge shadowed parents only during transfers. Never step both.
@@ -90,17 +129,21 @@ impl Flow {
             fine.merge(outer);
         }
         for l in 0..LEVELS {
-            let spacing = SPACING * RATIO.pow(l as u32) as f32;
-            let start = (centre / (spacing * RATIO as f32)).round().as_ivec2() * RATIO
-                - IVec2::splat(SIDE as i32 / 2);
-            let mut next = Level::new(start, spacing, &self.params);
-            for i in 0..N {
-                let p = start + xy(i);
+            let spacing = spacing(l);
+            let start = starts[l];
+            let mut next = Level::new(start, spacing, SIDES[l], &self.params);
+            if old.is_empty() {
+                self.display.push(water::regional::View::new(&next));
+            }
+            for i in 0..next.active.len() {
+                let p = start + xy(i, SIDES[l]);
                 let prior = old.get(l).and_then(|o| o.index(p).map(|j| (o, j)));
-                let bed = if l == 0 && cells[i].height.is_finite() {
-                    cells[i].height + anchor.pose.altitude_meters as f32
-                } else if let Some((o, j)) = prior {
+                // A change of collision LOD must never lift the bed of a
+                // resident column. Sample each site only as it enters.
+                let bed = if let Some((o, j)) = prior {
                     o.grid.columns[j].height
+                } else if l == 0 && heights[i].is_finite() {
+                    heights[i] + anchor.pose.altitude_meters as f32
                 } else {
                     let pos = next.centre(i) - self.offset;
                     let (unit, _) = anchor.unproject(Vec3::new(pos.x, 0., pos.y).as_dvec3());
@@ -113,8 +156,11 @@ impl Flow {
                     let arriving = self.parked.remove(&p).unwrap_or(self.background);
                     expected += stock(arriving) * f64::from(spacing).powi(2);
                     next.assign(i, arriving);
-                } else if l == 0 && old.is_empty() {
-                    next.grid.water.depth[i] = cells[i].film.pool_mm * 0.001;
+                } else if l == 0
+                    && old.is_empty()
+                    && let Some(k) = patch_index(self.views[0], p)
+                {
+                    next.grid.water.depth[i] = cells[k].film.pool_mm * 0.001;
                 }
             }
             if let Some(inner) = self.levels.last_mut() {
@@ -125,7 +171,7 @@ impl Flow {
         if let Some(last) = old.last() {
             let outer = self.levels.last().unwrap();
             for i in 0..N {
-                let p = last.start + xy(i);
+                let p = last.start + xy(i, SIDE);
                 if outer.index(p).is_none() {
                     let leaving = last.inventory(i);
                     expected -= stock(leaving) * f64::from(last.grid.cell).powi(2);
@@ -134,8 +180,8 @@ impl Flow {
             }
             for l in (0..LEVELS - 1).rev() {
                 let (fine, outer) = two(&mut self.levels, l);
-                for j in 0..N {
-                    let p = outer.start + xy(j);
+                for j in 0..outer.active.len() {
+                    let p = outer.start + xy(j, outer.grid.nx);
                     if !outer.active[j] && old[l].index(p * RATIO).is_none() {
                         fine.refine(p, outer, j);
                     }
@@ -143,6 +189,7 @@ impl Flow {
                 outer.clear_holes();
             }
             water::regional::reconcile(&old, &mut self.levels);
+            self.totals.remaps += 1;
             self.totals.last_remap_residual_m3 = inventory(&self.levels) - expected;
         }
     }
@@ -156,10 +203,16 @@ impl Flow {
     pub fn mapping(&self) -> [[f32; 4]; LEVELS] {
         std::array::from_fn(|l| {
             let level = &self.levels[l];
-            let p = level.start.as_vec2() * level.grid.cell - self.offset;
+            let p = self.views[l].as_vec2() * level.grid.cell - self.offset;
             [p.x, p.y, level.grid.cell, 1.]
         })
     }
+}
+
+fn patch_index(start: IVec2, p: IVec2) -> Option<usize> {
+    let d = p - start;
+    (d.min_element() >= 0 && d.max_element() < SIDE as i32)
+        .then(|| d.y as usize * SIDE + d.x as usize)
 }
 
 struct Shower<'a> {
@@ -209,6 +262,8 @@ impl Flow {
         let started = std::time::Instant::now();
         let mut t = Totals {
             last_remap_residual_m3: self.totals.last_remap_residual_m3,
+            remaps: self.totals.remaps,
+            view_shifts: self.totals.view_shifts,
             ..Totals::default()
         };
         let shower = Shower {
@@ -226,14 +281,16 @@ impl Flow {
         let mut wet = false;
         for (l, level) in self.levels.iter_mut().enumerate() {
             let area = f64::from(level.grid.cell).powi(2);
-            for i in 0..N {
+            for i in 0..level.active.len() {
                 if !level.active[i] {
                     continue;
                 }
-                let (water, cover) = if l == 0 {
+                let (water, cover) = if l == 0
+                    && let Some(k) = patch_index(self.views[0], level.start + xy(i, level.grid.nx))
+                {
                     (
-                        melt[i],
-                        f64::from((1. - cells[i].exposure) * s.interception),
+                        melt[k],
+                        f64::from((1. - cells[k].exposure) * s.interception),
                     )
                 } else {
                     (open_melt, 0.)
@@ -275,9 +332,9 @@ impl Flow {
             let (fine, outer) = two(&mut self.levels, l);
             fine.record_links(outer);
         }
-        for (l, level) in self.levels.iter().enumerate() {
+        for level in &self.levels {
             let area = f64::from(level.grid.cell).powi(2);
-            for i in 0..N {
+            for i in 0..level.active.len() {
                 if !level.active[i] {
                     continue;
                 }
@@ -285,19 +342,28 @@ impl Flow {
                 t.surface_m3 += (col.liquid + col.stores.remainder) * area;
                 t.soil_m3 += col.stores.soil * area;
                 t.canopy_m3 += col.stores.canopy * area;
-                if l == 0 {
-                    cells[i].film.pool_mm = level.grid.water.depth[i] * 1000.;
-                }
-                let vel = level.velocity(i);
-                let speed = if col.liquid > f64::from(water::WET) {
-                    vel.clamp_length_max(4.)
-                } else {
-                    Vec2::ZERO
-                };
-                let depth = (col.liquid * 1000.) as f32;
+            }
+        }
+        self.local_volume_l = 0.;
+        let fine = &self.levels[0];
+        for (k, site) in cells.iter_mut().enumerate() {
+            let i = fine.index(self.views[0] + xy(k, SIDE)).unwrap();
+            site.film.pool_mm = fine.grid.water.depth[i] * 1000.;
+            self.local_volume_l +=
+                f64::from(fine.grid.water.depth[i]) * f64::from(SPACING).powi(2) * 1000.;
+        }
+        self.surface.clear();
+        for (l, level) in self.levels.iter().enumerate() {
+            let (inner, rest) = self.display.split_at_mut(l);
+            let view = &mut rest[0];
+            view.update(level, inner.last(), self.views[l]);
+            let capacity = s.soil_storage.capacity_mm.max(0.001);
+            for i in 0..N {
+                let sample = view.at(i);
+                let speed = sample.velocity.clamp_length_max(4.);
+                let depth = sample.depth * 1000.;
                 let encode = |v: f32| (v * 31. + 128.).round() as u8;
-                let saturation =
-                    (col.stores.soil * 1000. / s.soil_storage.capacity_mm.max(0.001)).min(1.);
+                let saturation = (sample.soil * 1000. / capacity as f32).min(1.);
                 let pixel = u32::from_le_bytes([
                     (saturation * 255.) as u8,
                     encode(speed.x),
@@ -305,51 +371,21 @@ impl Flow {
                     ((depth / (depth + 3.)) * 255.).round() as u8,
                 ]);
                 self.atlas[(l * N + i) / 4][i % 4] = pixel;
+                let mm = if sample.depth > water::WET {
+                    depth.round().min(65535.) as u32
+                } else {
+                    0
+                };
+                self.grass[l][i / 4][i % 4] = mm | ((pixel & 0x00ffff00) << 8);
             }
         }
-        // Downsample the inner footprint for seamless filtering across
-        // each resolution transition. This pass has no physical inventory.
-        for l in 1..LEVELS {
-            let inner = &self.levels[l - 1];
-            let outer = &self.levels[l];
-            for i in 0..N {
-                if outer.active[i] {
-                    continue;
-                }
-                let j = inner.index((outer.start + xy(i)) * RATIO).unwrap();
-                let mut sum = [0u32; 4];
-                for z in 0..4 {
-                    for x in 0..4 {
-                        let k = (l - 1) * N + j + z * SIDE + x;
-                        let bytes = self.atlas[k / 4][k % 4].to_le_bytes();
-                        for c in 0..4 {
-                            sum[c] += u32::from(bytes[c]);
-                        }
-                    }
-                }
-                self.atlas[(l * N + i) / 4][i % 4] =
-                    u32::from_le_bytes(sum.map(|v| ((v + 8) / 16) as u8));
-            }
-        }
-        self.surface.clear();
-        let mut previous = 0..0;
-        const SHEETS: usize = 3;
-        for l in (0..SHEETS).rev() {
-            let level = &self.levels[l];
-            let sheet = water::regional::Sheet {
-                centre: centre + self.offset,
-                threshold: level.grid.cell * 0.025,
-                outermost: l + 1 == SHEETS,
-            };
-            let start = self.surface.len();
-            let mut vertices = if level.grid.water.depth.iter().any(|d| *d > sheet.threshold) {
-                water::surface_vertices(&level.grid, 0, 0, &self.params, Some(sheet))
-            } else {
-                Vec::new()
-            };
-            water::regional::stitch(level, &mut vertices, &mut self.surface[previous]);
-            self.surface.extend(vertices);
-            previous = start..self.surface.len();
+        if wet {
+            water::regional::draw(
+                &mut self.display[..SHEETS],
+                centre + self.offset,
+                &self.params,
+                &mut self.surface,
+            );
         }
         for v in &mut self.surface {
             v.position[0] -= self.offset.x;

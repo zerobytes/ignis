@@ -131,6 +131,7 @@ pub(crate) struct Field {
     height: Vec<f32>,
     velocity: Vec<f32>,
     depth: Vec<f32>,
+    fringe: Vec<f32>,
     scratch: Vec<f32>,
     peak: f32,
     step_us: f64,
@@ -150,7 +151,7 @@ impl Field {
     // enter at rest. No reprojection across teleports.
     fn follow(&mut self, p: Vec2) {
         let n = self.side;
-        let next = (p / self.dx - Vec2::splat(n as f32 * 0.5)).round() * self.dx;
+        let next = (p / self.dx - Vec2::splat((n - 1) as f32 * 0.5)).round() * self.dx;
         let delta = ((next - self.origin) / self.dx)
             .round()
             .clamp(Vec2::splat(-(n as f32)), Vec2::splat(n as f32))
@@ -161,6 +162,7 @@ impl Field {
                 &mut self.height,
                 &mut self.velocity,
                 &mut self.depth,
+                &mut self.fringe,
                 &mut self.scratch,
             ] {
                 v.resize(n * n, 0.);
@@ -193,7 +195,7 @@ impl Field {
         let old = std::mem::replace(&mut self.previous, current);
         let Some(c) = current.or(old).or_else(|| {
             self.active.then(|| Contact {
-                point: self.origin + Vec2::splat(self.dx * self.side as f32 * 0.5),
+                point: self.origin + Vec2::splat(self.dx * (self.side - 1) as f32 * 0.5),
                 ..Default::default()
             })
         }) else {
@@ -219,18 +221,29 @@ impl Field {
             let r2 = p.distance_squared(foot.point) / radius.powi(2);
             (1. - r2).max(0.).powi(2) * foot.immersion.min(0.22)
         };
+        // Leave half a sample for snapping. Absorb around the actual
+        // contact, so the four sides of the storage window cannot reflect
+        // a moving square or cut through a wake as the window translates.
+        let inv_radius_sq = (dx * (n as f32 * 0.5 - 1.)).powi(2).recip();
         let mut max_depth = 0.0_f32;
         for z in 0..n {
             for x in 0..n {
                 let i = z * n + x;
                 let p = self.origin + Vec2::new(x as f32, z as f32) * dx;
-                let d = grid.column_at(p.x, p.y).map_or(0., |j| grid.water.depth[j]);
+                let r2 = p.distance_squared(c.point) * inv_radius_sq;
+                let d = if r2 >= 1. {
+                    0.
+                } else {
+                    grid.column_at(p.x, p.y).map_or(0., |j| grid.water.depth[j])
+                };
                 if d <= WET || x == 0 || z == 0 || x + 1 == n || z + 1 == n {
                     self.depth[i] = 0.;
                     self.velocity[i] = 0.;
                     self.height[i] = 0.;
                     continue;
                 }
+                let t = ((r2 - 0.42) / 0.58).clamp(0., 1.);
+                self.fringe[i] = t * t * (3. - 2. * t);
                 self.depth[i] = d.min(0.6);
                 max_depth = max_depth.max(self.depth[i]);
                 if moving {
@@ -276,9 +289,7 @@ impl Field {
                         + across(i - n, i + 1, i - n + 1)
                         + across(i + n, i - 1, i + n - 1)
                         + across(i + n, i + 1, i + n + 1);
-                    let edge = x.min(z).min(n - 1 - x).min(n - 1 - z) as f32;
-                    let fade = (1. - edge / (n as f32 * 0.16)).max(0.);
-                    let absorb = 1. - (h * 32.).min(1.) * fade * fade;
+                    let absorb = 1. - (h * 32.).min(1.) * self.fringe[i];
                     self.velocity[i] =
                         (self.velocity[i] + scale * (4. * axial + diagonal)) * drag * absorb;
                     let cap = (d * 0.25).min(0.05);
@@ -332,7 +343,7 @@ impl Field {
                             self.height[i]
                         }
                     };
-                    (((v(b) - v(a)) * (127. / (0.6 * self.dx)))
+                    (((v(b) - v(a)) * ((1. - self.fringe[i]) * 127. / (0.6 * self.dx)))
                         .round()
                         .clamp(-127., 127.) as i8) as u8
                 };
