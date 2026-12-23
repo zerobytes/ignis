@@ -18,6 +18,8 @@ pub struct WaterOptics {
     /// Linear RGB radiance of deep water under white illumination.
     pub color: [f32; 3],
     pub clarity_m: f32,
+    /// Depth at which the full surface reflection returns. Zero disables the taper.
+    pub shore_depth_m: f32,
     pub refraction: f32,
     pub reflection_steps: u32,
 }
@@ -26,6 +28,7 @@ impl Default for WaterOptics {
         Self {
             color: [0.032, 0.135, 0.128],
             clarity_m: 1.65,
+            shore_depth_m: 0.35,
             refraction: 1.,
             reflection_steps: 10,
         }
@@ -35,6 +38,7 @@ impl WaterOptics {
     fn valid(self) -> bool {
         self.color.iter().all(|c| (0. ..=1.).contains(c))
             && (0.05..=100.).contains(&self.clarity_m)
+            && (0. ..=2.).contains(&self.shore_depth_m)
             && (0. ..=2.).contains(&self.refraction)
             && self.reflection_steps <= 24
     }

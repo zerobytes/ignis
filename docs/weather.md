@@ -244,13 +244,25 @@ control the same regional material. Changes preserve stored water and waves.
 | --- | --- | --- | --- |
 | `color` | Linear RGB in 0–1 | [0.032, 0.135, 0.128] | Deep water under white illumination. |
 | `clarity_m` | 0.05–100 m | 1.65 | Larger values let the bottom show through deeper water. |
+| `shore_depth_m` | 0–2 m | 0.35 | Depth where the full grazing reflection returns. Zero disables this taper. |
 | `refraction` | 0–2 | 1 | Scales distortion of the visible bed. Zero skips the displaced sample. |
 | `reflection_steps` | 0–24 | 10 | Ray steps for bank reflections. Zero keeps sky and environment reflections only. |
 
 The water shader reads opaque colour and depth during the transparency pass.
-It limits the optical path by both the water column and the first visible
-opaque surface. Transmission decays per colour channel. Fresnel weighting
-increases the reflection at grazing angles. Refraction rejects foreground
+It projects the distance to the visible bed onto the local surface normal
+and converts it to vertical depth. At grazing angles it limits foreshortening
+to 8:1 so that a horizontal view across a slope cannot erase the water. The
+regional water column bounds this estimate. The refracted direction then
+determines the optical path. Submerged objects can shorten that path.
+Transmission decays per channel according to the chosen water colour and
+clarity. A neutral colour gives equal attenuation in all three channels.
+
+Fresnel weighting increases reflection at grazing angles. **Transição da
+margem** softens that increase in shallow water while retaining the weak
+normal-incidence reflection. Its value is a depth, so the transition
+extends farther across gentle slopes. Lower **Clareza** for turbid water.
+This shortens the distance at which the bed disappears without moving the
+bank or changing the simulation. Refraction rejects foreground
 samples. Reflections refine a detected depth crossing with three bisections
 and fall back to the environment near screen edges or on a miss. This
 screen-space approximation cannot recover hidden or off-screen objects or

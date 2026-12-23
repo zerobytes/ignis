@@ -306,6 +306,8 @@ pub(super) fn show(
                     let optics = &mut s.water_optics;
                     lighting::color(ui, "Cor em profundidade", &mut optics.color);
                     number(ui, "Clareza", &mut optics.clarity_m, 0.05..=100., " m", 2);
+                    number(ui, "Transição da margem", &mut optics.shore_depth_m, 0. ..=2., " m", 2);
+                    hint(ui, "Na água rasa, o reflexo cresce até esta profundidade. Zero desativa a transição. Diminua a clareza para simular água turva.");
                     number(ui, "Refração", &mut optics.refraction, 0. ..=2., "×", 2);
                     let mut steps = f64::from(optics.reflection_steps);
                     if row(ui, "Passos do reflexo", &mut steps, 0. ..=24., "", 0) {

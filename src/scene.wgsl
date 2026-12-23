@@ -2149,9 +2149,17 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     let start=globals.view_projection*vec4<f32>(in.world,1.);
     let z=water_z(uv);
     let gap=max(0.,z-start.w)*dist/max(0.001,start.w);
-    let thickness=in.material_projection_weights.y;
-    let depth=min(thickness,gap);
-    let coverage=clamp(in.material_projection_weights.x,0.,1.)*smoothstep(0.,0.035,depth);
+    // Project the visible gap onto the local water plane, then convert to
+    // vertical depth. A horizontal ray can still hit sloping water. Limit
+    // foreshortening to 8:1 near tangency, where screen depth alone cannot
+    // resolve the bed. The hydraulic column bounds long rays into the lake.
+    let base=normalize(in.normal);
+    let column=max(0.,in.material_projection_weights.y);
+    let projection=abs(dot(eye,base))/max(0.125,abs(dot(base,up)));
+    let depth=min(column,gap*clamp(projection,0.125,1.));
+    let shore_depth=globals.water_lens.z;
+    let surface=select(1.,smoothstep(0.,max(0.001,shore_depth),depth),shore_depth>0.);
+    let coverage=smoothstep(0.,1.,in.material_projection_weights.x)*smoothstep(0.,0.035,depth);
     let fine=1.-smoothstep(0.025,0.16,foot);
     var slope=wind_waves(p,in.world,foot).xy+local_slope(p);
     if fine>0. {
@@ -2159,8 +2167,7 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
         slope+=fine*(current_ripples(p,flow,meadow_wave_noise(p)*4.)*min(0.025/max(0.001,length(flow)),0.034)
             +0.105*globals.film_water.z*rain_rings(p,globals.film_water.y));
     }
-    slope*=mix(0.24,1.,smoothstep(0.,0.22,thickness));
-    let base=normalize(in.normal);
+    slope*=mix(0.24,1.,smoothstep(0.,0.22,depth));
     let n=normalize(base-globals.film_x.xyz*slope.x-globals.film_z.xyz*slope.y);
     let facing=clamp(abs(dot(n,eye)),0.,1.);
     let ray=reflect(-eye,n);
@@ -2172,7 +2179,9 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     // Dielectric water. Fresnel is about two percent at normal incidence.
     // Unresolved capillary waves broaden the highlight at the horizon.
     let rough=0.065+0.085*smoothstep(0.025,0.38,foot);
-    let fresnel=0.0204+(0.9796-rough)*pow(1.-facing,5.);
+    // Taper the coherent reflection over the wet bank independently of
+    // absorption. Even a very shallow, muddy pool can obscure the bed.
+    let fresnel=0.0204+surface*(0.9796-rough)*pow(1.-facing,5.);
     var sky=atmosphere_color(ray);
     if globals.atmosphere_sky.w>0. {sky=mix(sky,globals.atmosphere_sky.xyz,smoothstep(0.,0.28,dot(ray,up)));}
     if globals.environment.x>0. {
@@ -2187,7 +2196,7 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     // Refract towards the bed and limit the sample to adjacent visible
     // background. Rejected samples use the original, undistorted pixel.
     let refracted=refract(-eye,n,0.7502);
-    let path=min(gap,thickness/max(0.55,abs(dot(refracted,up))));
+    let path=min(gap,depth/max(0.55,abs(dot(refracted,up))));
     let offset=water_uv(start+globals.view_projection*vec4<f32>(refracted*min(path,2.),0.))-uv;
     let through=uv+offset*min(0.045/max(0.00001,length(offset)),0.42*globals.water_lens.x);
     var bend=0.;
@@ -2200,7 +2209,12 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     }
     // Beer-Lambert through the column. The floor and submerged objects
     // keep their own colour at short paths. The water tint emerges with depth.
-    let extinction=vec3<f32>(1.68,0.78,0.94)/globals.water_color.w;
+    // Keep the transmitted hue consistent with the authored deep colour.
+    // Equal RGB channels give neutral extinction at the chosen clarity.
+    let tint=globals.water_color.rgb;
+    let mean=dot(tint,vec3<f32>(1./3.));
+    let peak=max(0.001,max(tint.r,max(tint.g,tint.b)));
+    let extinction=max(vec3<f32>(0.5),1.+(mean-tint)/peak)/globals.water_color.w;
     let transmission=exp(-path*extinction);
     let air=air_path_transmission(in.world);
     let volume=atmosphere_through(scatter,in.world,air)*(1.-transmission);

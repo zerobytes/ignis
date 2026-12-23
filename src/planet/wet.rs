@@ -720,7 +720,12 @@ impl Patch {
             gpu.wave_light[3] = s.waves.caustics;
             let optics = s.water_optics;
             gpu.water_color = Vec3::from(optics.color).extend(optics.clarity_m).to_array();
-            gpu.water_lens = [optics.refraction, optics.reflection_steps as f32, 0., 0.];
+            gpu.water_lens = [
+                optics.refraction,
+                optics.reflection_steps as f32,
+                optics.shore_depth_m,
+                0.,
+            ];
             for (dst, src) in gpu.runoff.iter_mut().zip(f.atlas.chunks_exact(N / 4)) {
                 dst.copy_from_slice(src);
             }
