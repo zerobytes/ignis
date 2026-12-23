@@ -302,6 +302,17 @@ pub(super) fn show(
                     number(ui, "Cáusticas no fundo", &mut w.caustics, 0. ..=2., "×", 2);
                     hint(ui, "Menos amostras reduzem o custo. Mudar a grade reinicia as marolas locais e preserva a água acumulada.");
                 });
+                ui.collapsing("Aparência da água", |ui| {
+                    let optics = &mut s.water_optics;
+                    lighting::color(ui, "Cor em profundidade", &mut optics.color);
+                    number(ui, "Clareza", &mut optics.clarity_m, 0.05..=100., " m", 2);
+                    number(ui, "Refração", &mut optics.refraction, 0. ..=2., "×", 2);
+                    let mut steps = f64::from(optics.reflection_steps);
+                    if row(ui, "Passos do reflexo", &mut steps, 0. ..=24., "", 0) {
+                        optics.reflection_steps = steps.round() as u32;
+                    }
+                    hint(ui, "Mais passos melhoram o reflexo da margem e custam mais GPU. Zero mantém apenas o reflexo do céu e do ambiente.");
+                });
                 ui.collapsing("Armazenamento no solo e nas copas",|ui|{
                     row(ui,"Capacidade do solo",&mut s.soil_storage.capacity_mm,0. ..=1000.," mm",1);
                     row(ui,"Infiltração máxima",&mut s.soil_storage.infiltration_mm_h,0. ..=1000.," mm/h",2);

@@ -120,6 +120,8 @@ pub(crate) struct Gpu {
     pub wave_map: [f32; 4],
     pub wave_light: [f32; 4],
     pub wave_slopes: [[u32; 4]; water::waves::PACKED],
+    pub water_color: [f32; 4],
+    pub water_lens: [f32; 4],
 }
 
 /// Snow thickness for generated vegetation. Keep the physical depth separate
@@ -716,6 +718,9 @@ impl Patch {
             gpu.wave_map = f.waves.pack(f.offset, &mut gpu.wave_slopes);
             gpu.wave_light[2] = s.waves.wind;
             gpu.wave_light[3] = s.waves.caustics;
+            let optics = s.water_optics;
+            gpu.water_color = Vec3::from(optics.color).extend(optics.clarity_m).to_array();
+            gpu.water_lens = [optics.refraction, optics.reflection_steps as f32, 0., 0.];
             for (dst, src) in gpu.runoff.iter_mut().zip(f.atlas.chunks_exact(N / 4)) {
                 dst.copy_from_slice(src);
             }

@@ -383,7 +383,6 @@ impl Flow {
             water::regional::draw(
                 &mut self.display[..SHEETS],
                 centre + self.offset,
-                &self.params,
                 &mut self.surface,
             );
         }

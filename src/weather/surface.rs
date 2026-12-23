@@ -14,7 +14,36 @@ pub enum PuddleModel {
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
+pub struct WaterOptics {
+    /// Linear RGB radiance of deep water under white illumination.
+    pub color: [f32; 3],
+    pub clarity_m: f32,
+    pub refraction: f32,
+    pub reflection_steps: u32,
+}
+impl Default for WaterOptics {
+    fn default() -> Self {
+        Self {
+            color: [0.032, 0.135, 0.128],
+            clarity_m: 1.65,
+            refraction: 1.,
+            reflection_steps: 10,
+        }
+    }
+}
+impl WaterOptics {
+    fn valid(self) -> bool {
+        self.color.iter().all(|c| (0. ..=1.).contains(c))
+            && (0.05..=100.).contains(&self.clarity_m)
+            && (0. ..=2.).contains(&self.refraction)
+            && self.reflection_steps <= 24
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
 pub struct Surfaces {
+    pub water_optics: WaterOptics,
     pub enabled: bool,
     pub pre_rain_s: f32,
     pub puddles: bool,
@@ -39,6 +68,7 @@ impl Default for Surfaces {
             puddles: true,
             puddle_model: PuddleModel::Earthwork,
             waves: Default::default(),
+            water_optics: Default::default(),
             soil_storage: Default::default(),
             canopy_storage_mm: 1.5,
             canopy_drip_mm_h: 3.,
@@ -59,6 +89,7 @@ impl Surfaces {
     pub(crate) fn valid(self) -> bool {
         self.snow.valid()
             && self.waves.valid()
+            && self.water_optics.valid()
             && Self::LEAD.contains(&self.pre_rain_s)
             && self.soil_storage.valid()
             && (0. ..=1000.).contains(&self.canopy_storage_mm)

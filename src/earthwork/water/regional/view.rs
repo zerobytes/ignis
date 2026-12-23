@@ -2,7 +2,7 @@
 //! exists underneath each finer view, including cells owned by children.
 //! Draw each triangle once, subdividing the coarse triangle exactly at the
 //! edge and introducing detail only inside the circular overlap.
-use super::{Level, RATIO, SIDE, Vertex, WET, Water, xy};
+use super::{Level, RATIO, SIDE, Vertex, WET, xy};
 use glam::{IVec2, Vec2, Vec3};
 
 #[derive(Default, Clone, Copy)]
@@ -127,7 +127,7 @@ const CORNERS: [IVec2; 4] = [IVec2::ZERO, IVec2::X, IVec2::ONE, IVec2::Y];
 struct Surface {
     height: f32,
     normal: Vec3,
-    color: Vec3,
+    depth: f32,
     coverage: f32,
 }
 
@@ -136,7 +136,7 @@ impl Surface {
         Self {
             height: self.height * (1. - t) + other.height * t,
             normal: self.normal.lerp(other.normal, t),
-            color: self.color.lerp(other.color, t),
+            depth: self.depth * (1. - t) + other.depth * t,
             coverage: self.coverage * (1. - t) + other.coverage * t,
         }
     }
@@ -152,12 +152,14 @@ fn detail(p: Vec2) -> f32 {
     1. - t * t * (3. - 2. * t)
 }
 
-pub(crate) fn draw(views: &mut [View], centre: Vec2, params: &Water, out: &mut Vec<Vertex>) {
+pub(crate) fn draw(views: &mut [View], centre: Vec2, out: &mut Vec<Vertex>) {
     let mut corners = Vec::with_capacity((SIDE + 1) * (SIDE + 1));
     for l in (0..views.len()).rev() {
         let (inner, rest) = views.split_at_mut(l);
         let (view, outer) = rest.split_first_mut().unwrap();
-        let threshold = view.cell * 0.025;
+        // A shallow film stays on the receiver. Keep this cutoff independent
+        // of mesh spacing so a pool does not disappear on a change of LOD.
+        let threshold = 0.018;
         let stride = SIDE + 1;
         corners.clear();
         let at = |i| {
@@ -170,14 +172,11 @@ pub(crate) fn draw(views: &mut [View], centre: Vec2, params: &Water, out: &mut V
                 let weight = detail(p.as_vec2() - centre / view.cell);
                 let (y, normal, depth, split) =
                     super::super::surface_corner([x, z], [SIDE, SIDE], view.cell, threshold, at);
-                let absorb = 1. - (-depth / params.clarity_m).exp();
-                let opacity = params.opacity + (1. - params.opacity) * absorb;
                 let surface = Surface {
                     height: y,
                     normal,
-                    color: Vec3::from(params.shallow_color)
-                        .lerp(Vec3::from(params.deep_color), absorb),
-                    coverage: opacity * ((depth - threshold) / threshold).clamp(0., 1.),
+                    depth,
+                    coverage: ((depth - threshold) / threshold).clamp(0., 1.),
                 };
                 corners.push((surface, weight, split));
             }
@@ -188,7 +187,23 @@ pub(crate) fn draw(views: &mut [View], centre: Vec2, params: &Water, out: &mut V
             let p = view.start + local;
             let sample = view.at(i);
             let parent = outer.first().and_then(|v| v.subdivide(p));
-            if sample.depth <= threshold && parent.is_none() {
+            // Extend the last wet head into the adjacent dry cell, fading
+            // only its outside corners. The actual terrain depth then cuts
+            // the shore instead of terminating it at a cell boundary.
+            let corner = |k: usize| {
+                let q = local + CORNERS[k];
+                corners[q.y as usize * stride + q.x as usize]
+            };
+            let bank = if sample.depth <= threshold {
+                (0..4)
+                    .map(|k| corner(k))
+                    .filter(|(s, _, split)| !split && s.depth > threshold)
+                    .map(|(s, _, _)| s.height)
+                    .min_by(f32::total_cmp)
+            } else {
+                Some(sample.head)
+            };
+            if bank.is_none() && parent.is_none() {
                 view.quads.push(None);
                 continue;
             }
@@ -196,21 +211,22 @@ pub(crate) fn draw(views: &mut [View], centre: Vec2, params: &Water, out: &mut V
             // zero opacity. Choosing a different height at each corner
             // would stretch a vertical sheet between unrelated pools.
             let separate = parent.is_some_and(|coarse| {
-                sample.depth > threshold
-                    && coarse
+                bank.is_some_and(|head| {
+                    coarse
                         .iter()
-                        .any(|s| (s.height - sample.head).abs() > view.cell * 0.5)
+                        .any(|s| (s.height - head).abs() > view.cell * 0.5)
+                })
             });
             let face_weight = detail(p.as_vec2() + Vec2::splat(0.5) - centre / view.cell);
             let quad = std::array::from_fn(|k| {
-                let q = local + CORNERS[k];
-                let (mut own, weight, split) = corners[q.y as usize * stride + q.x as usize];
-                if sample.depth <= threshold {
+                let (mut own, weight, split) = corner(k);
+                let Some(head) = bank else {
                     return parent.unwrap()[k].fade(1. - weight);
-                }
+                };
                 // Never connect separate pools across a high bank.
-                if split {
-                    own.height = sample.head;
+                if split || own.depth <= threshold || (own.height - head).abs() > 0.5 * view.cell {
+                    own.height = head;
+                    own.depth = 0.;
                     own.normal = Vec3::Y;
                     own.coverage = 0.;
                 }
@@ -236,12 +252,9 @@ pub(crate) fn draw(views: &mut [View], centre: Vec2, params: &Water, out: &mut V
             for k in [0, 2, 1, 0, 3, 2] {
                 let q = (p + CORNERS[k]).as_vec2() * view.cell;
                 let s = quad[k];
-                let mut v = super::super::super::vertex(
-                    [q.x, s.height, q.y],
-                    s.normal.to_array(),
-                    s.color.to_array(),
-                );
-                v.material_projection_weights = [s.coverage, 0., 0.];
+                let mut v =
+                    super::super::super::vertex([q.x, s.height, q.y], s.normal.to_array(), [1.; 3]);
+                v.material_projection_weights = [s.coverage, s.depth, 1.];
                 out.push(v);
             }
         }

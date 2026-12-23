@@ -230,11 +230,36 @@ uses up to 0.6 m of depth and signed deflection is bounded by 5 cm and
 a quarter of the local depth. The high-frequency field perturbs shading
 normals. It holds no liquid and does not affect buoyancy or collisions.
 
-The water shader uses the sampled wind, local current and rain. The sky
-reflection varies with view angle. Bed lighting approximates focusing
-from the wind and contact slopes, projected along refracted sunlight and
-attenuated by depth, distance and shadows. It applies to the ground wetness
-receiver, without tracing refracted rays through arbitrary objects.
+Regional water uses several scales of irregular wind ripples in world
+coordinates. The projected pixel footprint filters fine detail as the view
+recedes. Local current, rain and contact add slopes independently. Bed
+lighting approximates focusing from wind and contact slopes, projected along
+refracted sunlight and attenuated by depth, distance and shadows. The ground
+receiver suppresses its own wet reflection under standing water.
+
+The live panel's **Aparência da água** section and `surfaces.water_optics`
+control the same regional material. Changes preserve stored water and waves.
+
+| Field | Range | Default | Effect |
+| --- | --- | --- | --- |
+| `color` | Linear RGB in 0–1 | [0.032, 0.135, 0.128] | Deep water under white illumination. |
+| `clarity_m` | 0.05–100 m | 1.65 | Larger values let the bottom show through deeper water. |
+| `refraction` | 0–2 | 1 | Scales distortion of the visible bed. Zero skips the displaced sample. |
+| `reflection_steps` | 0–24 | 10 | Ray steps for bank reflections. Zero keeps sky and environment reflections only. |
+
+The water shader reads opaque colour and depth during the transparency pass.
+It limits the optical path by both the water column and the first visible
+opaque surface. Transmission decays per colour channel. Fresnel weighting
+increases the reflection at grazing angles. Refraction rejects foreground
+samples. Reflections refine a detected depth crossing with three bisections
+and fall back to the environment near screen edges or on a miss. This
+screen-space approximation cannot recover hidden or off-screen objects or
+reflect other transparent layers. Lowering the step budget reduces GPU work
+without changing the hydraulic grid.
+The capture field `adapter.transparency.spatial_refraction` describes the
+generic transparency compositor. For the water shader, inspect
+`precipitation.settings.event.surfaces.water_optics` in
+`inspect_planet_runtime`.
 
 Inspect `hydraulics.waves` with `inspect_surface_wetness`. It reports
 `active`, `resolution`, `cell_m`, peak absolute displacement in `peak_m`,
@@ -252,12 +277,15 @@ one. It averages depth and soil by area, and surface height and current by
 mobile water volume. These samples never feed back into the solver.
 
 At each of the first two detail transitions the renderer subdivides the
-actual parent triangles. Vertex height, normal, colour and opacity approach
+actual parent triangles. Vertex height, normal, depth and coverage approach
 the parent interpolation from 6 to 11 cell widths, before the edge of the
 moving window. Each area draws once. The third sheet fades into the wet
-ground. Each level requires a depth of 2.5% of its cell width for geometry.
-Disconnected surfaces fade separately across high banks. Current ripples
-use world-aligned phases. Manual doses use a limited settle time.
+ground. At every spacing, coverage rises from zero at 18 mm of water to
+full coverage at 36 mm. The last wet surface extends into neighbouring dry
+cells with zero coverage at their dry corners. Opaque terrain cuts the
+visible shoreline and shallow intersections fade with depth. Disconnected
+surfaces fade separately across high banks. Manual doses use a limited
+settle time.
 
 Read `inspect_planet_runtime.surface_wetness` or call
 `Engine::surface_wetness(point)` in metres relative to the active anchor.

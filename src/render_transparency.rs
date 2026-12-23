@@ -208,3 +208,52 @@ impl Transparency {
         serde_json::json!({"active":self.active().is_some(),"reserved":self.targets.is_some(),"draw_units":self.draw_units,"method":"weighted_colored_transmission","image_bytes":self.targets.as_ref().map_or(0,|t|u64::from(t.size.0)*u64::from(t.size.1)*28),"spatial_refraction":false})
     }
 }
+
+/// The water pass reads the completed opaque frame and its read-only depth
+/// attachment. Both views already exist for surface composition.
+pub(crate) struct WaterInputs {
+    pub layout: wgpu::BindGroupLayout,
+    cached: Option<(wgpu::TextureView, wgpu::TextureView, wgpu::BindGroup)>,
+}
+
+impl WaterInputs {
+    pub fn new(device: &wgpu::Device) -> Self {
+        let texture = |binding, sample_type| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type,
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let layout = crate::render_pipelines::bind_group_layout(device, &wgpu::BindGroupLayoutDescriptor {
+            label: Some("opaque scene for water"),
+            entries: &[
+                texture(0, wgpu::TextureSampleType::Float { filterable: true }),
+                texture(1, wgpu::TextureSampleType::Depth),
+            ],
+        });
+        Self {layout, cached: None}
+    }
+
+    pub fn prepare(&mut self, device: &wgpu::Device, color: &wgpu::TextureView, depth: &wgpu::TextureView) -> &wgpu::BindGroup {
+        if self.cached.as_ref().is_none_or(|(c,d,_)| c != color || d != depth) {
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("water reflection and refraction"),
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {binding: 0, resource: wgpu::BindingResource::TextureView(color)},
+                    wgpu::BindGroupEntry {binding: 1, resource: wgpu::BindingResource::TextureView(depth)},
+                ],
+            });
+            self.cached=Some((color.clone(),depth.clone(),group));
+        }
+        &self.cached.as_ref().unwrap().2
+    }
+
+    pub fn clear(&mut self) {
+        self.cached = None;
+    }
+}

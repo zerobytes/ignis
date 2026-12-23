@@ -91,6 +91,7 @@ struct Globals {
     contact_body: [[f32; 4]; 32],
     weather_sky: [f32; 4],
     water_film: crate::planet::wet::Gpu,
+    water_projection: [f32; 4],
 }
 
 #[cfg(test)]
@@ -632,7 +633,8 @@ pub struct Renderer {
     /// Scene pipeline without material evaluation, forward and reversed depth.
     earthwork_pipeline: [wgpu::RenderPipeline; 2],
     transparent_pipeline: wgpu::RenderPipeline,
-    earthwork_water_pipeline: wgpu::RenderPipeline,
+    earthwork_water_pipeline: [wgpu::RenderPipeline; 2],
+    water_inputs: crate::render_transparency::WaterInputs,
     transparency: crate::render_transparency::Transparency,
     hair: crate::render_hair::Hair,
     particles: crate::render_particles::Gpu,
@@ -1022,7 +1024,14 @@ impl Renderer {
             bind_group_layouts: &[&layout],
             push_constant_ranges: &[],
         });
+        let water_inputs = crate::render_transparency::WaterInputs::new(&device);
+        let water_layout = crate::render_pipelines::pipeline_layout(&device, &wgpu::PipelineLayoutDescriptor {
+            label: Some("water with opaque scene"),
+            bind_group_layouts: &[&layout, &water_inputs.layout],
+            push_constant_ranges: &[],
+        });
         let core = core_pipelines::Core {
+            water: &water_layout,
             device: &device,
             shader: &shader,
             scene: &pipeline_layout,
@@ -1094,7 +1103,7 @@ impl Renderer {
         let pipeline = camera_pipeline(false);
         let inspection_pipeline = Some(camera_pipeline(true));
         let transparent_pipeline = core.pipeline(Kind::Transparent);
-        let earthwork_water_pipeline = core.pipeline(Kind::Water);
+        let earthwork_water_pipeline = [false, true].map(|reversed| core.pipeline(Kind::Water { reversed }));
         let distant_pipeline = core.pipeline(Kind::Distant);
         let atmosphere_pipeline = core.pipeline(Kind::Atmosphere { reversed: false });
         let atmosphere_reverse = core.pipeline(Kind::Atmosphere { reversed: true });
@@ -1160,6 +1169,7 @@ impl Renderer {
             material_source: Vec::new(),
             transparent_pipeline,
             earthwork_water_pipeline,
+            water_inputs,
             transparency: Default::default(),
             hair: Default::default(),
             particles,
@@ -2225,6 +2235,10 @@ impl Renderer {
                 }),
                 contact: scene.meshes.contact.as_ref().map_or([[0.; 4]; 2], |c| [c.origin, c.params]),
                 contact_body: scene.meshes.contact.as_ref().map_or([[0.; 4]; 32], |c| c.boundary),
+                water_projection: {
+                    let [a,b,metric] = crate::render_occlusion::depth_parameters(scene.clip);
+                    [a, b * metric, 0., 0.]
+                },
                 water_film: scene.meshes.water_film.as_deref().copied().unwrap_or_else(crate::planet::wet::Gpu::zeroed),
                 weather_sky: scene.meshes.weather_sky.map_or([0.; 4], |[r,g,b]| [r,g,b,1.]),
                 plant_wind: scene.meshes.plant_wind.as_ref().map_or([[0.; 4]; 4], |a| a.head),
@@ -2852,6 +2866,9 @@ impl Renderer {
         }
         self.atmosphere_edges
             .draw(&mut encoder, &composed_view, self.gpu_timing.as_mut());
+        if !self.earthwork.has_water() {
+            self.water_inputs.clear();
+        }
         if let Some(layers) = self.transparency.layers() {
             let attachments: [_; 3] = std::array::from_fn(|i| {
                 Some(wgpu::RenderPassColorAttachment {
@@ -2891,7 +2908,12 @@ impl Renderer {
             );
             self.particles.draw(&mut pass);
             if self.earthwork.has_water() {
-                pass.set_pipeline(&self.earthwork_water_pipeline);
+                let inputs = self.water_inputs.prepare(
+                    &self.device, &composed_view, &self.depth.as_ref().unwrap().2,
+                );
+                pass.set_pipeline(&self.earthwork_water_pipeline[usize::from(reverse)]);
+                pass.set_bind_group(0, &self.bind_group, &[]);
+                pass.set_bind_group(1, inputs, &[]);
                 self.earthwork.draw_water(&mut pass);
             }
         }
