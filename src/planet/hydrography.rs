@@ -1,0 +1,351 @@
+//! A bounded tangent chart sampled once from the preceding relief stack.
+use super::*;
+use crate::terrain_workshop::hydrography::{Network, Settings, Water};
+use glam::{DMat3, DVec2};
+use std::sync::{Arc, Mutex};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Region {
+    pub origin: Pose,
+    pub resolution: u16,
+    pub spacing_meters: f64,
+    #[serde(default)]
+    pub settings: Settings,
+}
+impl Region {
+    pub(super) fn validate(&self, r: f64) -> Result<()> {
+        self.origin.frame()?;
+        if !(17..=513).contains(&self.resolution)
+            || self.resolution % 2 == 0
+            || !(0.25..=1000.).contains(&self.spacing_meters)
+            || self.spacing_meters * f64::from(self.resolution) > r * 0.2
+            || self.origin.altitude_meters != 0.
+        {
+            return Err(invalid(
+                "Watershed requires a zero-altitude chart, odd 17..513 samples, 0.25..1000 m spacing and span <=20% of radius",
+            ));
+        }
+        self.settings.validate(self.spacing_meters)
+    }
+}
+
+pub(super) struct Map {
+    pub basis: DMat3,
+    radius: f64,
+    w: usize,
+    pub step: f64,
+    half: f64,
+    cut: Vec<f64>,
+    wet_prefix: Vec<u32>,
+    bed: Vec<f64>,
+    data: Network,
+}
+impl Map {
+    pub fn prepare(doc: &Document, sampler: &Sampler, r: &Region) -> Result<Arc<Self>> {
+        static LAST: Mutex<Option<(Document, Arc<Map>)>> = Mutex::new(None);
+        if let Some((_, map)) = LAST.lock().unwrap().as_ref().filter(|(key, _)| key == doc) {
+            return Ok(map.clone());
+        }
+        let w = usize::from(r.resolution);
+        doc.orbit_tile_budget(w * w)?;
+        let step = r.spacing_meters;
+        let half = (w - 1) as f64 * step * 0.5;
+        let basis = residency::Anchor::new(doc, r.origin)?.basis;
+        let radius = doc.radius();
+        let mut heights = (0..w * w)
+            .map(|i| {
+                let p = DVec3::new(
+                    (i % w) as f64 * step - half,
+                    radius,
+                    (i / w) as f64 * step - half,
+                );
+                sampler.height((basis * p).normalize())
+            })
+            .collect::<Vec<_>>();
+        let mut cut = heights.clone();
+        let data =
+            crate::terrain_workshop::watershed(&mut heights, w, step, r.settings, [-half; 2])?;
+        for (v, h) in cut.iter_mut().zip(&heights) {
+            *v -= h;
+        }
+        // A summed-area table avoids refining dry terrain between valleys.
+        let mut wet_prefix = vec![0u32; (w + 1) * (w + 1)];
+        for z in 0..w {
+            let mut row = 0;
+            for x in 0..w {
+                row += u32::from(data.water[z * w + x].depth_m > 0.);
+                wet_prefix[(z + 1) * (w + 1) + x + 1] = wet_prefix[z * (w + 1) + x + 1] + row;
+            }
+        }
+        let map = Arc::new(Self {
+            wet_prefix,
+            bed: heights,
+            basis,
+            radius,
+            w,
+            step,
+            half,
+            cut,
+            data,
+        });
+        *LAST.lock().unwrap() = Some((doc.clone(), map.clone()));
+        Ok(map)
+    }
+    pub fn report(&self) -> &Value {
+        &self.data.report
+    }
+    pub fn covers(&self, unit: DVec3, pad: f64) -> bool {
+        let p = self.basis.transpose() * unit;
+        if p.y <= 0. || p.x.abs().max(p.z.abs()) * self.radius > (self.half + pad) * p.y {
+            return false;
+        }
+        let uv = (DVec2::new(p.x, p.z) * (self.radius / p.y) + DVec2::splat(self.half)) / self.step;
+        let radius = pad / self.step + 1.;
+        let [x, z] = (uv - DVec2::splat(radius))
+            .max(DVec2::ZERO)
+            .as_uvec2()
+            .to_array();
+        let [u, v] = (uv + DVec2::splat(radius))
+            .ceil()
+            .min(DVec2::splat(self.w as f64))
+            .as_uvec2()
+            .to_array();
+        let sum = |i: u32, j: u32| self.wet_prefix[j as usize * (self.w + 1) + i as usize];
+        sum(u, v) + sum(x, z) > sum(u, z) + sum(x, v)
+    }
+    fn weights(&self, unit: DVec3) -> Option<[(usize, f64); 3]> {
+        let p = self.basis.transpose() * unit;
+        if p.y <= 0. {
+            return None;
+        }
+        let uv = (DVec2::new(p.x, p.z) * (self.radius / p.y) + DVec2::splat(self.half)) / self.step;
+        if uv.min_element() < 0. || uv.max_element() >= (self.w - 1) as f64 {
+            return None;
+        }
+        let i = uv.y as usize * self.w + uv.x as usize;
+        let [x, z] = uv.fract().to_array();
+        Some(if x + z <= 1. {
+            [(i, 1. - x - z), (i + 1, x), (i + self.w, z)]
+        } else {
+            [
+                (i + 1, 1. - z),
+                (i + self.w, 1. - x),
+                (i + 1 + self.w, x + z - 1.),
+            ]
+        })
+    }
+    pub fn cut(&self, u: DVec3) -> f64 {
+        self.weights(u)
+            .map_or(0., |v| v.into_iter().map(|(i, t)| self.cut[i] * t).sum())
+    }
+    pub fn water(&self, u: DVec3, bed: f64) -> Water {
+        let mut a = Water::default();
+        if let Some(weights) = self.weights(u) {
+            let mut lake_head: Option<f64> = None;
+            for (i, t) in weights {
+                let v = self.data.water[i];
+                if v.depth_m > 0. && v.discharge_m3_s == 0. && t > 1e-6 {
+                    let head = self.bed[i] + v.depth_m;
+                    lake_head = Some(lake_head.map_or(head, |h| h.min(head)));
+                }
+                a.depth_m += v.depth_m * t;
+                a.discharge_m3_s += v.discharge_m3_s * t;
+                for k in 0..2 {
+                    a.velocity_m_s[k] += v.velocity_m_s[k] * t;
+                }
+            }
+            // Interpolate the lake elevation across the bank, then clip
+            // against the actual bed. Interpolating depth alone lifts the
+            // shoreline on sloping triangles.
+            if let Some(head) = lake_head
+                && a.discharge_m3_s == 0.
+            {
+                a.depth_m = (head - bed).max(0.);
+            }
+        }
+        a
+    }
+}
+
+// Split decisions depend only on the two endpoints. Adjacent triangles
+// (even on a different cube face) therefore get exactly the same new edge.
+pub(super) fn refine(
+    map: &Map,
+    mut units: Vec<DVec3>,
+    faces: &mut Vec<[u32; 3]>,
+    mut insert: impl FnMut(DVec3) -> Result<()>,
+) -> Result<()> {
+    for _ in 0..3 {
+        let mut edges = std::collections::HashMap::new();
+        let mut next = Vec::with_capacity(faces.len());
+        for tri in faces.drain(..) {
+            let mut m = [None; 3];
+            for k in 0..3 {
+                let a = tri[k];
+                let b = tri[(k + 1) % 3];
+                let (u, v) = (units[a as usize], units[b as usize]);
+                let length = (u - v).length() * map.radius;
+                if length <= map.step * 1.45 {
+                    continue;
+                }
+                let mid = (u + v).normalize();
+                if !map.covers(mid, length * 1.5) {
+                    continue;
+                }
+                let key = (a.min(b), a.max(b));
+                let id = if let Some(&id) = edges.get(&key) {
+                    id
+                } else {
+                    if units.len() >= 300_000 {
+                        return Err(invalid(
+                            "Watershed refinement exceeds 300k vertices per tile",
+                        ));
+                    }
+                    insert(mid)?;
+                    let id = units.len() as u32;
+                    units.push(mid);
+                    edges.insert(key, id);
+                    id
+                };
+                m[k] = Some(id);
+            }
+            match m {
+                [None, None, None] => next.push(tri),
+                [Some(x), Some(y), Some(z)] => {
+                    let [a, b, c] = tri;
+                    next.extend([[a, x, z], [x, b, y], [z, y, c], [x, y, z]]);
+                }
+                _ => {
+                    let k = (0..3)
+                        .find(|&k| m[k].is_some() && m[(k + 2) % 3].is_none())
+                        .unwrap();
+                    let (a, b, c) = (tri[k], tri[(k + 1) % 3], tri[(k + 2) % 3]);
+                    let x = m[k].unwrap();
+                    next.push([a, x, c]);
+                    if let Some(y) = m[(k + 1) % 3] {
+                        next.extend([[x, b, y], [x, y, c]])
+                    } else {
+                        next.push([x, b, c])
+                    }
+                }
+            }
+        }
+        *faces = next;
+        if edges.is_empty() {
+            break;
+        }
+    }
+    Ok(())
+}
+
+// Keep only wet faces of the resident ground. Projection and shading are
+// deferred to the current player frame, independent of the rain window.
+#[derive(Clone, Copy)]
+pub(super) struct Point {
+    pos: glam::Vec3,
+    normal: glam::Vec3,
+    depth: f32,
+    current: glam::Vec3,
+}
+pub(super) fn surface(
+    map: &Map,
+    anchor: residency::Anchor,
+    g: &crate::meshes::Geometry,
+) -> Vec<Point> {
+    let to_tile = anchor.basis.transpose() * map.basis;
+    let mut points: Vec<_> = g
+        .positions
+        .iter()
+        .map(|p| {
+            let (u, bed) = anchor.unproject(glam::Vec3::from(*p).as_dvec3());
+            let v = map.water(u, bed);
+            let [x, z] = v.velocity_m_s;
+            (
+                u,
+                bed + v.depth_m,
+                v.depth_m,
+                (to_tile * DVec3::new(x, 0., z)).as_vec3(),
+            )
+        })
+        .collect();
+    // Give every dry corner a single extrapolated water height. Doing this
+    // independently per face leaves triangular slits in the shore.
+    let mut wet = Vec::new();
+    for tri in &g.triangles {
+        let Some(head) = tri
+            .iter()
+            .map(|&i| points[i as usize])
+            .filter(|p| p.2 > 0.001)
+            .map(|p| p.1)
+            .min_by(f64::total_cmp)
+        else {
+            continue;
+        };
+        wet.push(tri);
+        for &i in tri {
+            let (_, h, d, _) = &mut points[i as usize];
+            if *d <= 0.001 {
+                *h = h.min(head);
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(wet.len() * 3);
+    for tri in wet {
+        for &i in tri {
+            let (u, h, d, current) = points[i as usize];
+            out.push(Point {
+                pos: anchor.project(u, h).as_vec3(),
+                normal: (anchor.basis.transpose() * u).as_vec3(),
+                depth: d as f32,
+                current,
+            });
+        }
+    }
+    out
+}
+pub(super) fn draw<'a>(
+    tiles: impl Iterator<Item = (residency::Anchor, &'a [Point])>,
+    current: residency::Anchor,
+    patch: Option<&super::wet::Patch>,
+    out: &mut Vec<crate::render_earthwork::Chunk>,
+) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static REV: AtomicU64 = AtomicU64::new(1);
+    let mut vertices = Vec::new();
+    for (anchor, buffer) in tiles {
+        let points = buffer;
+        if points.is_empty() {
+            continue;
+        }
+        let rotation = anchor.rotation_to(current).as_quat();
+        let offset = anchor.origin_in(current).as_vec3();
+        vertices.reserve(points.len());
+        for p in points {
+            let pos = rotation * p.pos + offset;
+            let normal = rotation * p.normal;
+            let rise = if pos.length_squared() < 132. * 132. && p.depth > 0.001 {
+                patch.map_or(0., |a| a.rain_rise(current, pos))
+                    * ((132. - pos.length()) / 60.).min(1.)
+            } else {
+                0.
+            };
+            let mut v = crate::earthwork::vertex(
+                (pos + normal * rise).to_array(),
+                normal.to_array(),
+                (rotation * p.current).to_array(),
+            );
+            v.material_projection_weights = [(p.depth * 50.).min(1.), p.depth + rise, 2.];
+            vertices.push(v);
+        }
+    }
+    if !vertices.is_empty() {
+        out.push(crate::render_earthwork::Chunk {
+            key: crate::render_earthwork::WATER | (1 << 60),
+            revision: REV.fetch_add(1, Ordering::Relaxed),
+            level: 0,
+            centre: glam::Vec3::ZERO,
+            vertices: Arc::new(vertices),
+        });
+    }
+}

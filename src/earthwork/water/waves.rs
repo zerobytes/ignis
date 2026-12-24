@@ -54,7 +54,7 @@ struct Contact {
 // Sample the overlap of a pair of legs, approximated by one cylinder
 // of equivalent area starting at the sole. Blend across cell boundaries
 // instead of rounding a sub-cell footprint to one column.
-fn contact(grid: &Grid, feet: Vec3, radius: f32) -> Contact {
+fn contact(grid: &Grid, base_depth: &[f32], feet: Vec3, radius: f32) -> Contact {
     let point = Vec2::new(feet.x, feet.z);
     let uv = (point - Vec2::new(grid.origin.x, grid.origin.z)) / grid.cell - Vec2::splat(0.5);
     let mut immersion = 0.;
@@ -65,11 +65,12 @@ fn contact(grid: &Grid, feet: Vec3, radius: f32) -> Contact {
                 continue;
             }
             let i = grid.index(x as usize, z as usize);
-            let d = grid.water.depth[i];
+            let base = base_depth.get(i).copied().unwrap_or(0.);
+            let d = grid.water.depth[i] + base;
             if d <= WET {
                 continue;
             }
-            let bed = grid.column_top(i);
+            let bed = grid.column_top(i) - base;
             let overlap = (bed + d).min(feet.y + 2. * radius) - bed.max(feet.y);
             let w = Vec2::ONE - (uv - Vec2::new(x as f32, z as f32)).abs();
             immersion += w.x * w.y * overlap.max(0.);
@@ -91,7 +92,7 @@ pub(crate) fn displace_feet(grid: &mut Grid, body: Option<(Vec3, f32)>, gain: f3
     if gain == 0. {
         return;
     }
-    let c = contact(grid, feet, r);
+    let c = contact(grid, &[], feet, r);
     if c.immersion <= 0. {
         return;
     }
@@ -185,13 +186,13 @@ impl Field {
         }
     }
 
-    pub(crate) fn step(&mut self, grid: &Grid, body: Option<(Vec3, f32)>, s: Waves, dt: f32) {
+    pub(crate) fn step(&mut self, grid: &Grid, base_depth: &[f32], body: Option<(Vec3, f32)>, s: Waves, dt: f32) {
         self.configure(s);
         if self.side == 0 || s.contact == 0. {
             return;
         }
         self.step_us = 0.;
-        let current = body.map(|(feet, r)| contact(grid, feet, r));
+        let current = body.map(|(feet, r)| contact(grid, base_depth, feet, r));
         let old = std::mem::replace(&mut self.previous, current);
         let Some(c) = current.or(old).or_else(|| {
             self.active.then(|| Contact {
@@ -234,7 +235,7 @@ impl Field {
                 let d = if r2 >= 1. {
                     0.
                 } else {
-                    grid.column_at(p.x, p.y).map_or(0., |j| grid.water.depth[j])
+                    grid.column_at(p.x, p.y).map_or(0., |j| grid.water.depth[j] + base_depth[j])
                 };
                 if d <= WET || x == 0 || z == 0 || x + 1 == n || z + 1 == n {
                     self.depth[i] = 0.;

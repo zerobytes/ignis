@@ -21,6 +21,10 @@ pub(crate) struct Stores {
 }
 pub(crate) struct Level {
     pub grid: Grid,
+    // Equilibrium water under the mobile inventory. Only the latter
+    // crosses resolution boundaries or is deposited by a shower.
+    pub base_depth: Vec<f32>,
+    pub base_velocity: Vec<Vec2>,
     pub start: IVec2,
     pub stores: Vec<Stores>,
     pub active: Vec<bool>,
@@ -45,6 +49,9 @@ pub(crate) fn parent(p: IVec2) -> IVec2 {
     IVec2::new(p.x.div_euclid(RATIO), p.y.div_euclid(RATIO))
 }
 impl Level {
+    pub fn depth(&self, i: usize) -> f32 {
+        self.base_depth[i] + self.grid.water.depth[i]
+    }
     pub fn index(&self, p: IVec2) -> Option<usize> {
         let d = p - self.start;
         (d.min_element() >= 0 && d.max_element() < self.grid.nx as i32)
@@ -74,6 +81,8 @@ impl Level {
             grid,
             start,
             stores: vec![Stores::default(); count],
+            base_depth: vec![0.; count],
+            base_velocity: vec![Vec2::ZERO; count],
             active: vec![true; count],
             faces: vec![[0.; 4]; count],
             links: Vec::new(),

@@ -224,6 +224,10 @@ impl World {
     }
 
     pub(crate) fn draw_surface_water(&self, out: &mut Vec<crate::render_earthwork::Chunk>) {
+        let patch = self.precipitation.as_ref()
+            .filter(|state| state.settings.event.surfaces.enabled)
+            .and_then(|state| state.patch.as_deref());
+        self.draw_hydrography(patch, out);
         if let Some(state) = &self.precipitation
             && state.settings.event.surfaces.enabled
             && let Some(patch) = &state.patch
@@ -237,12 +241,15 @@ impl World {
         tick: u64,
         snow: [f32; 3],
     ) -> Option<std::sync::Arc<super::wet::Gpu>> {
-        let state = self.precipitation.as_ref()?;
-        let settings = &state.settings.event.surfaces;
-        if !settings.enabled {
-            return None;
-        }
-        let mut gpu = state.patch.as_ref()?.gpu(self.anchor, settings, tick);
+        let state = self.precipitation.as_ref();
+        let settings = state.map(|s| s.settings.event.surfaces).unwrap_or_default();
+        let Some((state, patch)) = state.filter(|_| settings.enabled)
+            .and_then(|s| Some((s, s.patch.as_ref()?))) else {
+            return self.sampler.hydro.as_ref().map(|_| {
+                std::sync::Arc::new(super::wet::Gpu::perennial(tick, &settings))
+            });
+        };
+        let mut gpu = patch.gpu(self.anchor, &settings, tick);
         gpu.snow_color[..3].copy_from_slice(&snow);
         gpu.wave_light[0] = state.motion.wind.x as f32;
         gpu.wave_light[1] = state.motion.wind.z as f32;

@@ -141,6 +141,8 @@ impl Flow {
                 // A change of collision LOD must never lift the bed of a
                 // resident column. Sample each site only as it enters.
                 let bed = if let Some((o, j)) = prior {
+                    next.base_depth[i] = o.base_depth[j];
+                    next.base_velocity[i] = o.base_velocity[j];
                     o.grid.columns[j].height
                 } else if l == 0 && heights[i].is_finite() {
                     heights[i] + anchor.pose.altitude_meters as f32
@@ -149,7 +151,19 @@ impl Flow {
                     let (unit, _) = anchor.unproject(Vec3::new(pos.x, 0., pos.y).as_dvec3());
                     world.sampler.height(unit) as f32
                 };
+                // Baseflow is a fixed hydraulic datum, not a source re-injected
+                // every time the player moves or a parent cell is split.
                 next.grid.columns[i].height = bed;
+                if prior.is_none() && let Some(map) = &world.sampler.hydro {
+                    let pos = next.centre(i) - self.offset;
+                    let (unit, _) = anchor.unproject(Vec3::new(pos.x, 0., pos.y).as_dvec3());
+                    let base = map.water(unit, f64::from(bed));
+                    let [x, z] = base.velocity_m_s;
+                    let v = anchor.basis.transpose() * map.basis * DVec3::new(x, 0., z);
+                    next.base_velocity[i] = Vec2::new(v.x as f32, v.z as f32);
+                    next.base_depth[i] = base.depth_m as f32;
+                    next.grid.columns[i].height += next.base_depth[i];
+                }
                 if let Some((o, j)) = prior {
                     next.inherit(i, o, j);
                 } else if l == LEVELS - 1 {
@@ -348,9 +362,9 @@ impl Flow {
         let fine = &self.levels[0];
         for (k, site) in cells.iter_mut().enumerate() {
             let i = fine.index(self.views[0] + xy(k, SIDE)).unwrap();
-            site.film.pool_mm = fine.grid.water.depth[i] * 1000.;
+            site.film.pool_mm = fine.depth(i) * 1000.;
             self.local_volume_l +=
-                f64::from(fine.grid.water.depth[i]) * f64::from(SPACING).powi(2) * 1000.;
+                f64::from(fine.depth(i)) * f64::from(SPACING).powi(2) * 1000.;
         }
         self.surface.clear();
         for (l, level) in self.levels.iter().enumerate() {
@@ -360,8 +374,9 @@ impl Flow {
             let capacity = s.soil_storage.capacity_mm.max(0.001);
             for i in 0..N {
                 let sample = view.at(i);
-                let speed = sample.velocity.clamp_length_max(4.);
-                let depth = sample.depth * 1000.;
+                let j = level.index(self.views[l] + xy(i, SIDE)).unwrap();
+                let speed = (sample.velocity + level.base_velocity[j]).clamp_length_max(4.);
+                let depth = (sample.depth + level.base_depth[j]) * 1000.;
                 let encode = |v: f32| (v * 31. + 128.).round() as u8;
                 let saturation = (sample.soil * 1000. / capacity as f32).min(1.);
                 let pixel = u32::from_le_bytes([
@@ -371,7 +386,7 @@ impl Flow {
                     ((depth / (depth + 3.)) * 255.).round() as u8,
                 ]);
                 self.atlas[(l * N + i) / 4][i % 4] = pixel;
-                let mm = if sample.depth > water::WET {
+                let mm = if depth > water::WET * 1000. {
                     depth.round().min(65535.) as u32
                 } else {
                     0
@@ -380,6 +395,9 @@ impl Flow {
             }
         }
         if wet {
+            for (view, level) in self.display[..SHEETS].iter_mut().zip(&self.levels) {
+                view.mask_perennial(level);
+            }
             water::regional::draw(
                 &mut self.display[..SHEETS],
                 centre + self.offset,

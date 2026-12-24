@@ -97,6 +97,8 @@ pub fn ground_pose(config: &Config, pose: Pose, offset: [f64; 2]) -> Result<Pose
         &mesh::Projection::Surface { pose: tile_pose },
         &sampler,
     )?;
+    let mut seam = None;
+    let mut best_gap = 0.001;
     for t in &compiled.geometry.triangles {
         let [a, b, c] = t.map(|i| {
             anchor.point_in(
@@ -117,13 +119,24 @@ pub fn ground_pose(config: &Config, pose: Pose, offset: [f64; 2]) -> Result<Pose
                 ..target.pose
             });
         }
+        // The local mesh is projected to f32 with a 1 mm error budget.
+        // At an exact tile edge the last vertex can round just inside its
+        // own tile. Use a metric tolerance independent of refinement depth,
+        // and always prefer an actual containing face.
+        let weights = DVec3::new(x, y, z).max(DVec3::ZERO);
+        let nearest = (a * weights.x + b * weights.y + c * weights.z)
+            / weights.element_sum();
+        let gap = nearest.x.hypot(nearest.z);
+        if gap < best_gap {
+            best_gap = gap;
+            seam = Some(Pose { altitude_meters: nearest.y, ..target.pose });
+        }
     }
-    Err(invalid(
-        "Planet placement is outside native terrain triangles",
-    ))
+    seam.ok_or_else(|| invalid("Planet placement is outside native terrain triangles"))
 }
 
 struct Resource {
+    water: Vec<super::hydrography::Point>,
     anchor: Anchor,
     asset: Asset,
     shape: Option<SharedShape>,
@@ -498,6 +511,9 @@ impl World {
                     f64::from(rows[i]),
                     f64::from(xz[1]),
                 ));
+                if self.sampler.hydro.as_ref().is_some_and(|m| m.water(unit, altitude).depth_m > 0.12) {
+                    continue;
+                }
                 let angle = DVec3::from(config.center.direction)
                     .cross(unit)
                     .length()
@@ -554,6 +570,15 @@ impl World {
                 normals.push((anchor.basis.transpose() * normal).as_vec3().to_array());
             }
         }
+        for p in &geometry.positions[coordinates.len()..] {
+            let (unit, _) = anchor.unproject(glam::Vec3::from(*p).as_dvec3());
+            coordinates.push((unit * 4096.).as_vec3().to_array());
+            let normal = continuous_normal(sampler, self.config.document.radius(), unit);
+            normals.push((anchor.basis.transpose() * normal).as_vec3().to_array());
+        }
+        let water = sampler.hydro.as_ref().map_or_else(Vec::new, |map| {
+            super::hydrography::surface(map, anchor, &geometry)
+        });
         geometry.material_coordinates = Some(coordinates);
         geometry.validate()?;
         let mut material = self.config.material.clone();
@@ -587,12 +612,18 @@ impl World {
             None
         };
         Ok(Resource {
+            water,
             anchor,
             asset,
             shape: None,
             pack,
             normals: Arc::new(normals),
         })
+    }
+    pub(super) fn draw_hydrography(&self, patch: Option<&super::wet::Patch>, out: &mut Vec<crate::render_earthwork::Chunk>) {
+        if self.sampler.hydro.is_some() {
+            super::hydrography::draw(self.cache.values().map(|r| (r.anchor, r.water.as_slice())), self.anchor, patch, out);
+        }
     }
     pub fn prepare(&mut self, force: bool) -> Result<bool> {
         let started = std::time::Instant::now();
@@ -634,13 +665,20 @@ impl World {
         let visual_changed = force || plan.visual != self.visual;
         let physical: BTreeSet<_> = plan.physical.iter().copied().collect();
         let mut staged = vec![];
+        let mut resident_vertices = 0;
         for &tile in &plan.visual {
             if !self.cache.contains_key(&tile) {
                 let mut resource = self.resource(tile)?;
                 if physical.contains(&tile) {
                     Self::cook(&mut resource)?;
                 }
+                resident_vertices += resource.asset.geometry.positions.len();
                 staged.push((tile, resource));
+            } else {
+                resident_vertices += self.cache[&tile].asset.geometry.positions.len();
+            }
+            if resident_vertices > 2_000_000 {
+                return Err(invalid("Refined terrain exceeds 2M resident vertices"));
             }
         }
         // Cooking an existing resource adds only a derivation, not live coverage.
@@ -810,6 +848,8 @@ impl World {
             .map(|mask| mask.iter().map(|word| word.count_ones() as usize).sum::<usize>());
         serde_json::json!({"active":true,"session_only":true,"pose":self.actor_pose,"position":position,"actor":self.config.actor,
             "diameter_meters":self.config.document.diameter_meters,"source_id":self.config.document.id,"source_revision":self.config.document.revision,
+            "hydrography":self.sampler.hydrography(),"perennial_water":self.sampler.hydro.as_ref().map(|m|m.water(unit, self.sampler.height(unit))),
+            "water_triangles":self.cache.values().map(|r|r.water.len()/3).sum::<usize>(),
             "visual_radius_meters":self.visual_radius,"visual_tiles":self.visual.len(),"physical_tiles":self.physical.len(),
             "habitat":self.environment.as_ref().and_then(|e|e.habitat.as_ref().map(|h|h.inspect(unit,&e.config))),
             "environment":self.environment.as_ref().map(|e|&e.config),"landmark_grounding":self.environment.as_ref().map(|e|e.grounding()),"populations":self.environment.as_ref().map(|e|e.populations()),"horizon":self.horizon,"coverage_mode":if self.horizon.is_some(){"finite_horizon"}else{"atmospheric_omission"},

@@ -15,6 +15,7 @@ pub mod groundcover;
 pub mod habitat;
 mod ground;
 pub mod horizon;
+pub mod hydrography;
 pub mod mesh;
 pub mod orbit;
 pub mod population;
@@ -24,7 +25,7 @@ pub use wet::{Hydraulics as SurfaceHydraulics, Reading as SurfaceWetness, SnowBa
 pub mod residency;
 pub mod runtime;
 pub mod view;
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 pub const MAX_OPERATIONS: usize = 32;
 pub const MAX_WORK: usize = 16_000_000;
 // Orbital tiles are already bounded by subdivisions, tile count and resident
@@ -57,6 +58,7 @@ fn operations<'de, D: serde::Deserializer<'de>>(
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Relief {
+    Watershed { region: hydrography::Region },
     Surface {
         program: Box<crate::terrain::surface::Program>,
     },
@@ -133,13 +135,20 @@ impl Document {
             || self.operations.len() > MAX_OPERATIONS
         {
             return Err(invalid(
-                "Planet1/2 needs id1..120bytes/revision>0, diameter10..1e12m, gravity0..1000m/s² and <=32operations",
+                "Planet1/2/3 needs id1..120bytes/revision>0, diameter10..1e12m, gravity0..1000m/s² and <=32operations",
             ));
         }
         let mut bound = self.base_height_meters.abs();
         let mut incoming = [self.base_height_meters; 2];
-        for op in &self.operations {
+        for (index, op) in self.operations.iter().enumerate() {
             match *op {
+                Relief::Watershed { ref region } => {
+                    if self.version < 3 || index + 1 != self.operations.len() {
+                        return Err(invalid("Watershed must be the final operation of Planet3"));
+                    }
+                    region.validate(self.radius())?;
+                    bound += region.settings.incision_m;
+                }
                 Relief::Surface { ref program } => {
                     if self.version < 2 {
                         return Err(invalid("Surface programs require Planet2"));
@@ -193,6 +202,9 @@ impl Document {
             }
             if self.version >= 2 {
                 incoming = match op {
+                    Relief::Watershed { region } => crate::terrain::surface::outward([
+                        incoming[0] - region.settings.incision_m, incoming[1],
+                    ]),
                     Relief::Surface { program } => program.range_meters,
                     Relief::Noise {
                         amplitude_meters: a,
@@ -242,6 +254,7 @@ impl Document {
             .map(|o| match o {
                 Relief::Noise { octaves, .. } => usize::from(*octaves) * 8,
                 Relief::Raise { .. } => 1,
+                Relief::Watershed { .. } => 4,
                 Relief::Surface { program } => program.work_per_point(),
             })
             .sum::<usize>();
@@ -279,6 +292,8 @@ impl Document {
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct Sample {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub water: Option<crate::terrain_workshop::hydrography::Water>,
     pub direction: [f64; 3],
     pub height_meters: f64,
     pub radial_distance_meters: f64,
@@ -309,6 +324,7 @@ enum Prepared {
 /// Owned prepared source: shared by physics/Atlas without borrowing the authoring document.
 #[derive(Clone)]
 pub struct Sampler {
+    hydro: Option<std::sync::Arc<hydrography::Map>>,
     center: Position,
     radius: f64,
     gravity: f64,
@@ -324,6 +340,7 @@ impl Sampler {
         let mut operations = [Prepared::Empty; MAX_OPERATIONS];
         for (target, op) in operations.iter_mut().zip(&document.operations) {
             *target = match *op {
+                Relief::Watershed { .. } => Prepared::Empty,
                 Relief::Surface { ref program } => {
                     let index = programs.len() as u8;
                     programs.push(program.compile(crate::terrain::surface::Domain::Sphere {
@@ -364,7 +381,8 @@ impl Sampler {
                 },
             };
         }
-        Ok(Self {
+        let mut sampler = Self {
+            hydro: None,
             center: document.center,
             radius: document.radius(),
             gravity: document.surface_gravity_mps2,
@@ -372,7 +390,14 @@ impl Sampler {
             count: document.operations.len(),
             operations,
             programs: (!programs.is_empty()).then(|| programs.into()),
-        })
+        };
+        if let Some(Relief::Watershed { region }) = document.operations.last() {
+            sampler.hydro = Some(hydrography::Map::prepare(document, &sampler, region)?);
+        }
+        Ok(sampler)
+    }
+    pub fn hydrography(&self) -> Option<&Value> {
+        self.hydro.as_ref().map(|m| m.report())
     }
     pub(crate) fn height(&self, unit: DVec3) -> f64 {
         let mut h = self.base_height;
@@ -414,7 +439,7 @@ impl Sampler {
                 Prepared::Empty => {}
             }
         }
-        h
+        h - self.hydro.as_ref().map_or(0., |m| m.cut(unit))
     }
     pub fn sample(&self, d: [f64; 3]) -> Result<Sample> {
         let up = direction(d)?;
@@ -426,6 +451,7 @@ impl Sampler {
             .map_err(|e| invalid(e.to_string()))?;
         let g = -up * self.gravity * (self.radius / radius).powi(2);
         Ok(Sample {
+            water: self.hydro.as_ref().map(|m| m.water(up, height)),
             direction: up.to_array(),
             height_meters: height,
             radial_distance_meters: radius,
@@ -507,7 +533,7 @@ pub fn query(q: Query) -> Result<Value> {
         Query::Inspect { document } => {
             document.validate()?;
             Ok(
-                json!({"radius_meters":document.radius(),"circumference_meters":std::f64::consts::PI*document.diameter_meters,"surface_area_square_meters":std::f64::consts::PI*document.diameter_meters.powi(2),"document":document,"runtime_world_mode":false,"streaming":false}),
+                json!({"hydrography":Sampler::new(&document)?.hydrography(),"radius_meters":document.radius(),"circumference_meters":std::f64::consts::PI*document.diameter_meters,"surface_area_square_meters":std::f64::consts::PI*document.diameter_meters.powi(2),"document":document,"runtime_world_mode":false,"streaming":false}),
             )
         }
         Query::Sample {

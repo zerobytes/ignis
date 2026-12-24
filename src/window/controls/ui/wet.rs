@@ -128,6 +128,16 @@ pub(super) fn show(
 ) {
     card(ui, |ui| {
         section(ui, "Superfícies e poças");
+        if let Some(r) = game.planet_hydrography() {
+            ui.collapsing("Rios e lagos da região", |ui| {
+                hint(ui, format!("{} nascentes · {} confluências · {} lagos",
+                    r["spring_count"], r["confluences"], r["lake_count"]));
+                hint(ui, format!("{:.2} km de cursos · grade de {:.1} m",
+                    r["channel_length_m"].as_f64().unwrap_or_default() / 1000.,
+                    r["sample_m"].as_f64().unwrap_or_default()));
+                hint(ui, "A receita do terreno define os leitos e o nível permanente. A chuva acrescenta água sobre eles.");
+            });
+        }
         ui.checkbox(&mut s.enabled, "Receber chuva e neve");
         if !s.enabled {
             return;

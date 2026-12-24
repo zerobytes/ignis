@@ -1,5 +1,7 @@
 # Mundo planetário — EAF-199
 
+Planet3 aceita uma [bacia hidrográfica regional](hydrography.md) como última operação de relevo.
+
 Atualização da fonte: Planet2 aceita [Surface1](surface-program.md), o mesmo
 programa de relevo de Terrain3. Curvas, máscaras, patamares, canais e composição
 não têm um catálogo separado para planetas. Planet1 e seus resultados são

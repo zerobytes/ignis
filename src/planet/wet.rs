@@ -124,6 +124,35 @@ pub(crate) struct Gpu {
     pub water_lens: [f32; 4],
 }
 
+impl Gpu {
+    fn optics(&mut self, s: &Surfaces) {
+        self.wave_light[2] = s.waves.wind;
+        self.wave_light[3] = s.waves.caustics;
+        let optics = s.water_optics;
+        self.water_color = Vec3::from(optics.color).extend(optics.clarity_m).to_array();
+        self.water_lens = [
+            optics.refraction,
+            optics.reflection_steps as f32,
+            optics.shore_depth_m,
+            0.,
+        ];
+    }
+
+    // A permanent reach has optics even on a planet with no weather event.
+    pub(super) fn perennial(tick: u64, s: &Surfaces) -> Self {
+        let mut gpu = Self::zeroed();
+        gpu.axis_x = Vec3::X.extend(0.).to_array();
+        gpu.axis_z = Vec3::Z.extend(0.).to_array();
+        gpu.water = [SPACING, (tick % 36000) as f32 / 60., 0., 0.];
+        gpu.runoff.fill([[0x00808000; 4]; N / 4]);
+        for level in &mut gpu.levels {
+            *level = [0., 0., 1., 0.];
+        }
+        gpu.optics(s);
+        gpu
+    }
+}
+
 /// Snow thickness for generated vegetation. Keep the physical depth separate
 /// from the saturating colour mask in the scene uniform.
 #[repr(C)]
@@ -341,8 +370,15 @@ impl Patch {
             if let Some(f) = &mut self.flow {
                 f.waves.configure(s.waves);
             }
-        } else {
-            self.flow = None;
+        } else if let Some(flow) = self.flow.take() {
+            // Never turn equilibrium storage into mobile rain when switching models.
+            for (i, site) in self.cells.iter_mut().enumerate() {
+                let uv = Vec2::new((i % SIDE) as f32, (i / SIDE) as f32);
+                let p = self.origin + (uv + Vec2::splat(0.5)) * SPACING;
+                if let Some((level, j)) = flow.sample(p) {
+                    site.film.pool_mm = level.grid.water.depth[j] * 1000.;
+                }
+            }
         }
     }
     fn canopies(&self, world: &World, origin: Vec2) -> Vec<(Vec2, f32, f32, f32)> {
@@ -546,7 +582,7 @@ impl Patch {
                 );
             (p, r)
         });
-        flow.waves.step(&level.grid, body, settings.waves, 1. / 60.);
+        flow.waves.step(&level.grid, &level.base_depth, body, settings.waves, 1. / 60.);
     }
     fn coord(&self, local: Vec2) -> Vec2 {
         (local - self.origin) / SPACING
@@ -583,7 +619,7 @@ impl Patch {
             hydraulics: regional.map(|(level, i)| {
                 let flow = self.flow.as_ref().unwrap();
                 let grid = &level.grid;
-                let vel = level.velocity(i);
+                let vel = level.velocity(i) + level.base_velocity[i];
                 let stores = level.stores[i];
                 Hydraulics {
                     soil_mm: stores.soil * 1000.,
@@ -608,7 +644,7 @@ impl Patch {
             stone,
             exposure: through(cell, s),
             puddle_mm: regional.map_or(cell.film.pool_mm, |(level, i)| {
-                level.grid.water.depth[i] * 1000.
+                level.depth(i) * 1000.
             }),
             puddle_cells: self
                 .cells
@@ -674,6 +710,13 @@ impl Patch {
         }
         Some(field)
     }
+    pub(super) fn rain_rise(&self, current: Anchor, point: Vec3) -> f32 {
+        let Some(flow) = self.flow.as_ref() else { return 0. };
+        let p = current.point_in(self.anchor, point.as_dvec3()).as_vec3();
+        flow.sample(Vec2::new(p.x, p.z)).map_or(0., |(l, i)| {
+            if l.base_depth[i] > water::WET { l.grid.water.depth[i] } else { 0. }
+        })
+    }
     pub(super) fn draw_water(
         &self,
         current: Anchor,
@@ -685,6 +728,7 @@ impl Patch {
     }
     pub(super) fn gpu(&self, current: Anchor, s: &Surfaces, tick: u64) -> Gpu {
         let mut gpu = Gpu::zeroed();
+        gpu.optics(s);
         let q = self.anchor.rotation_to(current).as_quat();
         let p = current.origin_in(self.anchor).as_vec3();
         gpu.axis_x = (q * Vec3::X).extend(p.x - self.origin.x).to_array();
@@ -716,16 +760,6 @@ impl Patch {
         {
             gpu.levels = f.mapping();
             gpu.wave_map = f.waves.pack(f.offset, &mut gpu.wave_slopes);
-            gpu.wave_light[2] = s.waves.wind;
-            gpu.wave_light[3] = s.waves.caustics;
-            let optics = s.water_optics;
-            gpu.water_color = Vec3::from(optics.color).extend(optics.clarity_m).to_array();
-            gpu.water_lens = [
-                optics.refraction,
-                optics.reflection_steps as f32,
-                optics.shore_depth_m,
-                0.,
-            ];
             for (dst, src) in gpu.runoff.iter_mut().zip(f.atlas.chunks_exact(N / 4)) {
                 dst.copy_from_slice(src);
             }

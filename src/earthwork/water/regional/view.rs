@@ -93,6 +93,16 @@ impl View {
         }
     }
 
+    // The permanent mesh already carries the excess stage of these cells.
+    // Mask only the drawing copy, after all reductions and atlas reads.
+    pub(crate) fn mask_perennial(&mut self, level: &Level) {
+        for (s, &base) in self.samples.iter_mut().zip(&level.base_depth) {
+            if base > WET {
+                s.depth = 0.;
+            }
+        }
+    }
+
     fn covers(&self, p: IVec2) -> bool {
         let q = p - self.start;
         q.min_element() >= 0 && q.max_element() < SIDE as i32

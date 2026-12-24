@@ -2163,7 +2163,12 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     let fine=1.-smoothstep(0.025,0.16,foot);
     var slope=wind_waves(p,in.world,foot).xy+local_slope(p);
     if fine>0. {
-        let flow=(runoff_at(p).yz*255.-128.)/31.;
+        var flow=(runoff_at(p).yz*255.-128.)/31.;
+        if in.material_projection_weights.z>1.5 {
+            // Permanent streams carry their own world velocity in the colour
+            // attribute, preserving slow currents below the rain atlas quantum.
+            flow=vec2<f32>(dot(in.color,globals.film_x.xyz),dot(in.color,globals.film_z.xyz));
+        }
         slope+=fine*(current_ripples(p,flow,meadow_wave_noise(p)*4.)*min(0.025/max(0.001,length(flow)),0.034)
             +0.105*globals.film_water.z*rain_rings(p,globals.film_water.y));
     }

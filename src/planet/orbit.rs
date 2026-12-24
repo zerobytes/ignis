@@ -260,6 +260,7 @@ pub(crate) fn height_bounds(doc: &Document, unit: DVec3, angle: f64) -> (f64, f6
     let mut hi = lo;
     for op in &doc.operations {
         match *op {
+            Relief::Watershed { ref region } => lo -= region.settings.incision_m,
             Relief::Surface { ref program } => {
                 lo = program.range_meters[0];
                 hi = program.range_meters[1];
@@ -307,6 +308,10 @@ fn error(doc: &Document, tile: Tile, max_level: u8, n: u32) -> f64 {
     let mut amplitude = doc.base_height_meters.abs();
     for op in &doc.operations {
         match *op {
+            Relief::Watershed { ref region } => {
+                residual += region.settings.incision_m;
+                amplitude += region.settings.incision_m;
+            }
             Relief::Surface { ref program } => {
                 // Arbitrary nonlinear fields may hide peaks between samples. Never infer a smoothness bound.
                 residual = program.range_meters[1] - program.range_meters[0];

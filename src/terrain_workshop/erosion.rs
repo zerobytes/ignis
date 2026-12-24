@@ -64,7 +64,7 @@ impl Ord for Item {
         b.0.total_cmp(&self.0).then_with(|| b.1.cmp(&self.1))
     }
 }
-fn neighbors(i: usize, w: usize, n: usize) -> impl Iterator<Item = (usize, f64)> {
+pub(super) fn neighbors(i: usize, w: usize, n: usize) -> impl Iterator<Item = (usize, f64)> {
     let x = i % w;
     let z = i / w;
     let depth = n / w;

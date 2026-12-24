@@ -66,6 +66,10 @@ impl Engine {
     pub fn surface_wetness(&self, point: [f32; 3]) -> Option<crate::planet::SurfaceWetness> {
         self.simulation.planet.as_ref()?.surface_wetness(point)
     }
+    /// Regional watershed in the source chart. The report is prepared once.
+    pub fn planet_hydrography(&self) -> Option<&Value> {
+        self.simulation.planet.as_ref()?.sampler.hydrography()
+    }
     pub fn inspect_planet_runtime(&self) -> Value {
         if let Some(world) = &self.simulation.planet {
             let mut report = world.inspect();

@@ -1,0 +1,258 @@
+//! Regional perennial water. The routing forest belongs to terrain generation.
+//! Its equilibrium storage is separate from transient Earthwork inventories.
+use super::{
+    erosion::{self, Drainage},
+    *,
+};
+use glam::DVec2;
+use serde_json::{Value, json};
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    pub spring_area_m2: f64,
+    pub recharge_mm_day: f64,
+    pub bankfull_width_m: f64,
+    pub incision_m: f64,
+    pub min_lake_area_m2: f64,
+    pub min_lake_depth_m: f64,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            spring_area_m2: 100_000.,
+            recharge_mm_day: 2.,
+            bankfull_width_m: 12.,
+            incision_m: 1.2,
+            min_lake_area_m2: 500.,
+            min_lake_depth_m: 0.25,
+        }
+    }
+}
+impl Settings {
+    pub(crate) fn validate(self, step: f64) -> Result<()> {
+        if !(1.0..=1e14).contains(&self.spring_area_m2)
+            || !(0.001..=500.).contains(&self.recharge_mm_day)
+            || !(0.1..=2000.).contains(&self.bankfull_width_m)
+            || !(0.01..=100.).contains(&self.incision_m)
+            || !(0.0..=1e14).contains(&self.min_lake_area_m2)
+            || !(0.0..=10000.).contains(&self.min_lake_depth_m)
+            || self.bankfull_width_m > step * 32.
+        {
+            return Err(invalid(
+                "Invalid watershed parameters or channel width exceeds 32 sampling intervals",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize)]
+pub struct Water {
+    pub depth_m: f64,
+    pub velocity_m_s: [f64; 2],
+    pub discharge_m3_s: f64,
+}
+pub(crate) struct Network {
+    pub water: Vec<Water>,
+    pub report: Value,
+}
+
+pub(super) fn generate(
+    h: &mut [f64],
+    w: usize,
+    step: f64,
+    s: Settings,
+    origin: [f64; 2],
+    d: &mut Drainage,
+) -> Result<Network> {
+    s.validate(step)?;
+    let n = h.len();
+    let rows = n / w;
+    let point = |i: usize| DVec2::new((i % w) as f64, (i / w) as f64) * step + DVec2::from(origin);
+    // Prefer steepest descent on slopes. Keep Priority-Flood's acyclic
+    // receivers through flats and across natural spillways.
+    d.area.fill(step * step);
+    for &i in &d.order {
+        if d.parent[i] == i {
+            continue;
+        }
+        let mut slope = 0.;
+        for (j, l) in erosion::neighbors(i, w, n) {
+            let drop = (d.filled[i] - d.filled[j]) / l;
+            if drop > slope {
+                slope = drop;
+                d.parent[i] = j;
+            }
+        }
+        let p = d.parent[i];
+        d.basin[i] = d.basin[p];
+        d.distance[i] = d.distance[p] + point(i).distance(point(p));
+    }
+    let mut incoming = vec![0u8; n];
+    for &i in d.order.iter().rev() {
+        let p = d.parent[i];
+        if p != i {
+            d.area[p] += d.area[i];
+            incoming[p] += u8::from(d.area[i] >= s.spring_area_m2);
+        }
+    }
+    let mut water = vec![Water::default(); n];
+    let mut visited = vec![false; n];
+    let mut lakes = Vec::new();
+    let mut lake_count = 0;
+    let mut component = Vec::new();
+    for &i in &d.order {
+        let level = d.filled[i];
+        if visited[i] || level <= h[i] {
+            continue;
+        }
+        component.clear();
+        component.push(i);
+        visited[i] = true;
+        let mut deepest = i;
+        let mut outlet = d.parent[i];
+        let mut cursor = 0;
+        while cursor < component.len() {
+            let k = component[cursor];
+            cursor += 1;
+            if h[k] < h[deepest] {
+                deepest = k
+            }
+            let p = d.parent[k];
+            if h[p] >= level && d.area[p] > d.area[outlet] {
+                outlet = p
+            }
+            for (j, _) in erosion::neighbors(k, w, n) {
+                if !visited[j] && h[j] < level && d.filled[j] == level {
+                    component.push(j);
+                    visited[j] = true;
+                }
+            }
+        }
+        let area = component.len() as f64 * step * step;
+        if area < s.min_lake_area_m2 || level - h[deepest] < s.min_lake_depth_m {
+            continue;
+        }
+        lake_count += 1;
+        for &j in &component {
+            water[j].depth_m = level - h[j];
+        }
+        lakes.push((area, deepest, outlet, level));
+    }
+    lakes.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let lakes: Vec<_> = lakes
+        .iter()
+        .take(32)
+        .map(|&(area, k, p, level)| {
+            json!({"area_m2":area, "deepest_xz_m":point(k).to_array(),
+               "spill_xz_m":point(p).to_array(), "level_m":level, "max_depth_m":level-h[k]})
+        })
+        .collect();
+    // Bend the centreline toward the dominant upstream branch, keeping
+    // the displacement below half a cell so a reach stays in its valley.
+    let mut upstream = (0..n).collect::<Vec<_>>();
+    for &i in &d.order {
+        let p = d.parent[i];
+        if d.area[i] >= s.spring_area_m2 && (upstream[p] == p || d.area[upstream[p]] < d.area[i]) {
+            upstream[p] = i;
+        }
+    }
+    let centre = |i: usize| {
+        let p = point(i);
+        if upstream[i] == i || d.parent[i] == i || d.filled[i] > h[i] {
+            return p;
+        }
+        p + ((point(upstream[i]) + point(d.parent[i])) * 0.5 - p).clamp_length_max(0.38 * step)
+    };
+    let mut springs = Vec::new();
+    let mut confluences = 0;
+    let mut length = 0.;
+    let mut work = 0usize;
+    let mut cut = vec![0f64; n];
+    let mut peak_q = 0f64;
+    let mut spring_count = 0;
+    // Carve a continuous cross-section around each reach, taking the deepest
+    // cut at junctions instead of summing overlapping incisions.
+    for &i in &d.order {
+        let p = d.parent[i];
+        if d.area[i] < s.spring_area_m2 || i == p || water[i].depth_m > 0. && d.filled[i] > h[i] {
+            continue;
+        }
+        let q = d.area[i] * s.recharge_mm_day / 86_400_000.;
+        peak_q = peak_q.max(q);
+        if incoming[i] == 0 {
+            spring_count += 1;
+            if springs.len() < 32 {
+                springs.push(json!({"xz_m":point(i).to_array(),"head_m":d.filled[i],"discharge_m3_s":q,"outlet_xz_m":point(d.basin[i]).to_array()}));
+            }
+        }
+        if incoming[i] > 1 {
+            confluences += 1;
+        }
+        let a = centre(i);
+        let ab = centre(p) - a;
+        length += ab.length();
+        let scale = (d.area[i] / s.spring_area_m2).powf(0.24).min(2.5);
+        let r = (s.bankfull_width_m * 0.5 * scale).max(step * 0.8);
+        let depth = s.incision_m * (0.55 + 0.18 * scale);
+        let speed = (q / (r * depth)).min(5.);
+        let pad = (r / step).ceil() as usize + 1;
+        work += (2 * pad + 1).pow(2);
+        if work > 32_000_000 {
+            return Err(invalid(
+                "Channel raster work exceeded 32M samples; increase spring area or reduce width",
+            ));
+        }
+        for z in (i / w).saturating_sub(pad)..=(i / w + pad).min(rows - 1) {
+            for x in (i % w).saturating_sub(pad)..=(i % w + pad).min(w - 1) {
+                let j = z * w + x;
+                let delta = point(j) - a;
+                let t = (delta.dot(ab) / ab.length_squared()).clamp(0., 1.);
+                let profile = 1. - (delta - ab * t).length_squared() / (r * r);
+                if profile <= 0. {
+                    continue;
+                }
+                let edge = x.min(z).min(w - 1 - x).min(rows - 1 - z) as f64;
+                let section = profile * profile * (edge / 3.).min(1.);
+                // Continue the bed through the shallow lip of an inlet or
+                // spillway without changing the lake's horizontal surface.
+                if h[j] < d.filled[j] && water[j].depth_m > 0. {
+                    if d.filled[j] == d.filled[p] || d.filled[j] == d.filled[i] {
+                        let lake_depth = d.filled[j] - h[j];
+                        cut[j] = cut[j].max(depth * section - lake_depth);
+                        water[j].depth_m = lake_depth + cut[j];
+                    }
+                    continue;
+                }
+                let head = (d.filled[i] + t * (d.filled[p] - d.filled[i])).min(h[j]);
+                let incision = ((h[j] - head) + depth * section)
+                    .min(s.incision_m)
+                    .min(s.incision_m * section * 2.);
+                let wet = incision - (h[j] - head);
+                if wet <= 0.
+                    || wet < water[j].depth_m
+                    || (wet == water[j].depth_m && q <= water[j].discharge_m3_s)
+                {
+                    continue;
+                }
+                cut[j] = incision;
+                water[j] = Water {
+                    depth_m: wet,
+                    velocity_m_s: (ab.normalize() * speed * profile).to_array(),
+                    discharge_m3_s: q,
+                };
+            }
+        }
+    }
+    for (y, c) in h.iter_mut().zip(cut) {
+        *y -= c;
+    }
+    let volume = water.iter().map(|v| v.depth_m).sum::<f64>() * step * step;
+    let report = json!({
+        "spring_count":spring_count,"springs":springs,"confluences":confluences,
+        "channel_length_m":length,"peak_discharge_m3_s":peak_q,"lake_count":lake_count,
+        "lakes":lakes,"storage_m3":volume,"sample_m":step,"outlets":"regional_boundary"
+    });
+    Ok(Network { water, report })
+}

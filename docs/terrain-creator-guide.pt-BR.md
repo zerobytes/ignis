@@ -1,5 +1,7 @@
 # Criar terrenos com as ferramentas da Ignis
 
+Com o campo opcional [`hydrography`](hydrography.md), a receita escava leitos e calcula nascentes, vazões, lagos e pontos de transbordamento. Use `inspect` para consultar a rede e `sample_surface` para conferir um ponto. A operação `watershed` de Planet3 usa o mesmo gerador e ativa a água permanente no modo de superfície.
+
 [Contrato completo e limites técnicos](terrain-creator-guide.md).
 
 A receita `.ignis-landscape` guarda a autoria. A cena guarda o resultado gerado.

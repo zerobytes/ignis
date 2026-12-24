@@ -364,6 +364,9 @@ pub(super) fn grow(
                                 continue;
                             }
                             let (u, h) = site.at(x, z);
+                            if site.sampler.hydro.as_ref().is_some_and(|m| m.water(u, h).depth_m > 0.08) {
+                                continue;
+                            }
                             let d = (p.spacing_meters * 0.5).clamp(1., 8.);
                             let gx = site.at(x + d, z).1 - site.at(x - d, z).1;
                             let gz = site.at(x, z + d).1 - site.at(x, z - d).1;
