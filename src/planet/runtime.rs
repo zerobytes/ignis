@@ -411,7 +411,7 @@ impl World {
             let exclusion = self.environment.as_ref()
                 .map(|env|super::groundcover::load_for_grass(&self.config,env,config,&templates)).transpose()?.flatten();
             let origin = super::grass::State::desired_origin(config, anchor, self.anchor);
-            let pack = self.grass_pack(config, anchor, origin, &templates)?;
+            let (pack, meadow) = self.grass_pack(config, anchor, origin, &templates)?;
             let contact = super::grass::contact_response(&sources)?;
             self.grass = Some(super::grass::State {
                 contact,
@@ -421,6 +421,7 @@ impl World {
                 anchor,
                 origin_cells: origin,
                 pack,
+                meadow,
                 templates,
                 sources: Arc::new(sources),
             });
@@ -437,9 +438,10 @@ impl World {
         if origin == grass.origin_cells {
             return Ok(());
         }
-        let pack = self.grass_pack(grass.config, grass.anchor, origin, &grass.templates)?;
+        let (pack, meadow) = self.grass_pack(grass.config, grass.anchor, origin, &grass.templates)?;
         let grass = self.grass.as_mut().unwrap();
         grass.pack = pack;
+        grass.meadow = meadow;
         grass.origin_cells = origin;
         Ok(())
     }
@@ -449,16 +451,32 @@ impl World {
         region: Anchor,
         origin_cells: [i32; 2],
         templates: &super::grass::Templates,
-    ) -> Result<Arc<crate::surface_field::Pack>> {
+    ) -> Result<(Arc<crate::surface_field::Pack>, Arc<Vec<[u32; 4]>>)> {
         let spacing = config.spacing();
         let side = (config.half_cells() * 2) as usize;
         let origin = origin_cells.map(|v| v as f32 * spacing);
+        // A second, world-locked lattice samples the same resident triangles.
+        // Leave room for snapping the near field to its streaming cells.
+        const N: usize = crate::surface_field::MEADOW_SIDE;
+        let step = (config.fade()[1] * 2.8 + 16.) / (N / 2) as f32;
+        let cell = origin_cells.map(|v| {
+            (((v + side as i32 / 2) as f32 * spacing) / step).floor() as i32 - N as i32 / 2
+        });
+        let far_origin = cell.map(|v| v as f32 * step);
+        let far = config.rendering.generated();
+        let mut terrain = vec![f32::NAN; if far { N * N } else { 0 }];
+        let mut inclines = vec![0.; terrain.len()];
         let mut rows = vec![f32::NAN; side * side];
         let mut slopes = vec![0f32; side * side];
         let viewer = DVec3::from(self.actor_pose.direction);
         for (tile, resource) in &self.cache {
             let (center, cone) = tile.cone();
-            if viewer.dot(center) < (cone + 400. / self.config.document.radius()).cos() {
+            if viewer.dot(center)
+                < (cone
+                    + 400_f64.max(f64::from(step) * N as f64 * 0.75)
+                        / self.config.document.radius())
+                .cos()
+            {
                 continue;
             }
             let q = resource.anchor.rotation_to(region);
@@ -481,7 +499,59 @@ impl World {
                     &mut slopes,
                     radial,
                 );
+                if far {
+                    super::grass::raster_triangle(
+                        t.map(|i| positions[i as usize]),
+                        far_origin,
+                        step,
+                        N,
+                        &mut terrain,
+                        &mut inclines,
+                        radial,
+                    );
+                }
             }
+        }
+        let coverage_at = |xz: [f32; 2], y: f32, cosine: f32| {
+            let (unit, altitude) =
+                region.unproject(DVec3::new(f64::from(xz[0]), f64::from(y), f64::from(xz[1])));
+            if self
+                .sampler
+                .hydro
+                .as_ref()
+                .is_some_and(|m| m.water(unit, altitude).depth_m > 0.12)
+            {
+                return 0.;
+            }
+            let angle = DVec3::from(config.center.direction)
+                .cross(unit)
+                .length()
+                .atan2(DVec3::from(config.center.direction).dot(unit));
+            config.coverage((angle * region.radius) as f32, altitude as f32, cosine)
+                * self
+                    .environment
+                    .as_ref()
+                    .map_or(1., |e| e.grass_coverage(unit))
+        };
+        let mut meadow = Vec::new();
+        for (i, &y) in terrain.iter().enumerate() {
+            let (x, z) = (i % N, i / N);
+            if !y.is_finite() || x + 1 == N || z + 1 == N {
+                continue;
+            }
+            let gx = cell[0] + x as i32;
+            let gz = cell[1] + z as i32;
+            let seed = crate::surface_field::hash(
+                gx as u32 ^ (gz as u32).wrapping_mul(0x9e3779b9) ^ config.seed,
+            );
+            let xz = [(gx as f32 + 0.5) * step, (gz as f32 + 0.5) * step];
+            if (seed & 65535) as f32 / 65536. >= coverage_at(xz, y, inclines[i]) {
+                continue;
+            }
+            // Pack the local grade so the card foot follows the hillside.
+            let grade = |h: f32| (((h - y) / step).clamp(-4., 4.) * 8191.) as i16 as u16 as u32;
+            let slopes = grade(terrain[i + 1]) | (grade(terrain[i + N]) << 16);
+            meadow.push([xz[0].to_bits(), y.to_bits(), xz[1].to_bits(), slopes]);
         }
         let mut heights = vec![0.; side * side];
         let mut mask = vec![0u32; (side * side).div_ceil(32)];
@@ -506,21 +576,7 @@ impl World {
                     continue;
                 }
                 heights[k] = rows[i];
-                let (unit, altitude) = region.unproject(DVec3::new(
-                    f64::from(xz[0]),
-                    f64::from(rows[i]),
-                    f64::from(xz[1]),
-                ));
-                if self.sampler.hydro.as_ref().is_some_and(|m| m.water(unit, altitude).depth_m > 0.12) {
-                    continue;
-                }
-                let angle = DVec3::from(config.center.direction)
-                    .cross(unit)
-                    .length()
-                    .atan2(DVec3::from(config.center.direction).dot(unit));
-                let coverage =
-                    config.coverage((angle * region.radius) as f32, altitude as f32, slopes[i])
-                    * self.environment.as_ref().map_or(1.,|e|e.grass_coverage(unit));
+                let coverage = coverage_at(xz, rows[i], slopes[i]);
                 let seed = crate::surface_field::hash(
                     (origin_cells[0] + x as i32) as u32
                         ^ ((origin_cells[1] + z as i32) as u32).wrapping_mul(0x9e3779b9)
@@ -533,7 +589,7 @@ impl World {
         }
         let pack = super::grass::pack(config, origin_cells, heights, mask, templates);
         pack.validate().map_err(|e| invalid(e.to_string()))?;
-        Ok(pack)
+        Ok((pack, Arc::new(meadow)))
     }
     fn resource(&self, tile: Tile) -> Result<Resource> {
         let unit = tile.direction([0.5, 0.5]);
