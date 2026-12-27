@@ -778,7 +778,23 @@ impl World {
             surface(r.asset.id.clone(), r, self.anchor)
         }));
     }
-    /// Called ONLY with the position actually produced by the collision controller.
+    pub(crate) fn limit_flight_descent(&self, target: &mut glam::Vec3, half: f32) {
+        for tile in &self.surfaces {
+            let bounds = tile.shape.compute_aabb(&tile.pose);
+            if target.x < bounds.mins.x || target.x > bounds.maxs.x
+                || target.z < bounds.mins.z || target.z > bounds.maxs.z
+                || target.y - half > bounds.maxs.y + 0.03
+            {
+                continue;
+            }
+            let top = bounds.maxs.y + 1.;
+            let ray = Ray::new(point![target.x, top, target.z], -Vector::y());
+            if let Some(hit) = tile.shape.cast_ray(&tile.pose, &ray, top - bounds.mins.y + 1., false) {
+                target.y = target.y.max(top - hit + half + 0.03);
+            }
+        }
+    }
+    /// Called only with the position produced by the kinematic step.
     pub fn transport(&mut self, position: [f32; 3], half_height: f32) -> glam::DQuat {
         let old = self.anchor;
         let local = DVec3::from(position.map(f64::from));

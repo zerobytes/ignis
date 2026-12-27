@@ -405,6 +405,8 @@ impl ApplicationHandler for App {
                             | KeyCode::ShiftRight
                             | KeyCode::ControlLeft
                             | KeyCode::ControlRight
+                            | KeyCode::AltLeft
+                            | KeyCode::AltRight
                             | KeyCode::Space
                             | KeyCode::KeyC
                     );

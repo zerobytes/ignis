@@ -120,3 +120,17 @@ selecionou placement.player_view (yaw0/olhos1,65m/FOV75) pelo mesmo dispatcher.
 A cena salva mantém panorama como câmera de autoria, não o estado efêmero do passeio.
 185 permanece InProgress aguardando aceite humano; não inferir streaming, replay
 ou rede desta cena grande nem FPS universal.
+
+## Voo de inspeção na superfície planetária
+
+Em PLAY local contínuo, segure Espaço para decolar e subir. Solte para
+pairar. Option (Alt) ou C desce. WASD move na horizontal mesmo olhando
+para baixo. Shift acelera. V alterna entre voo e caminhada. Ao sair no
+ar, a gravidade volta a atuar. O voo acompanha o jogador pelo terreno e
+respeita o piso físico, mas atravessa a vegetação. Use Tab para alternar
+entre primeira e terceira pessoa.
+
+O editor e a janela usam SetInspectionFlight e SetInspectionFlightVertical.
+O teclado planetário usa 24 m/s e 96 m/s com Shift, follow_pitch desligado.
+O limite planetário de 1000 m/s mantém o deslocamento de um passo dentro da
+margem de residência. O modo é temporário e fica fora do multiplayer.

@@ -322,11 +322,11 @@ impl App {
                 ))
             } else {
                 let help = if service.engine.inspection_flight_active() {
-                    "VOO · V caminhar · WASD mover · Espaço subir · C descer · Shift rápido · Ctrl devagar · clique olhar · Tab 1ª/3ª · Esc soltar"
+                    "VOO · Espaço subir · Option/Alt descer · V caminhar · WASD mover · Shift rápido · Ctrl devagar · clique olhar · Tab 1ª/3ª · Esc soltar"
                 } else if service.engine.planet_view_active() {
                     "Roda zoom orbital · G globo/voltar · F voltar ao jogador · clique olhar · Esc soltar"
                 } else if service.engine.planet_active() {
-                    "WASD mover · Shift correr · roda zoom · F restaurar câmera · Tab 1ª/3ª · G globo · clique olhar · Esc soltar · P pausa"
+                    "Espaço voar · V voo · WASD mover · Shift correr · roda zoom · F restaurar câmera · Tab 1ª/3ª · G globo · clique olhar · Esc soltar · P pausa"
                 } else if guides.npc_routes {
                     "J: rotas | branco: caminho/destino | lilas: patrulha | vermelho: inacessivel"
                 } else if guides.npc_hearing || guides.noise_events {
@@ -337,6 +337,7 @@ impl App {
                     "V voo · WASD mover · Shift correr · F câmera · Tab 1ª/3ª · roda zoom · clique olhar · Esc soltar/fechar · P play/pause · R reset"
                 };
                 let mode = match title_state.4 {
+                    _ if service.engine.inspection_flight_active() => "voo",
                     crate::model::MovementMode::Walk => "caminhada",
                     crate::model::MovementMode::Sneak => "furtivo",
                     crate::model::MovementMode::Run => "corrida",
@@ -851,7 +852,7 @@ impl ApplicationHandler for App {
                                     Command::Play
                                 });
                             }
-                            KeyCode::KeyC => {
+                            KeyCode::KeyC if !self.service.lock().unwrap().engine.inspection_flight_active() => {
                                 let mode = self.service.lock().unwrap().engine.execution_mode();
                                 self.command(Command::SetExecutionMode {
                                     mode: match mode {
@@ -1056,6 +1057,8 @@ impl ApplicationHandler for App {
                                 | KeyCode::ControlLeft
                                 | KeyCode::ControlRight
                                 | KeyCode::Space
+                                | KeyCode::AltLeft
+                                | KeyCode::AltRight
                                 | KeyCode::KeyC
                         )
                         && let Err(e) = self
@@ -1164,7 +1167,16 @@ pub(crate) struct KeyboardControl {
 impl KeyboardControl {
     pub(crate) fn toggle_inspection(&mut self, service: &mut Service) -> crate::model::Result<()> {
         self.release(service)?;
-        let config = (!service.engine.inspection_flight_active()).then(Default::default);
+        let config = (!service.engine.inspection_flight_active()).then(|| {
+            let mut c = crate::engine::inspection_flight::Config::default();
+            if service.engine.planet_active() {
+                c.speed = 24.;
+                c.fast_speed = 96.;
+                c.follow_pitch = false;
+                c.near_clip = 0.1;
+            }
+            c
+        });
         service.execute(Command::SetInspectionFlight { config }.into())?;
         self.revision = None;
         Ok(())
@@ -1175,11 +1187,23 @@ impl KeyboardControl {
         service: &mut Service,
         keys: &BTreeSet<KeyCode>,
     ) -> crate::model::Result<()> {
+        if keys.contains(&KeyCode::Space)
+            && service.engine.planet_active()
+            && !service.engine.planet_view_active()
+            && !service.engine.inspection_flight_active()
+            && !service.remote_client()
+        {
+            self.toggle_inspection(service)?;
+        }
         if service.engine.inspection_flight_active() {
             service.execute(
                 Command::SetInspectionFlightVertical {
                     value: f32::from(u8::from(keys.contains(&KeyCode::Space)))
-                        - f32::from(u8::from(keys.contains(&KeyCode::KeyC))),
+                        - f32::from(u8::from(
+                            keys.contains(&KeyCode::KeyC)
+                                || keys.contains(&KeyCode::AltLeft)
+                                || keys.contains(&KeyCode::AltRight),
+                        )),
                 }
                 .into(),
             )?;
