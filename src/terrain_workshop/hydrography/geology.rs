@@ -28,6 +28,7 @@ pub struct Geology {
     pub stone_spacing_m: Option<f64>,
     /// Upper envelope of jointed blocks, independent of the candidate grid.
     pub boulder_diameter_m: f64,
+    /// Fixed subdivision (0..2) or diameter-based refinement (3).
     pub stone_detail: u8,
 }
 impl Default for Geology {
@@ -75,10 +76,10 @@ impl Geology {
             .stone_spacing_m
             .is_some_and(|s| !(0.75..=1000.).contains(&s))
             || !(0.25..=8.).contains(&self.boulder_diameter_m)
-            || self.stone_detail > 2
+            || self.stone_detail > 3
         {
             return Err(invalid(
-                "River stones require stone_spacing_m 0.75..1000, boulder_diameter_m 0.25..8 and stone_detail 0..2",
+                "River stones require stone_spacing_m 0.75..1000, boulder_diameter_m 0.25..8 and stone_detail 0..3",
             ));
         }
         if !(0. ..=1.).contains(&self.soil_variation)

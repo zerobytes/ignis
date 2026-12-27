@@ -172,7 +172,7 @@ Both the Terrain Workshop and planetary watershed accept the same settings.
 | `deposit_m` | 0.48 | Maximum thickness of the mobile cover in metres, 0–100. Set zero to leave the cut uncovered. |
 | `stone_spacing_m` | omitted | Optional spacing of candidate cells in metres, 0.75–1000. Omit for no individual stones. |
 | `boulder_diameter_m` | 2.4 | Upper nominal block size in metres, 0.25–8. Coarse, exposed patches favour larger stones. This setting is independent of spacing. Blocks may overlap in piles. |
-| `stone_detail` | 1 | [Rock generator](rocks.md) subdivision, 0–2. Each step quadruples triangles per stone. |
+| `stone_detail` | 1 | [Rock generator](rocks.md) fixed subdivisions 0, 1, 2 give 20, 80, 320 triangles. Mode 3 allocates 80–1,280 triangles by nominal diameter and varies weathering and fracture planes. |
 
 The generator estimates transport potential from local fall across a channel
 width and any inherited velocity head. A higher value tends to thin the
@@ -199,11 +199,22 @@ support. They do not reroute flow, create wakes, or change height queries.
 Terrain Workshop exports the shaped height field without the runtime stones
 or shader. Recheck the spawn and camera after changing the recipe.
 
-Monitor `resident_channel_stones` and `terrain_vertices` with
-`inspect_planet_runtime`. In addition to the resident vertex limit, each
-tile allows 4 million candidate visits, 96,000 added stone vertices and
-300,000 total vertices with stones. Increase spacing or lower detail if
-the budget is exceeded. The camera never changes stone density.
+The individual stones use the [Rock2](rock-materials.md) mineral shader
+with lithology palettes and per-block variation. Three planar projections
+in fixed tile coordinates keep the grain visible on vertical faces. The
+bed blends sand with two filtered sizes of partially embedded pebbles.
+Their relief changes the lighting and has no collision of its own.
+
+In mode 3 the tile reserves 42 vertices for every stone, then prioritizes
+stones of at least 0.85 m for 162 vertices and blocks of at least 1.65 m
+for 642 vertices. Ties use the placement seed. Each tile allows 4 million
+candidate visits, 96,000 additional stone vertices in fixed modes or
+165,000 in mode 3, and 300,000 vertices total. The global resident limit
+still applies. Increase spacing or lower detail if the budget is exceeded.
+Moving the camera does not change a stone's mesh. Changing the recipe can
+alter its surface and collider, so check clearance around spawn points.
+Monitor `resident_channel_stones`, `resident_channel_stone_triangles` and
+`terrain_vertices` with `inspect_planet_runtime`.
 
 ## Downstream current
 

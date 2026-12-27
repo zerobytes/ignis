@@ -814,6 +814,11 @@ fn rock_sample(at:u32,uv:vec2<f32>,footprint:f32,seed:u32)->SurfaceSample {
 fn rock_surface_sample(at:u32,uv:vec2<f32>,footprint:f32,seed:u32)->SurfaceSample {
     let dark=procedural_data.items[at];let light=procedural_data.items[at+1u];let oxide=procedural_data.items[at+2u];let mineral=procedural_data.items[at+3u];
     let blocks=procedural_data.items[at+4u];let finish=procedural_data.items[at+5u];let strata=procedural_data.items[at+6u];let shape=procedural_data.items[at+7u];let detail=procedural_data.items[at+8u];
+    return rock_surface_fields(uv,footprint,seed,dark,light,oxide,mineral,blocks,finish,strata,shape,detail);
+}
+fn rock_surface_fields(uv:vec2<f32>,footprint:f32,seed:u32,
+    dark:vec4<f32>,light:vec4<f32>,oxide:vec4<f32>,mineral:vec4<f32>,blocks:vec4<f32>,
+    finish:vec4<f32>,strata:vec4<f32>,shape:vec4<f32>,detail:vec4<f32>)->SurfaceSample {
     let a=marble_fbm(uv,2,seed+31u,4u,footprint);let b=marble_fbm(uv,3,seed+71u,4u,footprint);
     let q=vec2<f32>(uv.x+shape.x*uv.y,uv.y)+finish.x*(vec2<f32>(a,b)-0.5);
     let fp=footprint*(1.0+finish.x*3.0+abs(shape.x));
@@ -837,6 +842,145 @@ fn rock_surface_sample(at:u32,uv:vec2<f32>,footprint:f32,seed:u32)->SurfaceSampl
     let ao=clamp(1.0-0.12*fissure*blocks.w-0.08*pits,0.85,1.0);
     return SurfaceSample(vec4<f32>(color,roughness),vec4<f32>(0.0,height,1.0,ao),vec4<f32>(0.0));
 }
+
+// The same Rock2 mineral model as authored meshes. Blend in tile space so
+// steep faces retain their scale, with one seed and weathering tint per mass.
+fn river_stone(p:vec3<f32>,n:vec3<f32>,kind:f32,variation:vec2<f32>,fp:f32)->SurfaceSample {
+    var dark=vec3<f32>(0.045,0.045,0.05);
+    var light=vec3<f32>(0.45,0.423,0.385);
+    var banding=0.04;
+    if kind>2.5 {
+        dark=vec3<f32>(0.115,0.053,0.025);light=vec3<f32>(0.56,0.38,0.25);banding=0.45;
+    } else if kind>1.5 {
+        dark=vec3<f32>(0.035,0.027,0.02);light=vec3<f32>(0.405,0.39,0.365);banding=0.85;
+    } else if kind>0.5 {
+        dark=vec3<f32>(0.014,0.016,0.019);light=vec3<f32>(0.145,0.16,0.17);
+    }
+    let seed=u32(round(variation.x))+317u;
+    let tone=mix(vec3<f32>(0.72,0.8,0.89),vec3<f32>(1.22,1.1,0.94),variation.y);
+    let large_patch=meadow_wave_noise(p.xz*0.65+p.y*vec2<f32>(0.52,-0.47));
+    var albedo=mix(dark,light,0.45);
+    var relief=0.;
+    var rough=0.81;
+    let detail=1.-smoothstep(0.023,0.09,fp);
+    if detail>0. {
+        let w=n*n*n*n;
+        let weight=w/max(dot(w,vec3<f32>(1.)),0.00001);
+        var total=0.;
+        var color=vec4<f32>(0.);
+        let uvw=p*0.45;
+        let planes=array<vec2<f32>,3>(uvw.zy,uvw.xz,uvw.xy);
+        for(var j=0u;j<3u;j++){
+            let blend=weight[j]*smoothstep(0.02,0.09,weight[j]);
+            if blend<=0. {continue;}
+            let uv=planes[j]+0.16*(large_patch-0.5)*vec2<f32>(1.,-0.34);
+            let stone=rock_surface_fields(uv,fp*0.45,seed+109u*j,
+                vec4<f32>(dark,0.78),vec4<f32>(light,1.22),
+                vec4<f32>(0.33,0.165,0.072,0.18),vec4<f32>(0.75,0.725,0.63,0.89),
+                vec4<f32>(3.,4.,0.026,0.97),vec4<f32>(0.15,0.66,1.,330.),
+                vec4<f32>(18.,banding,0.28,0.76),vec4<f32>(0.,1.,0.61,0.68),
+                vec4<f32>(0.24,0.9,0.48,0.32));
+            color+=blend*vec4<f32>(stone.color.xyz*stone.response.w,stone.color.w);
+            relief+=blend*(stone.response.y-0.5);
+            total+=blend;
+        }
+        color/=max(total,0.001);
+        // Coarser joint planes pass through the mass, including where the
+        // projection changes. Break their continuity along weathered faces.
+        let q=p.xz+vec2<f32>(0.68,-0.85)*p.y;
+        let chips=marble_noise(q,47,seed,fp)-0.5;
+        let chips2=marble_noise(q,88,seed+1u,fp)-0.5;
+        let fault=dot(p,vec3<f32>(0.46,0.79,0.38))+0.31*large_patch+
+            0.043*marble_noise(q*0.25,36,seed,fp*0.25)+0.008*chips;
+        let distance_to_joint=abs(fract(fault*1.55+variation.y)-0.5)/1.55;
+        let joint=(1.-smoothstep(0.001,0.008+fp,distance_to_joint))*
+            smoothstep(0.30,0.64,marble_noise(q*0.25,13,seed+7u,fp*0.25))*meadow_fade(0.044,fp);
+        let chipped=chips*0.92+chips2*0.72;
+        let mineral=max(vec3<f32>(0.01),color.xyz*1.42-albedo*0.42);
+        albedo=mix(albedo,mineral*(1.+chipped)*(1.-0.82*joint),detail);
+        relief+=0.19*chipped-0.48*joint;
+        rough=mix(rough,color.w,detail);
+    }
+    let tint=tone*(0.65+0.68*large_patch);
+    return SurfaceSample(vec4<f32>(tint*albedo,rough),vec4<f32>(1.,0.032*relief*detail,1.,1.),vec4<f32>(0.));
+}
+
+// Partially buried, tilted pebbles. Select the highest exposed cap among
+// overlapping candidates. The smaller fraction fills gaps in the coarse bed.
+fn gravel_caps(p:vec2<f32>,seed:u32,share:f32,aa:f32)->vec3<f32> {
+    let base=vec2<i32>(floor(p));
+    var cap=-1.;
+    var tone=0.;
+    var rise=0.;
+    for(var y=-1;y<=1;y++){for(var x=-1;x<=1;x++){
+        let cell=base+vec2<i32>(x,y);
+        let q=bitcast<vec2<u32>>(cell);
+        var h=(q.x*2654435761u)^(q.y*2246822519u)^seed;
+        h=(h^(h>>15u))*2246822519u;
+        h=(h^(h>>13u))*3266489917u;
+        h=h^(h>>16u);
+        if f32(h&255u)>255.*share {continue;}
+        let random=vec3<f32>(f32((h>>8u)&255u),f32((h>>16u)&255u),f32(h>>24u))/255.;
+        let offset=p-vec2<f32>(cell)-(random.xy*0.96+0.02);
+        let angle=vec2<f32>(f32(h&31u),f32((h>>13u)&31u))-15.5;
+        let axis=normalize(angle);
+        let radius=0.21+0.5*random.z;
+        let v=vec2<f32>(dot(offset,axis),dot(offset,vec2<f32>(axis.y,-axis.x))*(1.+0.98*fract(random.x*19.)))/radius;
+        let dist=mix(dot(v,v),max(v.x*v.x,v.y*v.y),0.57*fract(random.y*17.));
+        let score=radius*(1.-dist+0.17*v.x-0.19*v.x*v.y);
+        if score>cap {
+            cap=score;
+            tone=fract(dot(random,vec3<f32>(12.43,19.91,4.52)));
+            rise=radius*sqrt(clamp(1.-dist,0.,1.));
+        }
+    }}
+    return vec3<f32>(smoothstep(-aa,aa+0.04,cap),rise,tone);
+}
+
+fn channel_surface(v:VertexOut,fp:f32)->SurfaceSample {
+    let p=v.material_projection_weights.yz;
+    if v.chart0.w>3.5 {
+        return river_stone(v.chart1.xyz,normalize(v.normal),v.chart0.w-4.,p,fp);
+    }
+    let field=meadow_wave_noise(p*0.51);
+    let mottling=meadow_wave_noise(p*3.41);
+    let grain=mix(0.5,meadow_wave_noise(p*54.1),meadow_fade(0.018,fp));
+    let cover=smoothstep(0.02,0.97,v.chart0.x+(mottling-0.5)*0.24);
+    let bare=smoothstep(0.1,0.9,v.chart0.y+(mottling-0.5)*0.34);
+    let gravel=clamp(v.chart0.z+(field-0.5)*0.4+(mottling-0.5)*0.28,0.,1.);
+    var sediment=mix(vec3<f32>(0.328,0.244,0.153),vec3<f32>(0.154,0.129,0.102),gravel);
+    sediment*=0.26+0.43*field+0.48*mottling+0.57*grain;
+    var height=0.001*(grain-0.5);
+    if fp<0.056 && bare<0.995 {
+        let q=p+0.038*(vec2<f32>(mottling,meadow_wave_noise(p*4.27))-0.5);
+        let warp=vec2<f32>(grain-0.5,meadow_wave_noise(p*29.)-0.5)*0.004;
+        let uv=q+warp;
+        for(var i=0u;i<2u;i++){
+            let size=select(0.038,0.124,i==1u);
+            let fade=1.-smoothstep(0.11,0.45,fp/size);
+            if fade<=0. {continue;}
+            let coord=select(vec2<f32>(uv.x*0.6-uv.y*0.8,uv.y*0.6+uv.x*0.8),
+                vec2<f32>(uv.x*0.936+uv.y*0.352,uv.y*0.936-uv.x*0.352),i==1u);
+            let share=select(0.35+0.64*gravel,0.04+0.93*gravel,i==1u);
+            let chip=gravel_caps(coord/size,1351u+73u*i,share,max(0.015,fp/size));
+            let warm=fract(7.315*chip.z);
+            let tint=mix(vec3<f32>(0.67,0.78,0.86),vec3<f32>(1.18,0.87,0.58),warm);
+            let albedo=tint*(0.064+0.30*chip.z*chip.z)*(0.61+0.78*grain);
+            let amount=fade*chip.x;
+            sediment=mix(sediment,albedo*(0.62+0.88*chip.y),amount);
+            height=mix(height,0.26*size*chip.y,amount);
+        }
+    }
+    var result=SurfaceSample(vec4<f32>(sediment,0.84),vec4<f32>(1.,height,1.,1.),vec4<f32>(0.));
+    if bare>0.001 {
+        let stone=river_stone(vec3<f32>(p.x,0.,p.y),vec3<f32>(0.,1.,0.),v.chart0.w,vec2<f32>(21000.,0.51),fp);
+        result=sample_mix(result,stone,bare);
+    }
+    result.response.x=cover;
+    result.response.y*=cover;
+    return result;
+}
+
 override fixed_recipe: bool = false;
 override anatomical_material: bool = true;
 fn recipe_tile_sample(info:vec4<u32>,uv:vec2<f32>,footprint:f32)->SurfaceSample {
@@ -1667,6 +1811,21 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
             hy += material.detail_control.x * dot(projection_weights, projected_dy);
         }
     }
+    // Evaluate relief before lighting. Differentiate outside the branch
+    // and limit the slope across object silhouettes and subpixel grains.
+    var channel=SurfaceSample(vec4<f32>(0.),vec4<f32>(0.),vec4<f32>(0.));
+    if in.material_projection_weights.x < -3.5 && in.chart0.x>0.001 {
+        channel=channel_surface(in,max(length(px),length(py)));
+        material.low.w=mix(material.low.w,channel.color.w,channel.response.x);
+        material.response.w=mix(material.response.w,0.035,channel.response.x);
+    }
+    let delta_h=vec2<f32>(dpdx(channel.response.y),dpdy(channel.response.y));
+    if channel.response.x>0. {
+        let limit=0.58*vec2<f32>(length(px),length(py));
+        let relief_slope=clamp(delta_h,-limit,limit);
+        hx=mix(hx,0.,channel.response.x)+relief_slope.x;
+        hy=mix(hy,0.,channel.response.x)+relief_slope.y;
+    }
     hx+=recipe_hx;hy+=recipe_hy;
     if skin_on {hx+=skin_hx;hy+=skin_hy;}
     tint*=recipe_color;
@@ -1828,41 +1987,9 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
         }
         base=mix(base,meadow,slope*region*height);
     }
-    // The persistent channel owns its substrate even where far grass is
-    // represented only by ground colour. Its domain is the watershed chart.
-    if in.material_projection_weights.x < -3.5 && in.chart0.x > 0.001 {
-        let p=in.material_projection_weights.yz;
-        let footprint=max(length(px),length(py));
-        let field=meadow_wave_noise(p*0.51);
-        let fleck=mix(0.5,meadow_wave_noise(p*18.7),meadow_fade(0.053,footprint));
-        let grain=mix(0.5,meadow_wave_noise(p*3.41),meadow_fade(0.29,footprint));
-        let cover=smoothstep(0.02,0.97,in.chart0.x+(grain-0.5)*0.24);
-        let bare=smoothstep(0.1,0.9,in.chart0.y+(grain-0.5)*0.34);
-        let gravel=in.chart0.z;
-        let kind=in.chart0.w;
-        let band=dot(p,vec2<f32>(0.83,0.56))+0.35*(field-0.5);
-        var matrix=vec3<f32>(0.32,0.306,0.277)*(0.66+0.68*fleck);
-        if kind>2.5 {
-            matrix=vec3<f32>(0.405,0.266,0.162)*(0.92+0.08*cos(band*12.)*meadow_fade(0.25,footprint));
-        } else if kind>1.5 {
-            matrix=vec3<f32>(0.249,0.238,0.226)*(1.+0.28*sin(21.*band+grain*2.)*meadow_fade(0.15,footprint));
-        } else if kind>0.5 {
-            matrix=vec3<f32>(0.125,0.129,0.135)*(0.9+0.2*fleck);
-        }
-        matrix*=0.52+0.55*field+0.42*grain;
-        var sediment=mix(vec3<f32>(0.394,0.296,0.181),vec3<f32>(0.196,0.165,0.132),gravel);
-        sediment*=0.42+0.4*field+0.45*grain+0.29*fleck;
-        let near=1.-smoothstep(0.032,0.13,footprint);
-        if near>0. && bare<0.995 {
-            let q=p+vec2<f32>(grain,field)*0.08;
-            let st=earthwork_stones(q*vec2<f32>(5.1,6.7),1,0.18+0.79*gravel);
-            let chips=earthwork_stones(vec2<f32>(q.x+q.y,q.x-q.y)*10.5,2,0.76);
-            let albedo=mix(matrix,vec3<f32>(0.44,0.353,0.24),chips.z);
-            sediment=mix(sediment,albedo*(0.33+0.74*chips.y),chips.x*near*gravel);
-            sediment=mix(sediment,matrix*(0.38+0.69*st.y)*(0.5+st.z),st.x*near);
-        }
-        base=mix(base,mix(sediment,matrix,bare),cover);
-        soil_exposure=mix(soil_exposure,1.,cover);
+    if channel.response.x>0. {
+        base=mix(base,channel.color.xyz,channel.response.x);
+        soil_exposure=mix(soil_exposure,1.,channel.response.x);
     }
     base*=film.dark;
     if snow>0. {base=mix(base,globals.snow_color.xyz*vec3<f32>(0.83,0.87,0.91),snow);}
@@ -2858,7 +2985,10 @@ fn channel_layers(packed:f32)->vec4<f32> {
     out.clip = globals.view_projection * vec4<f32>(out.world,1.0);
     out.normal = normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz) * normal);
     out.color = color*i.tint.xyz*foliage_light(position,i.material); out.rest = rest; out.material = i.material; out.material_projection_weights = weights;
-    if weights.x<=-4. {out.chart0=channel_layers(weights.x);}
+    if weights.x<=-8388616. {
+        out.chart0=vec4<f32>(1.,1.,0.,4.+(-weights.x-8388616.));
+        out.chart1=vec4<f32>(position,1.);
+    } else if weights.x<=-4. {out.chart0=channel_layers(weights.x);}
     return out;
 }
 fn shared_shadow(normal:vec3<f32>, position: vec3<f32>, rest: vec3<f32>, material: u32, i: StaticInstance) -> ShadowOut {
@@ -2885,7 +3015,10 @@ fn shared_shadow(normal:vec3<f32>, position: vec3<f32>, rest: vec3<f32>, materia
     out.clip = globals.view_projection * vec4<f32>(out.world,1.0);
     out.normal = normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz) * normal);
     out.color = i.tint*foliage_light(position,i.material); out.rest = rest; out.material = i.material; out.material_projection_weights = weights;
-    if weights.x<=-4. {out.chart0=channel_layers(weights.x);}
+    if weights.x<=-8388616. {
+        out.chart0=vec4<f32>(1.,1.,0.,4.+(-weights.x-8388616.));
+        out.chart1=vec4<f32>(position,1.);
+    } else if weights.x<=-4. {out.chart0=channel_layers(weights.x);}
     return out;
 }
 @vertex fn vs_shared_distant(@location(0) position: vec3<f32>, i: StaticInstance) -> DistantOut {

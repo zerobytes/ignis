@@ -37,6 +37,10 @@ Para variar a espessura do solo e formar depósitos, inclua em `channel_form`
 o campo `"geology":{"rock":"granite","soil_variation":0.7,"deposit_m":0.6,"stone_spacing_m":3,"stone_detail":1}`.
 No modo de superfície do planeta, isso também gera pedras fixas com colisão.
 Use `boulder_diameter_m` para controlar o tamanho máximo nominal dos blocos.
+Em `stone_detail`, os níveis 0, 1 e 2 fixam 20, 80 e 320 triângulos por
+pedra. O nível 3 prioriza as maiores e chega a 1.280 triângulos por bloco.
+Ele preserva as posições e usa a mesma geometria para imagem e colisão.
+Os grãos pequenos do cascalho recebem cor e relevo no material da superfície.
 Para reduzir o custo, use `stone_detail` zero ou aumente `stone_spacing_m`.
 Omitir o espaçamento mantém o relevo e o material sem pedras individuais.
 Consulte os [controles do leito](hydrography.md#channel-geology).

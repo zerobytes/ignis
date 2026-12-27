@@ -959,6 +959,7 @@ impl World {
             "chart_xyz_m":self.chart_xyz_m(),
             "hydrography":self.sampler.hydrography(),"perennial_water":self.perennial_water(),
             "water_triangles":self.cache.values().flat_map(|r| &r.water).map(|b|b.triangles()).sum::<usize>(),
+            "resident_channel_stone_triangles":self.cache.values().map(|r| r.asset.geometry.triangles.len() - r.ground_triangles).sum::<usize>(),
             "resident_channel_stones":self.cache.values().map(|r| r.channel_stones).sum::<usize>(),
             "terrain_vertices":self.cache.values().map(|r|r.asset.geometry.positions.len()).sum::<usize>(),
             "visual_radius_meters":self.visual_radius,"visual_tiles":self.visual.len(),"physical_tiles":self.physical.len(),

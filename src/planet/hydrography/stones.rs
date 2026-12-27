@@ -20,7 +20,15 @@ pub(in crate::planet) fn place(
     if layers.is_empty() {
         return Ok(0);
     }
-    let mut count = 0;
+    let mut candidates = Vec::new();
+    let adaptive = g.stone_detail == 3;
+    let budget = (if adaptive { 165_000 } else { 96_000 })
+        .min(300_000usize.saturating_sub(mesh.positions.len()));
+    let minimum = match g.stone_detail {
+        0 => 12,
+        2 => 162,
+        _ => 42,
+    };
     let mut work = 0;
     let original = mesh.positions.len();
     let mut faces = Vec::new();
@@ -97,65 +105,113 @@ pub(in crate::planet) fn place(
                         Kind::RiverStone => 0.35 + 0.19 * r(6),
                         _ => 0.57 + 0.36 * r(6),
                     };
-                let recipe = Recipe {
-                    kind,
-                    seed,
-                    size: Some([
-                        diameter as f32,
-                        thickness as f32,
-                        (diameter * (0.57 + 0.42 * r(7))) as f32,
-                    ]),
-                    detail: Some(g.stone_detail),
-                    roundness: None,
-                    fractures: None,
-                    fracture_depth: None,
-                    erosion: None,
-                    noise: None,
-                    noise_scale: None,
-                    layers: None,
-                    strata: None,
-                    sides: None,
-                    parts: None,
-                };
-                let rock = crate::rocks::generate(&recipe)?.geometry;
-                let base = mesh.positions.len() as u32;
-                if mesh.positions.len() + rock.positions.len() > (original + 96_000).min(300_000) {
+                if (candidates.len() + 1) * minimum > budget {
                     return Err(invalid(
                         "River stone vertex budget exceeded; increase stone_spacing_m or reduce stone_detail",
                     ));
                 }
-                let up = anchor.basis.transpose() * unit;
-                let tilt = DQuat::from_rotation_arc(DVec3::Y, up);
-                let rotation = tilt
-                    * DQuat::from_rotation_y(r(8) * std::f64::consts::TAU)
-                    * DQuat::from_rotation_x((r(9) - 0.5) * 0.55);
-                // Seat the base in the bed. Coarse piles stand proud while
-                // smaller clasts remain embedded in the sediment.
-                let origin = center + up * (thickness * (0.31 * blocks - 0.09 * r(10)));
-                let mut ns = vec![Vec3::ZERO; rock.positions.len()];
-                crate::mesh_normals::accumulate(&rock.triangles, &rock.positions, &mut ns);
-                for (pos, n) in rock.positions.into_iter().zip(ns) {
-                    let delta = rotation * Vec3::from(pos).as_dvec3();
-                    let local = origin + delta;
-                    mesh.positions.push(local.as_vec3().to_array());
-                    normals.push((rotation * n.as_dvec3()).as_vec3().to_array());
-                    coordinates.push((anchor.unproject(local).0 * 4096.).as_vec3().to_array());
-                    // Oblique material coordinates carry grain around vertical faces.
-                    let q = p + DVec2::new(delta.x + 0.38 * delta.y, delta.z - 0.57 * delta.y);
-                    layers.push(bed_vertex(
-                        g.rock,
-                        Bed {
-                            cover: 1.,
-                            exposure: 1.,
-                            ..bed
-                        },
-                        q,
-                    ));
-                }
-                faces.extend(rock.triangles.into_iter().map(|f| f.map(|i| base + i)));
-                count += 1;
+                candidates.push((diameter, seed, kind, center, unit, thickness, blocks));
             }
         }
+    }
+
+    // Reserve each silhouette before refining larger fragments. Size and
+    // seed determine priority even when triangle traversal order changes.
+    if adaptive {
+        candidates.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    }
+    let count = candidates.len();
+    let medium = candidates
+        .iter()
+        .take_while(|c| c.0 >= 0.85)
+        .count()
+        .min((budget - count * minimum) / 120);
+    let large = medium.min((budget - count * minimum - medium * 120) / 480);
+    for (index, (diameter, seed, kind, center, unit, thickness, blocks)) in
+        candidates.into_iter().enumerate()
+    {
+        let r = |i: u64| random(seed ^ i.wrapping_mul(0x9e3779b97f4a7c15));
+        let detail = if !adaptive {
+            g.stone_detail
+        } else if index < large && diameter >= 1.65 {
+            3
+        } else if index < medium {
+            2
+        } else {
+            1
+        };
+        let mut recipe = Recipe {
+            kind,
+            seed,
+            size: Some([
+                diameter as f32,
+                thickness as f32,
+                (diameter * (0.57 + 0.42 * r(7))) as f32,
+            ]),
+            detail: Some(detail),
+            roundness: None,
+            fractures: None,
+            fracture_depth: None,
+            erosion: None,
+            noise: None,
+            noise_scale: None,
+            layers: None,
+            strata: None,
+            sides: None,
+            parts: None,
+        };
+        if adaptive {
+            // The coarse preset rounds away most fractures on a small mesh.
+            // Keep plane breaks on jointed masses and soften transported clasts.
+            if matches!(kind, Kind::Boulder) {
+                recipe.roundness = Some((0.18 + 0.34 * r(11)) as f32);
+                recipe.fractures = Some(7 + (r(12) * 6.) as u8);
+                recipe.fracture_depth = Some((0.13 + 0.1 * r(13)) as f32);
+                recipe.erosion = Some((0.06 + 0.12 * r(14)) as f32);
+                recipe.noise = Some((0.077 + 0.054 * r(15)) as f32);
+                recipe.noise_scale = Some((3.3 + 2.6 * r(18)) as f32);
+            } else if matches!(kind, Kind::RiverStone) {
+                recipe.roundness = Some((0.6 + 0.38 * r(11)) as f32);
+                recipe.fractures = Some(2 + (r(12) * 4.) as u8);
+                recipe.fracture_depth = Some(0.14);
+                recipe.erosion = Some(if detail == 1 { 0.27 } else { 0.55 });
+                recipe.noise = Some(0.045);
+            }
+        }
+        let rock = crate::rocks::generate(&recipe)?.geometry;
+        let base = mesh.positions.len() as u32;
+        if mesh.positions.len() + rock.positions.len() > original + budget {
+            return Err(invalid(
+                "River stone vertex budget exceeded; increase stone_spacing_m or reduce stone_detail",
+            ));
+        }
+        let up = anchor.basis.transpose() * unit;
+        let tilt = DQuat::from_rotation_arc(DVec3::Y, up);
+        let rotation = tilt
+            * DQuat::from_rotation_y(r(8) * std::f64::consts::TAU)
+            * DQuat::from_rotation_x((r(9) - 0.5) * 0.55);
+        // Seat the base in the bed. Coarse piles stand proud while
+        // smaller clasts remain embedded in the sediment.
+        let origin = center + up * (thickness * (0.31 * blocks - 0.09 * r(10)));
+        let mut ns = vec![Vec3::ZERO; rock.positions.len()];
+        crate::mesh_normals::accumulate(&rock.triangles, &rock.positions, &mut ns);
+        for (pos, n) in rock.positions.into_iter().zip(ns) {
+            let delta = rotation * Vec3::from(pos).as_dvec3();
+            let local = origin + delta;
+            mesh.positions.push(local.as_vec3().to_array());
+            normals.push((rotation * n.as_dvec3()).as_vec3().to_array());
+            coordinates.push((anchor.unproject(local).0 * 4096.).as_vec3().to_array());
+            // Distinct from the ground's 23-bit bed mask. The renderer
+            // projects the mineral in three planes in immutable tile space.
+            layers.push([
+                -8_388_616. - g.rock as u8 as f32,
+                // Exactly representable even after conversion to f32. The
+                // shader rounds away interpolation noise before hashing.
+                (r(16) * 65535.).round() as f32,
+                r(17) as f32,
+            ]);
+        }
+        faces.extend(rock.triangles.into_iter().map(|f| f.map(|i| base + i)));
     }
     mesh.triangles.extend(faces);
     Ok(count)
