@@ -323,6 +323,21 @@ fn ground_visibility(world:vec3<f32>,dx:vec3<f32>,dy:vec3<f32>)->f32 {
     }
     return sum/25.;
 }
+// The waterline has no caster of its own. A compact bilinear kernel keeps
+// narrow caster silhouettes that the wider terrain filter washes out.
+fn water_sun(world:vec3<f32>)->f32 {
+    if globals.shadow_settings.x<0.5 {return 1.;}
+    let q=globals.shadow_projection*vec4<f32>(world,1.);
+    let uv=q.xy*vec2<f32>(0.5,-0.5)+0.5;
+    if any(uv<vec2<f32>(0.)) || any(uv>vec2<f32>(1.)) || q.z<0. || q.z>1. {return 1.;}
+    let d=vec2<f32>(0.42,0.18)*globals.shadow_settings.z;
+    let e=vec2<f32>(d.y,-d.x);
+    let z=q.z-globals.shadow_settings.y;
+    return 0.25*(textureSampleCompareLevel(shadow_map,shadow_sampler,uv+d,z)
+        +textureSampleCompareLevel(shadow_map,shadow_sampler,uv-d,z)
+        +textureSampleCompareLevel(shadow_map,shadow_sampler,uv+e,z)
+        +textureSampleCompareLevel(shadow_map,shadow_sampler,uv-e,z));
+}
 fn selected_visibility(world: vec3<f32>, needed: bool) -> f32 {
     if globals.shadow_settings.x < 0.5 { return 1.0; }
     let p = globals.shadow_projection * vec4<f32>(world, 1.0);
@@ -1697,6 +1712,15 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
         visible = sun_map;
     } else if receiver==1u {
         visible = ground_visibility(in.world,px,py)*recipe_shadow;
+        // Trace incoming sunlight back through the water to the entry
+        // point. Apply the same visibility to diffuse light and caustics.
+        if film.water_depth>0.025 && dot(light,ambient_up())>0. {
+            let up=ambient_up();
+            let incident=-refract(-light,up,0.7502);
+            let entry=in.world+incident*(film.water_depth/max(0.6,dot(incident,up)));
+            let submerged=smoothstep(0.025,0.16,film.water_depth);
+            visible=mix(visible,water_sun(entry)*recipe_shadow,submerged);
+        }
     } else if cull_zero_light_shadow || plain_diffuse {
         // Test the bumped/flipped normal and retain thin-sheet backlighting.
         let needed = dot(normal, light)>0.0 || (material.response.x>0.0 && dot(-normal,light)>0.0);
@@ -2124,6 +2148,24 @@ fn water_screen_weight(uv:vec2<f32>)->f32{
 fn water_scene(uv:vec2<f32>)->vec3<f32>{
     return textureSampleLevel(water_background,environment_sampler,uv,0.).rgb;
 }
+// A foreground object can hide the bank in the colour buffer. Search
+// both sides of that occlusion at the ray's height, preferring nearby
+// background over a bright sky-shaped hole. Never copy the occluder.
+fn occluded_bank(uv:vec2<f32>,start_z:f32,far_z:f32,fallback:vec3<f32>)->vec3<f32>{
+    var offset=0.003;
+    for(var i=0;i<6;i++){
+        let d=vec2<f32>(offset,0.);
+        let a=water_z(uv-d);
+        let b=water_z(uv+d);
+        let left=select(0.,water_screen_weight(uv-d),a>start_z+0.04 && a<far_z);
+        let right=select(0.,water_screen_weight(uv+d),b>start_z+0.04 && b<far_z);
+        if left+right>0. {
+            return (water_scene(uv-d)*left+water_scene(uv+d)*right)/(left+right);
+        }
+        offset*=2.;
+    }
+    return fallback;
+}
 // March the reflected ray in homogeneous camera coordinates. Refine a
 // crossing and reject foreground silhouettes and off-screen samples.
 fn bank_reflection(start:vec4<f32>,ray:vec3<f32>,fallback:vec3<f32>,weight:f32)->vec3<f32>{
@@ -2132,6 +2174,8 @@ fn bank_reflection(start:vec4<f32>,ray:vec3<f32>,fallback:vec3<f32>,weight:f32)-
     let dir=globals.view_projection*vec4<f32>(ray,0.);
     if dir.w<0.05 {return fallback;}
     var previous=0.;
+    var blocked=vec2<f32>(0.);
+    var missing=false;
     let reach=clamp(12.+2.2*start.w,18.,95.);
     for(var i=1u;i<=steps;i++){
         let u=f32(i)/f32(steps);
@@ -2140,6 +2184,10 @@ fn bank_reflection(start:vec4<f32>,ray:vec3<f32>,fallback:vec3<f32>,weight:f32)-
         let uv=water_uv(q);
         if water_screen_weight(uv)<=0. {break;}
         let z=water_z(uv);
+        if z<=start.w+0.03 && !missing {
+            missing=true;
+            blocked=uv;
+        }
         if z<q.w && z>start.w+0.03 {
             var lo=previous;
             var hi=t;
@@ -2154,9 +2202,16 @@ fn bank_reflection(start:vec4<f32>,ray:vec3<f32>,fallback:vec3<f32>,weight:f32)-
             let tolerance=0.09+0.015*h.w+(t-previous)*0.16;
             let near=smoothstep(0.025,0.18,depth-start.w);
             let confidence=near*(1.-smoothstep(0.25*tolerance,tolerance,abs(h.w-depth)));
-            return mix(fallback,water_scene(hit),confidence*weight*water_screen_weight(hit));
+            if confidence>0.9 || !missing {
+                return mix(fallback,water_scene(hit),confidence*weight*water_screen_weight(hit));
+            }
+            break;
         }
         previous=t;
+    }
+    if missing {
+        let bank=occluded_bank(blocked,start.w,start.w+reach*dir.w,fallback);
+        return mix(fallback,bank,weight*water_screen_weight(blocked));
     }
     return fallback;
 }
@@ -2200,7 +2255,7 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     let facing=clamp(abs(dot(n,eye)),0.,1.);
     let ray=reflect(-eye,n);
     let light=-normalize(globals.light.xyz);
-    let sun=ground_visibility(in.world,dx,dy);
+    let sun=water_sun(in.world);
     let direct=globals.direct_light.xyz*(1.-globals.light.w)*sun;
     let ambient=globals.light.w*outdoor_ambient(in.world,up,true);
     let illumination=ambient+direct*max(0.,dot(light,up));

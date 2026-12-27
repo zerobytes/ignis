@@ -30,6 +30,7 @@ pub(crate) struct Frame {
     pub bends: crate::botany::contact::wood::Palette,
     pub pixels: Arc<Vec<[i8; 4]>>,
     pub walker: Arc<Vec<Vertex>>,
+    pub walker_visible: bool,
 }
 #[derive(Clone, Copy)]
 struct Part {
@@ -153,7 +154,7 @@ impl State {
             })
             .collect()
     }
-    pub fn frame(&self, color: Option<[f32; 3]>, collides: bool) -> Frame {
+    pub fn frame(&self, color: Option<[f32; 3]>, walker_visible: bool, collides: bool) -> Frame {
         let mut walker = Vec::new();
         if let Some(tint) = color {
             self.draw(&mut walker, tint);
@@ -191,6 +192,7 @@ impl State {
                 .map(|f| f.pixels.clone())
                 .unwrap_or_default(),
             walker: Arc::new(walker),
+            walker_visible,
         }
     }
     pub fn step(&mut self, old: Anchor, new: Anchor, source: Option<Sample>) {

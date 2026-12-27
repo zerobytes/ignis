@@ -2282,7 +2282,9 @@ impl Renderer {
             self.geometry.vertices.extend_from_slice(&c.walker);
             let end = self.geometry.vertices.len();
             let range = start as u32..end as u32;
-            self.visibility.box_camera.push(range.clone());
+            if c.walker_visible {
+                self.visibility.box_camera.push(range.clone());
+            }
             self.visibility.box_shadow.push(range);
             dirty = Some(dirty.map_or(start, |span| span.start)..end);
         }

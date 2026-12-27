@@ -2266,9 +2266,11 @@ impl Engine {
         let contact = self.simulation.planet.as_ref().and_then(|w| w.contact.as_ref());
         if let Some(c) = contact {
             let player = &scene.entities[0];
-            let visible = c.settings.articulated && view_actor.is_none() && player.visible != Some(false);
+            // First person hides the body from the eye only. It still blocks sunlight.
+            let visible = c.settings.articulated && player.visible != Some(false);
+            let draw = visible && (view_actor.is_none() || light.shadow.is_some());
             let solid = self.simulation.contact_emitter(&player.id).collides();
-            frame.meshes.contact = Some(c.frame(visible.then_some(player.color), solid));
+            frame.meshes.contact = Some(c.frame(draw.then_some(player.color), view_actor.is_none(), solid));
         }
         frame.distant_meshes = self.scene.distant_meshes.clone();
         if let Some(world) = &self.simulation.planet {

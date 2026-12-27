@@ -263,8 +263,10 @@ normal-incidence reflection. Its value is a depth, so the transition
 extends farther across gentle slopes. Lower **Clareza** for turbid water.
 This shortens the distance at which the bed disappears without moving the
 bank or changing the simulation. Refraction rejects foreground
-samples. Reflections refine a detected depth crossing with three bisections
-and fall back to the environment near screen edges or on a miss. This
+samples. Reflections refine a detected depth crossing with three bisections.
+Where an object in front of the water hides the bank, the shader can borrow
+nearby background on the same screen row using up to six pairs of depth
+samples. Unresolved rays and screen edges use the environment. This
 screen-space approximation cannot recover hidden or off-screen objects or
 reflect other transparent layers. Lowering the step budget reduces GPU work
 without changing the hydraulic grid.
@@ -272,6 +274,17 @@ The capture field `adapter.transparency.spatial_refraction` describes the
 generic transparency compositor. For the water shader, inspect
 `precipitation.settings.event.surfaces.water_optics` in
 `inspect_planet_runtime`.
+
+The water surface samples the directional shadow map with a compact
+four-tap filter. Direct highlights and sunlight scattered in the water
+respond to occlusion. Sky and bank reflections still show their incoming
+radiance. Within the Earthwork depth atlas, submerged ground estimates the
+sunlight entry point by refraction through a locally horizontal interface.
+The bed and its caustics use that visibility, blending from ordinary terrain
+shadows between 2.5 and 16 cm of depth. Elsewhere, ordinary opaque shadows
+remain visible through transmission. Shadow coverage depends on the
+directional light volume, caster settings and map resolution. The articulated
+planet player casts into this map even when hidden by the first-person view.
 
 Inspect `hydraulics.waves` with `inspect_surface_wetness`. It reports
 `active`, `resolution`, `cell_m`, peak absolute displacement in `peak_m`,
