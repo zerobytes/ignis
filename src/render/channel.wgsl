@@ -22,10 +22,18 @@ fn mapped_channel(v:VertexOut,fp:f32)->SurfaceSample {
         var color=vec4<f32>(0.);
         var rise=0.;
         var total=0.;
+        var grain=0.;
+        let seed=u32(round(p.x))+317u;
         for(var j=0u;j<3u;j++){
             let w=max(0.,weights[j]-0.005);
             if w>0. {
                 let tile=channel_tile(planes[j],fp,0,metric.xy);
+                // Project mineral grains in the same planes as the maps.
+                // A single oblique projection streaks across steep faces.
+                let cell=planes[j];
+                let salt=seed+109u*j;
+                grain+=w*(0.92*(marble_noise(cell,47,salt,fp)-0.5)
+                    +0.72*(marble_noise(cell,88,salt+1u,fp)-0.5));
                 color+=w*tile.color;
                 rise+=w*tile.response.y;
                 total+=w;
@@ -33,15 +41,15 @@ fn mapped_channel(v:VertexOut,fp:f32)->SurfaceSample {
         }
         color/=total;
         let mottling=meadow_wave_noise((q.xz+q.y*vec2<f32>(0.66,-0.53))*1.37);
-        let weather=stone_weathering(q,p,u32(round(p.x))+317u,fp,mottling);
+        let weather=stone_weathering(q,p,seed,fp,mottling);
         let tone=mix(vec3<f32>(0.69,0.82,0.96),vec3<f32>(1.06,1.01,0.96),p.y);
         let grey=dot(color.rgb,vec3<f32>(0.2126,0.7152,0.0722));
         let mineral=mix(color.rgb,vec3<f32>(grey),0.58)*tone;
-        let chips=weather.x;
-        let joint=weather.y;
-        let albedo=mineral*(0.95+0.94*mottling)*(1.+0.88*chips)*(1.-0.72*joint)
+        let chips=grain/total;
+        let joint=0.45*weather.y;
+        let albedo=mineral*(1.03+0.84*mottling)*(1.+0.76*chips)*(1.-0.72*joint)
             +vec3<f32>(0.11,0.117,0.12)*smoothstep(0.15,0.54,chips);
-        let height=rise/total+metric.y*(0.055*chips-0.18*joint);
+        let height=rise/total+metric.y*(0.042*chips-0.13*joint);
         return SurfaceSample(vec4<f32>(albedo,color.w),vec4<f32>(1.,height,1.,1.),vec4<f32>(0.));
     }
     let field=meadow_wave_noise(p*0.49);
