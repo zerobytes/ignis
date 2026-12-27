@@ -2072,7 +2072,7 @@ impl Renderer {
         let grass = scene.meshes.planet_grass.as_ref();
         // Local ground cover shares one wind sample per view. The sky only uses xyz.
         let mut breeze = Vec3::ZERO;
-        if !scene.earthwork.is_empty() && let Some(source) = &scene.meshes.wind {
+        if (!scene.earthwork.is_empty() || !scene.meshes.perennial.is_empty()) && let Some(source) = &scene.meshes.wind {
             let velocity = source.field.at_time(source.time).sample(Vec3::from(camera.position).as_dvec3());
             breeze = Vec3::new(velocity.x as f32, source.time as f32, velocity.z as f32);
         }
@@ -2261,10 +2261,18 @@ impl Renderer {
                 ],
             }),
         );
+        let mut combined;
+        let chunks = if scene.meshes.perennial.is_empty() {
+            &scene.earthwork
+        } else {
+            combined = scene.earthwork.clone();
+            crate::planet::hydrography::visible_chunks(&scene.meshes.perennial, vp, &mut combined);
+            &combined
+        };
         self.earthwork.prepare(
             &self.device,
             &self.queue,
-            &scene.earthwork,
+            chunks,
             glam::Vec3::from(scene.camera.position),
         );
         let mut dirty = self.geometry.update(&self.visibility.boxes);

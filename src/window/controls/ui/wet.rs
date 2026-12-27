@@ -135,6 +135,13 @@ pub(super) fn show(
                 hint(ui, format!("{:.2} km de cursos · grade de {:.1} m",
                     r["channel_length_m"].as_f64().unwrap_or_default() / 1000.,
                     r["sample_m"].as_f64().unwrap_or_default()));
+                if let Some(target) = r["bank_target_m"].as_f64() {
+                    hint(ui, format!("Espaçamento alvo nas margens · {target:.2} m"));
+                }
+                if let Some(decay) = r["current_decay_m"].as_f64() {
+                    hint(ui, format!("Atenuação da corrente · {decay:.1} m · pico regional {:.2} m/s",
+                        r["peak_channel_speed_m_s"].as_f64().unwrap_or_default()));
+                }
                 hint(ui, "A receita do terreno define os leitos e o nível permanente. A chuva acrescenta água sobre eles.");
             });
         }

@@ -24,9 +24,11 @@ origin, with forward along negative Z. This example spans 2048 m on each axis.
     },
     "resolution": 257,
     "spacing_meters": 8,
+    "bank_detail": 3,
     "settings": {
       "spring_area_m2": 100000,
       "recharge_mm_day": 2,
+      "current_decay_m": 9,
       "bankfull_width_m": 12,
       "incision_m": 1.2,
       "min_lake_area_m2": 500,
@@ -39,7 +41,7 @@ origin, with forward along negative Z. This example spans 2048 m on each axis.
 For a Terrain Workshop recipe, put just the contents of `settings` in the
 optional `hydrography` field. This uses the recipe's own spacing and XZ origin,
 after warp and erosion. Omit the field to leave the original surface alone.
-An empty object selects the defaults above. `process` and `publish` include the
+An empty object uses the original discharge-only defaults. `process` and `publish` include the
 carved bed. Standalone mesh publication bakes terrain only. The continuous
 planet player provides the permanent water surface and Earthwork integration.
 
@@ -47,6 +49,7 @@ planet player provides the permanent water surface and Earthwork integration.
 | --- | --- |
 | `spring_area_m2` | Minimum upstream area for a perennial channel. Increasing this leaves fewer headwaters. |
 | `recharge_mm_day` | Effective steady recharge over the contributing area. This controls the estimated discharge and current speed independently of the active rain event. |
+| `current_decay_m` | Optional distance in metres (0.1–1000) over which excess kinetic energy falls to 37% on a flat reach with constant discharge. Omit for discharge-only currents. |
 | `bankfull_width_m` | Reference channel width at a spring. Width grows downstream up to 2.5 times this value. A minimum raster footprint keeps diagonal reaches connected. |
 | `incision_m` | Maximum vertical excavation, including at confluences. |
 | `min_lake_area_m2`, `min_lake_depth_m` | Keep depressions meeting both thresholds at their natural spill elevation. |
@@ -60,6 +63,44 @@ junctions. Channel dimensions are artistic controls. The springs approximate
 long-term baseflow and the lakes start full. There is no evolving aquifer,
 seasonal depletion or time-dependent river routing at regional scale.
 
+## Downstream current
+
+When `current_decay_m` is present, traverse the drainage network from sources
+to outlets. At confluences the incoming excess squared speeds are weighted
+by the contributing discharge. Additional local recharge enters at base
+speed. A lake dissipates the incoming excess before the outlet.
+
+For reach length `s`, downstream drop `dh` in the drainage potential and
+decay distance `L`, the fraction retained is `a = exp(-s/L)`. The new excess
+squared speed is `a * incoming + 2 * g * dh * L * (1 - a) / s`. The planet
+supplies gravity. Terrain Workshop uses 9.81 m/s². Add this to the squared
+base speed from discharge and cross-section, take the square root and cap
+at 5 m/s. The cross-section slows the edges of the channel.
+
+This is a steady estimate of current along the route. It leaves the authored
+channel profile and the regional water budget intact. It does not enforce
+dynamic continuity between discharge and wetted area. Rain still uses the
+local time-stepped Earthwork fluxes. Short waves from contact drift with the
+combined flow on the physics clock, without transferring extra water volume.
+The shader advects small ripples in the local direction with two overlapping
+phases to avoid stretching at bends.
+
+## Bank geometry
+
+The planetary `region.bank_detail` setting accepts integers 0–4. Zero or
+omission preserves the triangular raster. Positive values enable quadratic
+B-spline reconstruction of the routed channel profiles, with small irregularities
+fixed in chart coordinates. The lake bed varies near the shore while the
+lake level comes from the spill elevation. Sampling, collision, ground cover
+and the water surface use the same regional source.
+
+Each extra pass can halve the spacing at the waterline. A 6.08 m raster
+targets 1.52 m at level 2, 76 cm at 3 and 38 cm at 4. These are targets.
+The base tile density and the split budget also constrain the final spacing.
+Deep interiors skip the fine passes. Shared edges depend on the same endpoint
+samples regardless of player position. Recheck the spawn with
+`query_planet_placement` after changing the bed.
+
 ## Inspection and gameplay
 
 Use `engine_command` with `op=query_planet`, `query.kind=inspect` and the full
@@ -70,8 +111,15 @@ read bed altitude and `water` at specific sites. The equivalent Terrain Workshop
 operations are `inspect` and `sample_surface`. The latter reports the nearest
 grid sample for hydrological attributes.
 
+The regional report includes `peak_channel_speed_m_s` before lateral taper
+and `flat_reaches_with_inherited_current`. On a planet it also gives
+`bank_target_m` and `bank_detail`. The storage estimate uses the regional
+raster, before local bank reconstruction.
+
 In play, `inspect_planet_runtime` includes the regional summary, the player's
-`perennial_water` and the number of resident water triangles. Rust callers can
+`perennial_water`, `terrain_vertices` and the number of resident water triangles.
+Before upload the renderer checks groups of water triangles against the
+current camera frustum, including any local rain rise. Rust callers can
 use `Engine::planet_hydrography`, `planet::Sampler::sample` and
 `Engine::surface_wetness`. The live surface panel shows the regional counts.
 Use the existing water optics and short-wave settings for reflection, clarity,
@@ -93,9 +141,9 @@ a coarse spacing for broad rivers or low-detail games. For finer streams,
 target at least two samples across their width. Near a cube face centre the
 base terrain spacing is approximately diameter divided by
 `2^level * subdivisions`. The surface mesh can halve that spacing up to three
-times near wet cells. Keep the hydrology spacing at least as large as this
+times near wet cells before the optional bank passes. Keep the hydrology spacing at least as large as this
 finest terrain spacing for visible narrow channels. The 2M resident vertex
-limit still applies. Rasterization is limited to 32M channel neighbourhood
+limit and 300k vertices per refined tile still apply. Rasterization is limited to 32M channel neighbourhood
 samples and reference widths of at most 32 intervals. A single cached map is
 reused for identical documents. The existing rolling Earthwork grids determine
 the size and cost of the active simulation.

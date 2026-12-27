@@ -582,7 +582,7 @@ impl Patch {
                 );
             (p, r)
         });
-        flow.waves.step(&level.grid, &level.base_depth, body, settings.waves, 1. / 60.);
+        flow.waves.step(level, body, settings.waves, 1. / 60.);
     }
     fn coord(&self, local: Vec2) -> Vec2 {
         (local - self.origin) / SPACING

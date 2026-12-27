@@ -30,16 +30,23 @@ fn render_world(frame: &RenderFrame, draw: &crate::distant::selection::Draw) -> 
     draw.world
 }
 #[derive(Clone, Copy)]
-struct Bounds {
+pub(crate) struct Bounds {
     lo: Vec3,
     hi: Vec3,
 }
 impl Bounds {
-    fn points(points: impl Iterator<Item = [f32; 3]>) -> Self {
+    pub(crate) fn distance_squared(self, p: Vec3) -> f32 {
+        p.distance_squared(p.clamp(self.lo, self.hi))
+    }
+    pub(crate) fn include(&mut self, p: Vec3) {
+        self.lo = self.lo.min(p);
+        self.hi = self.hi.max(p);
+    }
+    pub(crate) fn points(points: impl Iterator<Item = [f32; 3]>) -> Self {
         let (lo, hi) = crate::distant::bounds(points);
         Self { lo, hi }
     }
-    fn visible(self, view: Mat4, world: Mat4) -> bool {
+    pub(crate) fn visible(self, view: Mat4, world: Mat4) -> bool {
         let clip = view * world;
         let magnitude = (absolute(view) * absolute(world)).transpose();
         // WebGPU homogeneous volume: -w<=x,y<=w, 0<=z<=w. Support

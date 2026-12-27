@@ -254,6 +254,8 @@ impl Document {
             .map(|o| match o {
                 Relief::Noise { octaves, .. } => usize::from(*octaves) * 8,
                 Relief::Raise { .. } => 1,
+                // Nine profile samples and seven eight-corner noise evaluations.
+                Relief::Watershed { region } if region.bank_detail > 0 => 9 + 7 * 8,
                 Relief::Watershed { .. } => 4,
                 Relief::Surface { program } => program.work_per_point(),
             })

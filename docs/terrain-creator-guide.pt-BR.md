@@ -2,6 +2,20 @@
 
 Com o campo opcional [`hydrography`](hydrography.md), a receita escava leitos e calcula nascentes, vazões, lagos e pontos de transbordamento. Use `inspect` para consultar a rede e `sample_surface` para conferir um ponto. A operação `watershed` de Planet3 usa o mesmo gerador e ativa a água permanente no modo de superfície.
 
+Para suavizar margens no planeta, ajuste `region.bank_detail` de 0 a 4. O valor
+zero mantém a grade original. Cada nível adicional pode reduzir pela metade o
+espaçamento entre pontos da margem. Com uma grade de 6,08 m, experimente 2
+para chegar a 1,52 m ou 4 para chegar a 38 cm. Confira `terrain_vertices` e
+`water_triangles` em `inspect_planet_runtime` e recalcule a posição inicial
+com `query_planet_placement` depois de alterar o relevo.
+
+Para que a corrente acelere nas descidas e perca velocidade aos poucos em
+trechos planos, defina `region.settings.current_decay_m` no planeta ou
+`hydrography.current_decay_m` no Terrain Workshop. Com o valor 9, após
+9 metros de trecho plano com vazão constante, resta cerca de 37% da energia
+extra que veio de montante. Um valor maior prolonga esse efeito. Omitir o
+campo mantém o cálculo baseado apenas na vazão e na seção do leito.
+
 [Contrato completo e limites técnicos](terrain-creator-guide.md).
 
 A receita `.ignis-landscape` guarda a autoria. A cena guarda o resultado gerado.

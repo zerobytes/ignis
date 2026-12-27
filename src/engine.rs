@@ -2135,6 +2135,7 @@ impl Engine {
         frame.meshes.plant_wind = None;
         frame.meshes.weather_sky = None;
         frame.meshes.water_film = None;
+        frame.meshes.perennial.clear();
         frame.meshes.contact = None;
         frame.suppress_diagnostic_grid = self.planet_active() || self.scene.earthwork.sites.iter().any(|s| s.landscape.is_some());
         if let Some(view) = self.planet_view.as_ref().filter(|v| v.render_ready()) {
@@ -2281,7 +2282,7 @@ impl Engine {
             frame.meshes.weather_sky = Some(lighting.effective.sky);
         }
         if let Some(world) = &self.simulation.planet {
-            world.draw_surface_water(&mut frame.earthwork);
+            world.draw_surface_water(&mut frame.earthwork, &mut frame.meshes.perennial);
             frame.meshes.water_film = world.water_frame(self.simulation.tick, lighting.effective.snow);
             frame.meshes.planet_grass = world
                 .grass

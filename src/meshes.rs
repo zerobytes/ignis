@@ -1685,6 +1685,7 @@ pub struct Frame {
     /// Explicit finite planetary presentation; zero/absent retains legacy coverage.
     pub(crate) horizon_distance: Option<f32>,
     pub(crate) water_film: Option<Arc<crate::planet::wet::Gpu>>,
+    pub(crate) perennial: Vec<crate::planet::hydrography::Draw>,
     pub(crate) weather_sky: Option<[f32; 3]>,
     pub(crate) planet_grass: Option<crate::planet::grass::Frame>,
     /// The world wind this frame samples into the shared GPU grid.
@@ -2194,6 +2195,7 @@ impl Frame {
         self.horizon_distance = None;
         self.weather_sky = None;
         self.water_film = None;
+        self.perennial.clear();
         self.planet_grass = None;
         self.plant_wind = None;
         self.contact = None;
@@ -3043,6 +3045,7 @@ impl Frame {
         self.horizon_distance=input.horizon_distance;
         self.weather_sky = input.weather_sky;
         self.water_film.clone_from(&input.water_film);
+        self.perennial.clone_from(&input.perennial);
     }
     pub(crate) fn set_botanical_instances(&mut self,document:&Document,templates:&[crate::distant::selection::Draw],input:&Frame)->Result<()> {
         self.follow_frame(input);

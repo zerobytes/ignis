@@ -16,6 +16,9 @@ pub struct Settings {
     pub incision_m: f64,
     pub min_lake_area_m2: f64,
     pub min_lake_depth_m: f64,
+    /// E-folding distance of excess kinetic energy. None keeps discharge-only flow.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_decay_m: Option<f64>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -26,11 +29,20 @@ impl Default for Settings {
             incision_m: 1.2,
             min_lake_area_m2: 500.,
             min_lake_depth_m: 0.25,
+            current_decay_m: None,
         }
     }
 }
 impl Settings {
     pub(crate) fn validate(self, step: f64) -> Result<()> {
+        if self
+            .current_decay_m
+            .is_some_and(|x| !(0.1..=1000.).contains(&x))
+        {
+            return Err(invalid(
+                "current_decay_m must be between 0.1 and 1000 metres",
+            ));
+        }
         if !(1.0..=1e14).contains(&self.spring_area_m2)
             || !(0.001..=500.).contains(&self.recharge_mm_day)
             || !(0.1..=2000.).contains(&self.bankfull_width_m)
@@ -64,6 +76,7 @@ pub(super) fn generate(
     step: f64,
     s: Settings,
     origin: [f64; 2],
+    gravity: f64,
     d: &mut Drainage,
 ) -> Result<Network> {
     s.validate(step)?;
@@ -165,6 +178,30 @@ pub(super) fn generate(
         }
         p + ((point(upstream[i]) + point(d.parent[i])) * 0.5 - p).clamp_length_max(0.38 * step)
     };
+    // Solve d(v²)/ds = 2g slope - (v² - v_base²)/L analytically.
+    // Store discharge-weighted excess energy at each receiving node. A lake
+    // absorbs the inflow and its outlet starts again at base speed.
+    let mut energy = Vec::new();
+    let mut peak_speed = 0f64;
+    let mut carried_reaches = 0usize;
+    if let Some(decay) = s.current_decay_m {
+        energy.resize(n, 0f64);
+        for &i in d.order.iter().rev() {
+            let p = d.parent[i];
+            if i == p || d.area[i] < s.spring_area_m2 || water[i].depth_m > 0. {
+                continue;
+            }
+            let distance = centre(i).distance(centre(p)).max(1e-6);
+            let fall = (d.filled[i] - d.filled[p]).max(0.);
+            let loss = -(-distance / decay).exp_m1();
+            let inherited = energy[i] / d.area[i];
+            let gained = 2. * gravity * fall * decay / distance * loss;
+            let exit = ((1. - loss) * inherited + gained).min(25.);
+            energy[p] += exit * d.area[i];
+            energy[i] = exit;
+            carried_reaches += usize::from(inherited > 0. && fall == 0.);
+        }
+    }
     let mut springs = Vec::new();
     let mut confluences = 0;
     let mut length = 0.;
@@ -196,7 +233,12 @@ pub(super) fn generate(
         let scale = (d.area[i] / s.spring_area_m2).powf(0.24).min(2.5);
         let r = (s.bankfull_width_m * 0.5 * scale).max(step * 0.8);
         let depth = s.incision_m * (0.55 + 0.18 * scale);
-        let speed = (q / (r * depth)).min(5.);
+        let base = q / (r * depth);
+        let speed = energy
+            .get(i)
+            .map_or(base, |v2| (base * base + v2).sqrt())
+            .min(5.);
+        peak_speed = peak_speed.max(speed);
         let pad = (r / step).ceil() as usize + 1;
         work += (2 * pad + 1).pow(2);
         if work > 32_000_000 {
@@ -251,6 +293,8 @@ pub(super) fn generate(
     let volume = water.iter().map(|v| v.depth_m).sum::<f64>() * step * step;
     let report = json!({
         "spring_count":spring_count,"springs":springs,"confluences":confluences,
+        "current_decay_m":s.current_decay_m,"peak_channel_speed_m_s":peak_speed,
+        "flat_reaches_with_inherited_current":carried_reaches,
         "channel_length_m":length,"peak_discharge_m3_s":peak_q,"lake_count":lake_count,
         "lakes":lakes,"storage_m3":volume,"sample_m":step,"outlets":"regional_boundary"
     });

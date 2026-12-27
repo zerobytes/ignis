@@ -1365,7 +1365,13 @@ fn water_band(p:vec2<f32>,w:vec2<f32>,axis:vec2<f32>,scale:f32,cycles:f32,seed:u
 }
 fn current_ripples(p:vec2<f32>,flow:vec2<f32>,detail:f32)->vec2<f32>{
     let q=p+vec2<f32>(0.051,-0.044)*detail;
-    let a=water_noise(q*2.7-vec2<f32>(globals.film_water.y*64./60.,0.),7003u).xy;
+    // Cross-fade two short advected samples. Spatially varying currents
+    // would stretch one continuously translated field without bound.
+    let phase=fract(globals.film_water.y);
+    let other=fract(phase+0.5);
+    let a=mix(water_noise((q-flow*(phase-0.5))*2.7,7003u).xy,
+              water_noise((q-flow*(other-0.5))*2.7,7003u).xy,
+              smoothstep(0.,0.5,abs(phase-0.5)));
     return a*length(flow)+flow*dot(a,flow)/max(0.001,length(flow));
 }
 fn wind_waves(p:vec2<f32>,world:vec3<f32>,foot:f32)->vec3<f32>{

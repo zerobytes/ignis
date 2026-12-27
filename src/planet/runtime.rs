@@ -136,7 +136,7 @@ pub fn ground_pose(config: &Config, pose: Pose, offset: [f64; 2]) -> Result<Pose
 }
 
 struct Resource {
-    water: Vec<super::hydrography::Point>,
+    water: Vec<super::hydrography::Batch>,
     anchor: Anchor,
     asset: Asset,
     shape: Option<SharedShape>,
@@ -620,7 +620,7 @@ impl World {
             normals: Arc::new(normals),
         })
     }
-    pub(super) fn draw_hydrography(&self, patch: Option<&super::wet::Patch>, out: &mut Vec<crate::render_earthwork::Chunk>) {
+    pub(super) fn draw_hydrography(&self, patch: Option<&super::wet::Patch>, out: &mut Vec<super::hydrography::Draw>) {
         if self.sampler.hydro.is_some() {
             super::hydrography::draw(self.cache.values().map(|r| (r.anchor, r.water.as_slice())), self.anchor, patch, out);
         }
@@ -849,7 +849,8 @@ impl World {
         serde_json::json!({"active":true,"session_only":true,"pose":self.actor_pose,"position":position,"actor":self.config.actor,
             "diameter_meters":self.config.document.diameter_meters,"source_id":self.config.document.id,"source_revision":self.config.document.revision,
             "hydrography":self.sampler.hydrography(),"perennial_water":self.sampler.hydro.as_ref().map(|m|m.water(unit, self.sampler.height(unit))),
-            "water_triangles":self.cache.values().map(|r|r.water.len()/3).sum::<usize>(),
+            "water_triangles":self.cache.values().flat_map(|r| &r.water).map(|b|b.triangles()).sum::<usize>(),
+            "terrain_vertices":self.cache.values().map(|r|r.asset.geometry.positions.len()).sum::<usize>(),
             "visual_radius_meters":self.visual_radius,"visual_tiles":self.visual.len(),"physical_tiles":self.physical.len(),
             "habitat":self.environment.as_ref().and_then(|e|e.habitat.as_ref().map(|h|h.inspect(unit,&e.config))),
             "environment":self.environment.as_ref().map(|e|&e.config),"landmark_grounding":self.environment.as_ref().map(|e|e.grounding()),"populations":self.environment.as_ref().map(|e|e.populations()),"horizon":self.horizon,"coverage_mode":if self.horizon.is_some(){"finite_horizon"}else{"atmospheric_omission"},

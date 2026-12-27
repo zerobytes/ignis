@@ -223,11 +223,11 @@ impl World {
             .map(std::sync::Arc::new)
     }
 
-    pub(crate) fn draw_surface_water(&self, out: &mut Vec<crate::render_earthwork::Chunk>) {
+    pub(crate) fn draw_surface_water(&self, out: &mut Vec<crate::render_earthwork::Chunk>, perennial: &mut Vec<super::hydrography::Draw>) {
         let patch = self.precipitation.as_ref()
             .filter(|state| state.settings.event.surfaces.enabled)
             .and_then(|state| state.patch.as_deref());
-        self.draw_hydrography(patch, out);
+        self.draw_hydrography(patch, perennial);
         if let Some(state) = &self.precipitation
             && state.settings.event.surfaces.enabled
             && let Some(patch) = &state.patch

@@ -134,6 +134,8 @@ pub(crate) struct Field {
     depth: Vec<f32>,
     fringe: Vec<f32>,
     scratch: Vec<f32>,
+    drift: Vec<Vec2>,
+    max_drift: f32,
     peak: f32,
     step_us: f64,
 }
@@ -186,12 +188,63 @@ impl Field {
         }
     }
 
-    pub(crate) fn step(&mut self, grid: &Grid, base_depth: &[f32], body: Option<(Vec3, f32)>, s: Waves, dt: f32) {
+    // Backtrace the short-wave displacement and its time derivative together.
+    // A substep can move at most one cell per axis. Block dry donors and
+    // corner shortcuts as in the wave stencil. This transports no water mass.
+    fn advect(&mut self, dt: f32) {
+        if self.max_drift <= 0.0001 {
+            return;
+        }
+        let n = self.side;
+        let passes = (self.max_drift * dt / self.dx).ceil().max(1.) as usize;
+        let scale = dt / (passes as f32 * self.dx);
+        for _ in 0..passes {
+            for field in [&mut self.height, &mut self.velocity] {
+                for i in n..n * (n - 1) {
+                    if self.depth[i] == 0. {
+                        self.scratch[i] = 0.;
+                        continue;
+                    }
+                    let d = self.drift[i] * scale;
+                    let x = if d.x > 0. { i - 1 } else { i + 1 };
+                    let z = if d.y > 0. { i - n } else { i + n };
+                    let diagonal = x + z - i;
+                    let donor = |j| {
+                        if self.depth[j] > 0. {
+                            field[j]
+                        } else {
+                            field[i]
+                        }
+                    };
+                    let corner = if self.depth[x] == 0. && self.depth[z] == 0. {
+                        field[i]
+                    } else {
+                        donor(diagonal)
+                    };
+                    let mix = |a: f32, b: f32| a + d.x.abs() * (b - a);
+                    let row = mix(field[i], donor(x));
+                    self.scratch[i] = row + d.y.abs() * (mix(donor(z), corner) - row);
+                }
+                field[n..n * (n - 1)].copy_from_slice(&self.scratch[n..n * (n - 1)]);
+            }
+        }
+    }
+
+    pub(crate) fn step(
+        &mut self,
+        level: &super::regional::Level,
+        body: Option<(Vec3, f32)>,
+        s: Waves,
+        dt: f32,
+    ) {
+        let grid = &level.grid;
+        let base_depth = &level.base_depth;
         self.configure(s);
         if self.side == 0 || s.contact == 0. {
             return;
         }
         self.step_us = 0.;
+        self.max_drift = 0.;
         let current = body.map(|(feet, r)| contact(grid, base_depth, feet, r));
         let old = std::mem::replace(&mut self.previous, current);
         let Some(c) = current.or(old).or_else(|| {
@@ -227,16 +280,14 @@ impl Field {
         // a moving square or cut through a wake as the window translates.
         let inv_radius_sq = (dx * (n as f32 * 0.5 - 1.)).powi(2).recip();
         let mut max_depth = 0.0_f32;
+        self.drift.resize(n * n, Vec2::ZERO);
         for z in 0..n {
             for x in 0..n {
                 let i = z * n + x;
                 let p = self.origin + Vec2::new(x as f32, z as f32) * dx;
                 let r2 = p.distance_squared(c.point) * inv_radius_sq;
-                let d = if r2 >= 1. {
-                    0.
-                } else {
-                    grid.column_at(p.x, p.y).map_or(0., |j| grid.water.depth[j] + base_depth[j])
-                };
+                let column = (r2 < 1.).then(|| grid.column_at(p.x, p.y)).flatten();
+                let d = column.map_or(0., |j| grid.water.depth[j] + base_depth[j]);
                 if d <= WET || x == 0 || z == 0 || x + 1 == n || z + 1 == n {
                     self.depth[i] = 0.;
                     self.velocity[i] = 0.;
@@ -246,6 +297,10 @@ impl Field {
                 let t = ((r2 - 0.42) / 0.58).clamp(0., 1.);
                 self.fringe[i] = t * t * (3. - 2. * t);
                 self.depth[i] = d.min(0.6);
+                let j = column.expect("wet sample has a water column");
+                let drift = (level.base_velocity[j] + level.velocity(j)).clamp_length_max(5.);
+                self.drift[i] = drift;
+                self.max_drift = self.max_drift.max(drift.abs().max_element());
                 max_depth = max_depth.max(self.depth[i]);
                 if moving {
                     // A translating source leaves a trough behind it. A
@@ -254,6 +309,7 @@ impl Field {
                 }
             }
         }
+        self.advect(dt);
         // Nine-point Laplacian with axial:diagonal weights 4:1. Use the
         // same depth on both ends of each link. Dry walls block transport.
         let steps = (dt * (9.81 * max_depth).sqrt() / (dx * 0.55))

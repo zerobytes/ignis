@@ -125,6 +125,7 @@ pub(super) fn compile_prepared(
     };
     let hydro = sampler.hydro.as_ref().filter(|_| faces == 1 && basis.is_some());
     let mut units = Vec::new();
+    let mut depths = Vec::new();
     let mut positions = Vec::with_capacity(count);
     let mut triangles = Vec::with_capacity(faces * 2 * usize::from(n).pow(2));
     let mut welded = BTreeMap::new();
@@ -132,7 +133,7 @@ pub(super) fn compile_prepared(
     let mut min_height = f64::INFINITY;
     let mut max_height = f64::NEG_INFINITY;
     let mut max_error = 0f64;
-    let mut project = |d| -> Result<[f32; 3]> {
+    let mut project = |d| -> Result<([f32; 3], f64)> {
         let h = sampler.height(d);
         min_height = min_height.min(h);
         max_height = max_height.max(h);
@@ -151,7 +152,7 @@ pub(super) fn compile_prepared(
                 "Planet local projection exceeds1mm f32 error; use a closer local surface frame",
             ));
         }
-        Ok(pf)
+        Ok((pf, h))
     };
     let all = [
         Face::PositiveX,
@@ -177,8 +178,11 @@ pub(super) fn compile_prepared(
                     i
                 } else {
                     let d = DVec3::new(key[0] as f64, key[1] as f64, key[2] as f64).normalize();
-                    let pf = project(d)?;
-                    if hydro.is_some() { units.push(d); }
+                    let (pf, h) = project(d)?;
+                    if let Some(map) = hydro {
+                        units.push(d);
+                        depths.push(map.water(d, h).depth_m);
+                    }
                     let i = positions.len() as u32;
                     positions.push(pf);
                     welded.insert(key, i);
@@ -199,9 +203,10 @@ pub(super) fn compile_prepared(
         }
     }
     if let Some(map) = hydro {
-        hydrography::refine(map, units, &mut triangles, |d| {
-            positions.push(project(d)?);
-            Ok(())
+        hydrography::refine(map, units, depths, &mut triangles, |d| {
+            let (pf, h) = project(d)?;
+            positions.push(pf);
+            Ok(map.water(d, h).depth_m)
         })?;
         document.orbit_tile_budget(positions.len())?;
     }

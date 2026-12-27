@@ -19,9 +19,9 @@ pub(crate) fn drainage_potential(heights: &[f64], width: usize, step: f64) -> (V
     let drain = erosion::drainage(heights, width, step);
     (drain.area, drain.filled)
 }
-pub(crate) fn watershed(h: &mut [f64], w: usize, step: f64, settings: hydrography::Settings, origin: [f64; 2]) -> Result<hydrography::Network> {
+pub(crate) fn watershed(h: &mut [f64], w: usize, step: f64, settings: hydrography::Settings, origin: [f64; 2], gravity: f64) -> Result<hydrography::Network> {
     let mut drain = erosion::drainage(h, w, step);
-    hydrography::generate(h, w, step, settings, origin, &mut drain)
+    hydrography::generate(h, w, step, settings, origin, gravity, &mut drain)
 }
 pub use materials::{Climate, Layer, MaterialSet, Window};
 pub use volume::{RockSurface, TileWindow};
@@ -279,7 +279,7 @@ impl Recipe {
         };
         let mut drain = erosion::drainage(&heights, width, step);
         let network = self.hydrography.map(|s| {
-            hydrography::generate(&mut heights, width, step, s, [0.; 2], &mut drain)
+            hydrography::generate(&mut heights, width, step, s, [0.; 2], 9.81, &mut drain)
         }).transpose()?;
         let gradients = (0..heights.len())
             .map(|i| {
