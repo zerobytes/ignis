@@ -19,6 +19,12 @@ pub struct Settings {
     /// E-folding distance of excess kinetic energy. None keeps discharge-only flow.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current_decay_m: Option<f64>,
+    /// Lateral bend amplitude in local bankfull widths.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meander: Option<f64>,
+    /// Only publish perennial reaches that have a receiving lake in this chart.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lake_bound: Option<bool>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -30,11 +36,16 @@ impl Default for Settings {
             min_lake_area_m2: 500.,
             min_lake_depth_m: 0.25,
             current_decay_m: None,
+            meander: None,
+            lake_bound: None,
         }
     }
 }
 impl Settings {
     pub(crate) fn validate(self, step: f64) -> Result<()> {
+        if self.meander.is_some_and(|x| !(0.0..=2.).contains(&x)) {
+            return Err(invalid("meander must be in 0..2 bankfull widths"));
+        }
         if self
             .current_decay_m
             .is_some_and(|x| !(0.1..=1000.).contains(&x))
@@ -102,12 +113,10 @@ pub(super) fn generate(
         d.basin[i] = d.basin[p];
         d.distance[i] = d.distance[p] + point(i).distance(point(p));
     }
-    let mut incoming = vec![0u8; n];
     for &i in d.order.iter().rev() {
         let p = d.parent[i];
         if p != i {
             d.area[p] += d.area[i];
-            incoming[p] += u8::from(d.area[i] >= s.spring_area_m2);
         }
     }
     let mut water = vec![Water::default(); n];
@@ -162,16 +171,104 @@ pub(super) fn generate(
                "spill_xz_m":point(p).to_array(), "level_m":level, "max_depth_m":level-h[k]})
         })
         .collect();
-    // Bend the centreline toward the dominant upstream branch, keeping
-    // the displacement below half a cell so a reach stays in its valley.
+    // Work back from receivers. A lake accepts all inflows. Its spillway
+    // can itself feed a second lake. Keep the catchment area of every cell
+    // even when a boundary-draining reach is excluded from publication.
+    let closed = s.lake_bound.unwrap_or(false);
+    let mut destination = vec![usize::MAX; n];
+    let mut incoming = vec![0u8; n];
+    let mut excluded = 0usize;
+    for &i in &d.order {
+        let p = d.parent[i];
+        if water[i].depth_m > 0. {
+            destination[i] = i;
+        } else if i != p {
+            destination[i] = destination[p];
+        }
+        if i != p && d.area[i] >= s.spring_area_m2 {
+            if closed && destination[i] == usize::MAX {
+                excluded += 1;
+            } else {
+                incoming[p] += 1;
+            }
+        }
+    }
+    let active =
+        |i: usize| d.area[i] >= s.spring_area_m2 && (!closed || destination[i] != usize::MAX);
     let mut upstream = (0..n).collect::<Vec<_>>();
     for &i in &d.order {
         let p = d.parent[i];
-        if d.area[i] >= s.spring_area_m2 && (upstream[p] == p || d.area[upstream[p]] < d.area[i]) {
+        if active(i) && (upstream[p] == p || d.area[upstream[p]] < d.area[i]) {
             upstream[p] = i;
         }
     }
+    let scale_at = |i: usize| (d.area[i] / s.spring_area_m2).powf(0.24).min(2.5);
+    let amplitude = s.meander.unwrap_or(0.);
+    let mut bends = Vec::new();
+    if amplitude > 0. {
+        // One shared point per node, including junctions. Integrate phase
+        // along the channel, so widening downstream changes wavelength
+        // continuously. Smooth over the dominant valley path on both sides.
+        let mut phase = vec![0.; n];
+        bends = (0..n).map(point).collect();
+        for &i in &d.order {
+            let p = d.parent[i];
+            if !active(i) || i == p || water[i].depth_m > 0. {
+                continue;
+            }
+            let width = (s.bankfull_width_m * scale_at(i)).max(2. * step);
+            let wavelength = 12. * width;
+            phase[i] = phase[p] + std::f64::consts::TAU * point(i).distance(point(p)) / wavelength;
+            let mut a = i;
+            let mut b = i;
+            let mut mean = point(i);
+            let mut weight = 1.;
+            let count = (2. * width / step).ceil().min(12.) as usize;
+            for j in 1..=count {
+                if water[upstream[a]].depth_m == 0. {
+                    a = upstream[a];
+                }
+                if water[b].depth_m == 0. {
+                    b = d.parent[b];
+                }
+                let t = 1. - j as f64 / (count + 1) as f64;
+                mean += (point(a) + point(b)) * t;
+                weight += 2. * t;
+            }
+            let tangent = (point(b) - point(a)).normalize_or_zero();
+            let normal = DVec2::new(-tangent.y, tangent.x);
+            let angle = phase[i] + (0.39 * phase[i]).sin() * 0.65;
+            let bank = (mean / weight - point(i)).dot(normal);
+            let lateral =
+                bank + amplitude * width * (0.78 * angle.cos() + 0.22 * (angle * 1.73).cos());
+            // Confine bends where valley walls rise quickly. Pin lake and
+            // spring connections, and never move a node out of the chart.
+            let grade = (d.filled[a] - d.filled[b]).abs() / point(a).distance(point(b)).max(step);
+            let taper =
+                point(a).distance(point(i)).min(point(b).distance(point(i))) / (1.6 * width);
+            let edge = (i % w).min(w - 1 - i % w).min(i / w).min(rows - 1 - i / w) as f64 * step;
+            let limit = (1.6 * width).min(4. * step).min(edge);
+            let bend = lateral * taper.min(1.) / (1. + grade * 6.);
+            bends[i] += normal * bend.clamp(-limit, limit);
+        }
+        // Relax the D8 staircase and rapid changes in valley orientation.
+        // Jacobi updates preserve junctions regardless of traversal order.
+        let mut next = bends.clone();
+        for _ in 0..8 {
+            for &i in &d.order {
+                let p = d.parent[i];
+                if !active(i) || upstream[i] == i || i == p || water[i].depth_m > 0. {
+                    continue;
+                }
+                next[i] = bends[i] * 0.5 + (bends[upstream[i]] + bends[p]) * 0.25;
+            }
+            std::mem::swap(&mut bends, &mut next);
+        }
+    }
     let centre = |i: usize| {
+        if !bends.is_empty() {
+            return bends[i];
+        }
         let p = point(i);
         if upstream[i] == i || d.parent[i] == i || d.filled[i] > h[i] {
             return p;
@@ -188,7 +285,7 @@ pub(super) fn generate(
         energy.resize(n, 0f64);
         for &i in d.order.iter().rev() {
             let p = d.parent[i];
-            if i == p || d.area[i] < s.spring_area_m2 || water[i].depth_m > 0. {
+            if i == p || !active(i) || water[i].depth_m > 0. {
                 continue;
             }
             let distance = centre(i).distance(centre(p)).max(1e-6);
@@ -209,11 +306,28 @@ pub(super) fn generate(
     let mut cut = vec![0f64; n];
     let mut peak_q = 0f64;
     let mut spring_count = 0;
+    // A new spring opens gradually. Keep lake outlets and the main stem
+    // through each confluence at their established section.
+    let mut opening = Vec::new();
+    if closed {
+        opening.resize(n, 1.);
+        for &i in d.order.iter().rev() {
+            if !active(i) || destination[i] == i || incoming[i] > 1 {
+                continue;
+            }
+            let a = upstream[i];
+            opening[i] = if a == i {
+                0.
+            } else {
+                (opening[a] + centre(a).distance(centre(i)) / (3. * s.bankfull_width_m)).min(1.)
+            };
+        }
+    }
     // Carve a continuous cross-section around each reach, taking the deepest
     // cut at junctions instead of summing overlapping incisions.
     for &i in &d.order {
         let p = d.parent[i];
-        if d.area[i] < s.spring_area_m2 || i == p || water[i].depth_m > 0. && d.filled[i] > h[i] {
+        if !active(i) || i == p || destination[i] == i {
             continue;
         }
         let q = d.area[i] * s.recharge_mm_day / 86_400_000.;
@@ -221,7 +335,8 @@ pub(super) fn generate(
         if incoming[i] == 0 {
             spring_count += 1;
             if springs.len() < 32 {
-                springs.push(json!({"xz_m":point(i).to_array(),"head_m":d.filled[i],"discharge_m3_s":q,"outlet_xz_m":point(d.basin[i]).to_array()}));
+                let outlet = if closed { destination[i] } else { d.basin[i] };
+                springs.push(json!({"xz_m":centre(i).to_array(),"head_m":d.filled[i],"discharge_m3_s":q,"outlet_xz_m":point(outlet).to_array()}));
             }
         }
         if incoming[i] > 1 {
@@ -229,9 +344,12 @@ pub(super) fn generate(
         }
         let a = centre(i);
         let ab = centre(p) - a;
+        if ab.length_squared() < 1e-12 {
+            continue;
+        }
         length += ab.length();
-        let scale = (d.area[i] / s.spring_area_m2).powf(0.24).min(2.5);
-        let r = (s.bankfull_width_m * 0.5 * scale).max(step * 0.8);
+        let scale = scale_at(i);
+        let r = (s.bankfull_width_m * 0.5 * scale).max(step * if closed { 1.35 } else { 0.8 });
         let depth = s.incision_m * (0.55 + 0.18 * scale);
         let base = q / (r * depth);
         let speed = energy
@@ -239,7 +357,15 @@ pub(super) fn generate(
             .map_or(base, |v2| (base * base + v2).sqrt())
             .min(5.);
         peak_speed = peak_speed.max(speed);
-        let pad = (r / step).ceil() as usize + 1;
+        let reach = (a - point(i))
+            .abs()
+            .max((centre(p) - point(i)).abs())
+            .max_element();
+        let pad = if bends.is_empty() {
+            (r / step).ceil() as usize + 1
+        } else {
+            ((r + reach) / step).ceil() as usize
+        };
         work += (2 * pad + 1).pow(2);
         if work > 32_000_000 {
             return Err(invalid(
@@ -251,15 +377,21 @@ pub(super) fn generate(
                 let j = z * w + x;
                 let delta = point(j) - a;
                 let t = (delta.dot(ab) / ab.length_squared()).clamp(0., 1.);
-                let profile = 1. - (delta - ab * t).length_squared() / (r * r);
+                let growth = if closed {
+                    opening[i] + t * (opening[p] - opening[i])
+                } else {
+                    1.
+                };
+                let radius = r * (0.68 + 0.32 * growth);
+                let profile = 1. - (delta - ab * t).length_squared() / (radius * radius);
                 if profile <= 0. {
                     continue;
                 }
                 let edge = x.min(z).min(w - 1 - x).min(rows - 1 - z) as f64;
-                let section = profile * profile * (edge / 3.).min(1.);
+                let section = profile * profile * (edge / 3.).min(1.) * (0.25 + 0.75 * growth);
                 // Continue the bed through the shallow lip of an inlet or
                 // spillway without changing the lake's horizontal surface.
-                if h[j] < d.filled[j] && water[j].depth_m > 0. {
+                if destination[j] == j {
                     if d.filled[j] == d.filled[p] || d.filled[j] == d.filled[i] {
                         let lake_depth = d.filled[j] - h[j];
                         cut[j] = cut[j].max(depth * section - lake_depth);
@@ -271,7 +403,13 @@ pub(super) fn generate(
                 let incision = ((h[j] - head) + depth * section)
                     .min(s.incision_m)
                     .min(s.incision_m * section * 2.);
-                let wet = incision - (h[j] - head);
+                let mut wet = incision - (h[j] - head);
+                if closed {
+                    // A lateral sample above the projected head used to erase
+                    // an entire reach on steep slopes. Retain a wetted core
+                    // within the excavation budget, tapering to zero at banks.
+                    wet = wet.max(0.48 * depth * section);
+                }
                 if wet <= 0.
                     || wet < water[j].depth_m
                     || (wet == water[j].depth_m && q <= water[j].discharge_m3_s)
@@ -296,7 +434,9 @@ pub(super) fn generate(
         "current_decay_m":s.current_decay_m,"peak_channel_speed_m_s":peak_speed,
         "flat_reaches_with_inherited_current":carried_reaches,
         "channel_length_m":length,"peak_discharge_m3_s":peak_q,"lake_count":lake_count,
-        "lakes":lakes,"storage_m3":volume,"sample_m":step,"outlets":"regional_boundary"
+        "lakes":lakes,"storage_m3":volume,"sample_m":step,"meander":amplitude,
+        "excluded_boundary_reaches":excluded,
+        "outlets":if closed {"receiving_lakes"} else {"regional_boundary"}
     });
     Ok(Network { water, report })
 }

@@ -16,6 +16,19 @@ trechos planos, defina `region.settings.current_decay_m` no planeta ou
 extra que veio de montante. Um valor maior prolonga esse efeito. Omitir o
 campo mantém o cálculo baseado apenas na vazão e na seção do leito.
 
+Para curvar o curso, experimente `meander` em 0,85. O valor aceita de 0 a 2
+larguras locais do canal. A inclinação e a proximidade das nascentes e dos
+lagos limitam a curva. Para que todo curso permanente publicado chegue
+a um lago, ative `lake_bound`. Esses dois campos ficam em `region.settings`
+no planeta e em `hydrography` no Terrain Workshop.
+
+Inclua a bacia receptora na região. Com `lake_bound` ativo, os trechos
+que só desaguariam fora da região ficam sem leito permanente.
+O relatório mostra a quantidade desses segmentos em `excluded_boundary_reaches`.
+Sem lagos elegíveis, essa opção deixa a região sem rios permanentes.
+Na barra, X e Z correspondem ao mapa da bacia e Y é a altitude do centro
+do jogador. O MCP apresenta os mesmos valores em `chart_xyz_m`.
+
 [Contrato completo e limites técnicos](terrain-creator-guide.md).
 
 A receita `.ignis-landscape` guarda a autoria. A cena guarda o resultado gerado.

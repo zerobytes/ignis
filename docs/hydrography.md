@@ -29,6 +29,8 @@ origin, with forward along negative Z. This example spans 2048 m on each axis.
       "spring_area_m2": 100000,
       "recharge_mm_day": 2,
       "current_decay_m": 9,
+      "meander": 0.85,
+      "lake_bound": true,
       "bankfull_width_m": 12,
       "incision_m": 1.2,
       "min_lake_area_m2": 500,
@@ -50,6 +52,8 @@ planet player provides the permanent water surface and Earthwork integration.
 | `spring_area_m2` | Minimum upstream area for a perennial channel. Increasing this leaves fewer headwaters. |
 | `recharge_mm_day` | Effective steady recharge over the contributing area. This controls the estimated discharge and current speed independently of the active rain event. |
 | `current_decay_m` | Optional distance in metres (0.1–1000) over which excess kinetic energy falls to 37% on a flat reach with constant discharge. Omit for discharge-only currents. |
+| `meander` | Lateral displacement in local channel widths, from 0 to 2. Omit or use zero for the original short corner smoothing. |
+| `lake_bound` | Set to true to publish only perennial channels draining into lakes inside the chart. Defaults to false for open regional boundaries. |
 | `bankfull_width_m` | Reference channel width at a spring. Width grows downstream up to 2.5 times this value. A minimum raster footprint keeps diagonal reaches connected. |
 | `incision_m` | Maximum vertical excavation, including at confluences. |
 | `min_lake_area_m2`, `min_lake_depth_m` | Keep depressions meeting both thresholds at their natural spill elevation. |
@@ -62,6 +66,39 @@ tributary and cuts a tapered cross-section. Adjacent reaches share the bed at
 junctions. Channel dimensions are artistic controls. The springs approximate
 long-term baseflow and the lakes start full. There is no evolving aquifer,
 seasonal depletion or time-dependent river routing at regional scale.
+
+## Bends and destinations
+
+The drainage graph uses [Priority-Flood](https://arxiv.org/abs/1511.04463).
+With `lake_bound`, the generator walks from receivers towards sources and
+records the first qualifying lake for each upstream cell. A spillway can
+feed another lake. Branches can join, and each cell has one downstream
+receiver. A distributary delta would need a separate discharge split.
+Flows reaching the chart edge without a lake still contribute to catchment
+area but get no permanent channel. A chart with no qualifying lakes will
+therefore have no perennial rivers in this mode. Include the receiving
+basin when choosing the chart origin and span.
+
+The inspection report names the outlet policy in `outlets`. It counts
+omitted grid links in `excluded_boundary_reaches`. In lake-bound mode
+`springs[].outlet_xz_m` points at the receiving shore. The lake's
+`spill_xz_m` describes the drainage potential even when its outgoing
+channel falls outside the published network. A wider minimum footprint
+and a minimum wetted core keep the channel connected across diagonal and
+steep sections. New springs gradually open over three reference widths.
+The bed still respects the excavation limit. Water height
+can follow local relief where that limit prevents a level cross-section.
+
+For positive `meander`, the generator accumulates phase by distance along
+the drainage graph. It uses a nominal wavelength of twelve local widths
+with a secondary oscillation, displaces points across the valley, then
+smooths the dominant path through shared junctions. Steeper grades, springs,
+lake mouths and the chart edge limit displacement. Velocity follows the
+new segments. The design draws on [Langbein and Leopold's work on
+meanders](https://pubs.usgs.gov/publication/pp422H) and [measurements of
+curvature and channel width](https://pubs.usgs.gov/publication/70185557).
+The lateral offsets approximate curved channels on an existing heightfield.
+They do not simulate bank migration or fit a particular surveyed river.
 
 ## Downstream current
 
@@ -118,6 +155,11 @@ raster, before local bank reconstruction.
 
 In play, `inspect_planet_runtime` includes the regional summary, the player's
 `perennial_water`, `terrain_vertices` and the number of resident water triangles.
+The window title and `chart_xyz_m` use chart X and Z in metres and the
+player centre's radial altitude for Y. These values survive local origin
+changes. The label describes the perennial column below the actor. **Rio**
+has positive discharge, **Lago** has standing water and **Solo** has no
+perennial surface. Rain can still produce a puddle on **Solo**.
 Before upload the renderer checks groups of water triangles against the
 current camera frustum, including any local rain rise. Rust callers can
 use `Engine::planet_hydrography`, `planet::Sampler::sample` and

@@ -135,6 +135,12 @@ pub(super) fn show(
                 hint(ui, format!("{:.2} km de cursos · grade de {:.1} m",
                     r["channel_length_m"].as_f64().unwrap_or_default() / 1000.,
                     r["sample_m"].as_f64().unwrap_or_default()));
+                if r["outlets"] == "receiving_lakes" {
+                    hint(ui, "Somente cursos que chegam a lagos da região");
+                }
+                if let Some(bend) = r["meander"].as_f64().filter(|x| *x > 0.) {
+                    hint(ui, format!("Meandros · amplitude de referência {bend:.2} × largura do canal"));
+                }
                 if let Some(target) = r["bank_target_m"].as_f64() {
                     hint(ui, format!("Espaçamento alvo nas margens · {target:.2} m"));
                 }

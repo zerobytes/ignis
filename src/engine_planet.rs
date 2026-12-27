@@ -3,6 +3,32 @@ impl Engine {
     pub fn planet_active(&self) -> bool {
         self.simulation.planet.is_some()
     }
+    pub(crate) fn player_location_label(&self) -> String {
+        let ([x, y, z], kind) = if let Some(world) = &self.simulation.planet {
+            if let Some(xyz) = world.chart_xyz_m() {
+                let water = world.perennial_water().unwrap_or_default();
+                let kind = if water.depth_m <= 0.001 {
+                    "Solo"
+                } else if water.discharge_m3_s > 0. {
+                    "Rio"
+                } else {
+                    "Lago"
+                };
+                (xyz, kind)
+            } else {
+                let p = glam::DVec3::from(world.actor_pose.direction)
+                    * (world.config.document.radius() + world.actor_pose.altitude_meters);
+                (p.to_array(), "Planeta")
+            }
+        } else if let Some(position) = self.player_view_config()
+            .and_then(|v| self.simulation.position(&v.actor))
+        {
+            (position.map(f64::from), "Jogador")
+        } else {
+            return String::new();
+        };
+        format!(" | {kind} · X {x:.1} Y {y:.1} Z {z:.1} m")
+    }
     pub(crate) fn set_plant_contact(
         &mut self,
         settings: crate::planet::contact::Settings,

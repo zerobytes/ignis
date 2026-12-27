@@ -832,6 +832,22 @@ impl World {
             .as_vec3()
             .to_array()
     }
+    /// Fixed watershed coordinates, independent of the moving physics anchor.
+    pub fn chart_xyz_m(&self) -> Option<[f64; 3]> {
+        let map = self.sampler.hydro.as_ref()?;
+        let unit = DVec3::from(self.actor_pose.direction);
+        let p = map.basis.transpose() * unit;
+        if p.y <= 1e-6 {
+            return None;
+        }
+        let scale = self.config.document.radius() / p.y;
+        Some([p.x * scale, self.actor_pose.altitude_meters, p.z * scale])
+    }
+    pub fn perennial_water(&self) -> Option<crate::terrain_workshop::hydrography::Water> {
+        let map = self.sampler.hydro.as_ref()?;
+        let unit = DVec3::from(self.actor_pose.direction);
+        Some(map.water(unit, self.sampler.height(unit)))
+    }
     pub fn inspect(&self) -> serde_json::Value {
         let unit = DVec3::from(self.actor_pose.direction);
         let position = self
@@ -848,7 +864,8 @@ impl World {
             .map(|mask| mask.iter().map(|word| word.count_ones() as usize).sum::<usize>());
         serde_json::json!({"active":true,"session_only":true,"pose":self.actor_pose,"position":position,"actor":self.config.actor,
             "diameter_meters":self.config.document.diameter_meters,"source_id":self.config.document.id,"source_revision":self.config.document.revision,
-            "hydrography":self.sampler.hydrography(),"perennial_water":self.sampler.hydro.as_ref().map(|m|m.water(unit, self.sampler.height(unit))),
+            "chart_xyz_m":self.chart_xyz_m(),
+            "hydrography":self.sampler.hydrography(),"perennial_water":self.perennial_water(),
             "water_triangles":self.cache.values().flat_map(|r| &r.water).map(|b|b.triangles()).sum::<usize>(),
             "terrain_vertices":self.cache.values().map(|r|r.asset.geometry.positions.len()).sum::<usize>(),
             "visual_radius_meters":self.visual_radius,"visual_tiles":self.visual.len(),"physical_tiles":self.physical.len(),

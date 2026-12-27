@@ -342,7 +342,8 @@ impl App {
                     crate::model::MovementMode::Run => "corrida",
                 };
                 Some(format!(
-                    "Ignis | {metrics}{status} | {mode} | tick {} | selecionado: {}{} | F3 FPS | {help}",
+                    "Ignis | {metrics}{status}{} | {mode} | tick {} | selecionado: {}{} | F3 FPS | {help}",
+                    service.engine.player_location_label(),
                     title_state.1,
                     service.engine.selected_id().unwrap_or("nenhum"),
                     if service.engine.scene.npc_generators.len() == 1 {
