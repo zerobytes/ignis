@@ -31,10 +31,18 @@ fn mapped_channel(v:VertexOut,fp:f32)->SurfaceSample {
                 total+=w;
             }
         }
-        let tone=mix(vec3<f32>(0.65,0.70,0.77),vec3<f32>(1.13,1.01,0.88),p.y);
-        let mineral_field=meadow_wave_noise((q.xz+q.y*vec2<f32>(0.66,-0.53))*1.37);
-        return SurfaceSample(color*vec4<f32>(tone*(0.70+0.62*mineral_field),1.)/total,
-            vec4<f32>(1.,rise/total,1.,1.),vec4<f32>(0.));
+        color/=total;
+        let mottling=meadow_wave_noise((q.xz+q.y*vec2<f32>(0.66,-0.53))*1.37);
+        let weather=stone_weathering(q,p,u32(round(p.x))+317u,fp,mottling);
+        let tone=mix(vec3<f32>(0.69,0.82,0.96),vec3<f32>(1.06,1.01,0.96),p.y);
+        let grey=dot(color.rgb,vec3<f32>(0.2126,0.7152,0.0722));
+        let mineral=mix(color.rgb,vec3<f32>(grey),0.58)*tone;
+        let chips=weather.x;
+        let joint=weather.y;
+        let albedo=mineral*(0.95+0.94*mottling)*(1.+0.88*chips)*(1.-0.72*joint)
+            +vec3<f32>(0.11,0.117,0.12)*smoothstep(0.15,0.54,chips);
+        let height=rise/total+metric.y*(0.055*chips-0.18*joint);
+        return SurfaceSample(vec4<f32>(albedo,color.w),vec4<f32>(1.,height,1.,1.),vec4<f32>(0.));
     }
     let field=meadow_wave_noise(p*0.49);
     let grain=meadow_wave_noise(p*3.25);

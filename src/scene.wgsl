@@ -844,6 +844,21 @@ fn rock_surface_fields(uv:vec2<f32>,footprint:f32,seed:u32,
     return SurfaceSample(vec4<f32>(color,roughness),vec4<f32>(0.0,height,1.0,ao),vec4<f32>(0.0));
 }
 
+fn stone_weathering(p:vec3<f32>,variation:vec2<f32>,seed:u32,fp:f32,large_patch:f32)->vec2<f32> {
+    // Coarser joint planes pass through the mass, including where the
+    // projection changes. Break their continuity along weathered faces.
+    let q=p.xz+vec2<f32>(0.68,-0.85)*p.y;
+    let chips=marble_noise(q,47,seed,fp)-0.5;
+    let chips2=marble_noise(q,88,seed+1u,fp)-0.5;
+    let fault=dot(p,vec3<f32>(0.46,0.79,0.38))+0.31*large_patch+
+        0.043*marble_noise(q*0.25,36,seed,fp*0.25)+0.008*chips;
+    let distance_to_joint=abs(fract(fault*1.55+variation.y)-0.5)/1.55;
+    let joint=(1.-smoothstep(0.001,0.008+fp,distance_to_joint))*
+        smoothstep(0.30,0.64,marble_noise(q*0.25,13,seed+7u,fp*0.25))*meadow_fade(0.044,fp);
+    let chipped=chips*0.92+chips2*0.72;
+    return vec2<f32>(chipped,joint);
+}
+
 // The same Rock2 mineral model as authored meshes. Blend in tile space so
 // steep faces retain their scale, with one seed and weathering tint per mass.
 fn river_stone(p:vec3<f32>,n:vec3<f32>,kind:f32,variation:vec2<f32>,fp:f32)->SurfaceSample {
@@ -886,17 +901,9 @@ fn river_stone(p:vec3<f32>,n:vec3<f32>,kind:f32,variation:vec2<f32>,fp:f32)->Sur
             total+=blend;
         }
         color/=max(total,0.001);
-        // Coarser joint planes pass through the mass, including where the
-        // projection changes. Break their continuity along weathered faces.
-        let q=p.xz+vec2<f32>(0.68,-0.85)*p.y;
-        let chips=marble_noise(q,47,seed,fp)-0.5;
-        let chips2=marble_noise(q,88,seed+1u,fp)-0.5;
-        let fault=dot(p,vec3<f32>(0.46,0.79,0.38))+0.31*large_patch+
-            0.043*marble_noise(q*0.25,36,seed,fp*0.25)+0.008*chips;
-        let distance_to_joint=abs(fract(fault*1.55+variation.y)-0.5)/1.55;
-        let joint=(1.-smoothstep(0.001,0.008+fp,distance_to_joint))*
-            smoothstep(0.30,0.64,marble_noise(q*0.25,13,seed+7u,fp*0.25))*meadow_fade(0.044,fp);
-        let chipped=chips*0.92+chips2*0.72;
+        let weather=stone_weathering(p,variation,seed,fp,large_patch);
+        let chipped=weather.x;
+        let joint=weather.y;
         let mineral=max(vec3<f32>(0.01),color.xyz*1.42-albedo*0.42);
         albedo=mix(albedo,mineral*(1.+chipped)*(1.-0.82*joint),detail);
         relief+=0.19*chipped-0.48*joint;
