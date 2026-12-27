@@ -113,14 +113,13 @@ Set `channel_form` to an object to enable the following controls.
 | Field | Range | Default | Effect |
 | --- | --- | --- | --- |
 | `width_variation` | 0–0.65 | 0.32 | Fractional strength of two overlapping width cycles along the channel. |
-| `soil_depth_m` | 0–1000 | 2 | Thickness of removable soil above the resistant substrate in metres. |
+| `soil_depth_m` | 0–1000 | 2 | Reference thickness of removable soil above the resistant substrate in metres. |
 | `bedrock_erodibility` | 0–1 | 0.08 | Fraction of the remaining cut into rock after soil removal. |
 
 At least one layer must allow excavation. For example, a potential cut of
 3 m with 2 m of soil and a rock factor of 0.08 removes 2.08 m. The water
 depth also accounts for a bank above the waterline. The estimate is a
-generated equilibrium profile. It does not advance geological time,
-transport the excavated volume or assign a new rock texture.
+generated equilibrium profile. The base profile leaves the terrain material intact.
 
 The generator joins nodes with cubic Hermite curves, divides each link into
 three spans and indexes those spans by chart cell. Positive planetary
@@ -139,6 +138,72 @@ The live surface panel and `hydrography.channel_form` report bank widths
 and approximate soil and rock volumes measured on the routing grid.
 Bank widths refer to the designed section including the exposed edges.
 The actual wet width depends on lateral slope, bends and overlapping reaches.
+
+## Channel geology
+
+Add `geology` inside `channel_form` to shape a static bed. Omit the object
+to keep the original cross-sections, mesh refinement and surface appearance.
+Both the Terrain Workshop and planetary watershed accept the same settings.
+
+```json
+{
+  "width_variation": 0.4,
+  "soil_depth_m": 2.5,
+  "bedrock_erodibility": 0.1,
+  "geology": {
+    "rock": "gneiss",
+    "seed": 73,
+    "soil_variation": 0.65,
+    "outcrop_scale_m": 7,
+    "deposit_m": 0.48,
+    "stone_spacing_m": 3,
+    "boulder_diameter_m": 2.4,
+    "stone_detail": 1
+  }
+}
+```
+
+| Field | Default | Effect |
+| --- | --- | --- |
+| `rock` | `granite` | Choose `granite`, `basalt`, `gneiss` or `sandstone` for the whole watershed. Affects the shape of the resistant surface, colour and fragment selection. |
+| `seed` | 13 | Unsigned 32-bit seed for the mantle, deposits and stones. |
+| `soil_variation` | 0.65 | Fractional departure from reference soil thickness, 0–1. |
+| `outcrop_scale_m` | 7 | Characteristic patch size in metres, 0.5–1000. |
+| `deposit_m` | 0.48 | Maximum thickness of the mobile cover in metres, 0–100. Set zero to leave the cut uncovered. |
+| `stone_spacing_m` | omitted | Optional spacing of candidate cells in metres, 0.75–1000. Omit for no individual stones. |
+| `boulder_diameter_m` | 2.4 | Upper nominal block size in metres, 0.25–8. Coarse, exposed patches favour larger stones. This setting is independent of spacing. Blocks may overlap in piles. |
+| `stone_detail` | 1 | [Rock generator](rocks.md) subdivision, 0–2. Each step quadruples triangles per stone. |
+
+The generator estimates transport potential from local fall across a channel
+width and any inherited velocity head. A higher value tends to thin the
+mantle and reduce deposits. Sheltered sides of bends accumulate more sediment.
+Cover is limited by the local excavation, leaving room for a central flow path.
+These are authoring heuristics. They do not integrate sediment mass over time
+or reconstruct a flood record.
+
+Inspect `hydrography.channel_form` for gross excavated volumes, estimated
+`sediment_m3` placed back in the cut, and `visible_rock_samples` where the
+product of bed coverage and exposure reaches 0.5 on the coarse routing grid.
+Exposure describes the substrate even underwater. In a channel, `water.bed`
+reports local mantle thickness, retained deposit thickness and three 0–1
+weights for exposure, gravel and bed coverage. A dry bank can have a bed.
+Terrain Workshop reports the nearest grid sample. Planetary inspection uses
+the same sampling mode as the terrain.
+
+The planetary surface runtime blends exposed rock, gravel and sand on the
+terrain and suppresses grass on exposed channel surfaces. An authored
+`material.detail` texture takes precedence over this blend. Stones use fixed
+watershed coordinates, sit partially buried in resident triangles and join the
+collision mesh. They are added after water generation and excluded from grass
+support. They do not reroute flow, create wakes, or change height queries.
+Terrain Workshop exports the shaped height field without the runtime stones
+or shader. Recheck the spawn and camera after changing the recipe.
+
+Monitor `resident_channel_stones` and `terrain_vertices` with
+`inspect_planet_runtime`. In addition to the resident vertex limit, each
+tile allows 4 million candidate visits, 96,000 added stone vertices and
+300,000 total vertices with stones. Increase spacing or lower detail if
+the budget is exceeded. The camera never changes stone density.
 
 ## Downstream current
 

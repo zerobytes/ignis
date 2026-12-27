@@ -1,8 +1,10 @@
 # Como o rio forma o leito e as margens
 
 Guia de referência para a [hidrografia regional](../../hydrography.md).
-As recomendações de geração são propostas. Os controles já disponíveis estão no
-[guia de terrenos](../../terrain-creator-guide.pt-BR.md).
+Os [controles de geologia](../../hydrography.md#channel-geology) já permitem
+variar a espessura do solo, formar depósitos e gerar pedras fixas no planeta.
+As recomendações para dinâmica de sedimentos, corrente ao redor de obstáculos e
+sucessão da vegetação continuam como propostas.
 
 ## O que modelar primeiro
 
@@ -236,24 +238,23 @@ canal. A largura efetivamente molhada varia com a seção. A velocidade estimada
 e a área molhada ainda não são resolvidas em conjunto.
 
 Em [channel.rs](../../../src/terrain_workshop/hydrography/channel.rs),
-`soil_depth_m` e `bedrock_erodibility` controlam o corte. A contagem de
-amostras que atingiram a rocha não mede a cobertura de sedimento depositado
-depois. Aumentar `bank_detail` melhora a amostragem das margens e deixa essa
-questão em aberto.
+`soil_depth_m` e `bedrock_erodibility` controlam o corte. Com `geology`,
+`bedrock_samples` conta os pontos em que o corte atingiu a rocha e
+`visible_rock_samples` estima onde ela continua aparente após o depósito.
+Ambas as contagens usam a grade de drenagem. Aumentar `bank_detail` refina
+a malha da margem e preserva essa grade.
 
-**Ordem proposta para o gerador**
+**Objetivos de evolução do gerador**
 
 1. Resolver a seção molhada e a conexão de filetes, mantendo a geometria
    formada pelas cheias. Expor no inspetor vazão, área molhada, largura
    entre margens, largura molhada e velocidade média.
-2. Gerar por trecho um campo de geologia e uma estimativa de cobertura de
-   sedimento, com contribuições de montante e da encosta local. Começar com
-   uma receita estática. Simular transporte e erosão no tempo exigiria
+2. Ampliar a receita estática com litologia por trecho e contribuições de
+   montante e da encosta local. Simular transporte e erosão no tempo exigiria
    contabilizar o material removido, armazenado e exportado.
-3. Construir afloramentos contínuos no terreno e usar [rochas procedurais](../../rocks.md)
-   e [materiais existentes](../../rock-materials.md) nos fragmentos.
-   Incorporar obstáculos relevantes à geometria usada pelo escoamento e pela
-   colisão. Uma malha apenas visual não desvia a corrente física.
+3. Incorporar os blocos de [rocha procedural](../../rocks.md) que já participam
+   da colisão ao cálculo do escoamento. Diferenciar faces molhadas, musgo e
+   fraturas com os [materiais existentes](../../rock-materials.md).
 4. Fornecer ao [habitat de plantas](../../plant-habitat.md) altura relativa à
    água, regime de inundação, estabilidade e solo disponível. O habitat
    já usa luz, umidade e, quando disponíveis, dados de colunas do Earthwork.

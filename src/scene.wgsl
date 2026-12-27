@@ -1828,6 +1828,42 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
         }
         base=mix(base,meadow,slope*region*height);
     }
+    // The persistent channel owns its substrate even where far grass is
+    // represented only by ground colour. Its domain is the watershed chart.
+    if in.material_projection_weights.x < -3.5 && in.chart0.x > 0.001 {
+        let p=in.material_projection_weights.yz;
+        let footprint=max(length(px),length(py));
+        let field=meadow_wave_noise(p*0.51);
+        let fleck=mix(0.5,meadow_wave_noise(p*18.7),meadow_fade(0.053,footprint));
+        let grain=mix(0.5,meadow_wave_noise(p*3.41),meadow_fade(0.29,footprint));
+        let cover=smoothstep(0.02,0.97,in.chart0.x+(grain-0.5)*0.24);
+        let bare=smoothstep(0.1,0.9,in.chart0.y+(grain-0.5)*0.34);
+        let gravel=in.chart0.z;
+        let kind=in.chart0.w;
+        let band=dot(p,vec2<f32>(0.83,0.56))+0.35*(field-0.5);
+        var matrix=vec3<f32>(0.32,0.306,0.277)*(0.66+0.68*fleck);
+        if kind>2.5 {
+            matrix=vec3<f32>(0.405,0.266,0.162)*(0.92+0.08*cos(band*12.)*meadow_fade(0.25,footprint));
+        } else if kind>1.5 {
+            matrix=vec3<f32>(0.249,0.238,0.226)*(1.+0.28*sin(21.*band+grain*2.)*meadow_fade(0.15,footprint));
+        } else if kind>0.5 {
+            matrix=vec3<f32>(0.125,0.129,0.135)*(0.9+0.2*fleck);
+        }
+        matrix*=0.52+0.55*field+0.42*grain;
+        var sediment=mix(vec3<f32>(0.394,0.296,0.181),vec3<f32>(0.196,0.165,0.132),gravel);
+        sediment*=0.42+0.4*field+0.45*grain+0.29*fleck;
+        let near=1.-smoothstep(0.032,0.13,footprint);
+        if near>0. && bare<0.995 {
+            let q=p+vec2<f32>(grain,field)*0.08;
+            let st=earthwork_stones(q*vec2<f32>(5.1,6.7),1,0.18+0.79*gravel);
+            let chips=earthwork_stones(vec2<f32>(q.x+q.y,q.x-q.y)*10.5,2,0.76);
+            let albedo=mix(matrix,vec3<f32>(0.44,0.353,0.24),chips.z);
+            sediment=mix(sediment,albedo*(0.33+0.74*chips.y),chips.x*near*gravel);
+            sediment=mix(sediment,matrix*(0.38+0.69*st.y)*(0.5+st.z),st.x*near);
+        }
+        base=mix(base,mix(sediment,matrix,bare),cover);
+        soil_exposure=mix(soil_exposure,1.,cover);
+    }
     base*=film.dark;
     if snow>0. {base=mix(base,globals.snow_color.xyz*vec3<f32>(0.83,0.87,0.91),snow);}
     let occlusion=world_ambient_visibility(in.world,normalize(in.normal));
@@ -2810,6 +2846,11 @@ fn beam_vertex(i:StaticInstance,p:vec3<f32>,base:u32,code:u32)->BeamVertex{
     out.world=moved;
     return out;
 }
+// See planet::hydrography::bed_vertex. Decode before raster interpolation.
+fn channel_layers(packed:f32)->vec4<f32> {
+    let v=u32(-packed-4.);
+    return vec4<f32>(f32(v&127u)/127.,f32((v>>7u)&127u)/127.,f32((v>>14u)&127u)/127.,f32(v>>21u));
+}
 @vertex fn vs_shared(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) color: vec3<f32>,
     @location(3) rest: vec3<f32>, @location(4) material: u32, @location(5) weights: vec3<f32>, i: StaticInstance) -> VertexOut {
     var out: VertexOut;
@@ -2817,6 +2858,7 @@ fn beam_vertex(i:StaticInstance,p:vec3<f32>,base:u32,code:u32)->BeamVertex{
     out.clip = globals.view_projection * vec4<f32>(out.world,1.0);
     out.normal = normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz) * normal);
     out.color = color*i.tint.xyz*foliage_light(position,i.material); out.rest = rest; out.material = i.material; out.material_projection_weights = weights;
+    if weights.x<=-4. {out.chart0=channel_layers(weights.x);}
     return out;
 }
 fn shared_shadow(normal:vec3<f32>, position: vec3<f32>, rest: vec3<f32>, material: u32, i: StaticInstance) -> ShadowOut {
@@ -2843,6 +2885,7 @@ fn shared_shadow(normal:vec3<f32>, position: vec3<f32>, rest: vec3<f32>, materia
     out.clip = globals.view_projection * vec4<f32>(out.world,1.0);
     out.normal = normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz) * normal);
     out.color = i.tint*foliage_light(position,i.material); out.rest = rest; out.material = i.material; out.material_projection_weights = weights;
+    if weights.x<=-4. {out.chart0=channel_layers(weights.x);}
     return out;
 }
 @vertex fn vs_shared_distant(@location(0) position: vec3<f32>, i: StaticInstance) -> DistantOut {

@@ -5,7 +5,9 @@ use super::{
     *,
 };
 mod channel;
+mod geology;
 pub use channel::ChannelForm;
+pub use geology::{Bed, Geology, Lithology};
 use channel::{Channels, Section};
 use glam::DVec2;
 use serde_json::{Value, json};
@@ -50,6 +52,9 @@ impl Default for Settings {
 }
 impl Settings {
     pub(crate) fn validate(self, step: f64) -> Result<()> {
+        if let Some(g) = self.channel_form.and_then(|form| form.geology) {
+            g.validate()?;
+        }
         if let Some(form) = self.channel_form
             && (!(0.0..=0.65).contains(&form.width_variation)
                 || !(0.0..=1000.).contains(&form.soil_depth_m)
@@ -89,6 +94,8 @@ impl Settings {
 
 #[derive(Clone, Copy, Debug, Default, Serialize)]
 pub struct Water {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bed: Option<Bed>,
     pub depth_m: f64,
     pub velocity_m_s: [f64; 2],
     pub discharge_m3_s: f64,
@@ -407,6 +414,14 @@ pub(super) fn generate(
             sections[i] = Section {
                 radius,
                 excavation,
+                // Local fall plus the inherited energy of upstream reaches.
+                competence: if form.geology.is_some() {
+                    let slope = (d.filled[i] - d.filled[p]).max(0.)
+                        / centre(i).distance(centre(p)).max(0.25 * step);
+                    let carry = energy.get(i).copied().unwrap_or(0.) / (2. * gravity.max(1e-6));
+                    let power = slope * width + carry;
+                    power / (power + 0.45)
+                } else { 0. },
                 bias: -(bend * 2.8).clamp(-0.75, 0.75),
                 freeboard,
             };
@@ -544,6 +559,7 @@ pub(super) fn generate(
                 }
                 cut[j] = incision;
                 water[j] = Water {
+                    bed: None,
                     depth_m: wet,
                     velocity_m_s: (ab.normalize() * speed * profile).to_array(),
                     discharge_m3_s: q,
@@ -576,6 +592,10 @@ pub(super) fn generate(
             "excavated_rock_m3":field.rock_removed,
             "bedrock_samples":field.exposed,
         });
+        if field.geology().is_some() {
+            report["channel_form"]["sediment_m3"] = json!(field.deposited);
+            report["channel_form"]["visible_rock_samples"] = json!(field.visible);
+        }
     }
     Ok(Network {
         water,

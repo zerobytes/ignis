@@ -136,6 +136,9 @@ pub fn ground_pose(config: &Config, pose: Pose, offset: [f64; 2]) -> Result<Pose
 }
 
 struct Resource {
+    bed: Arc<Vec<[f32; 3]>>,
+    channel_stones: usize,
+    ground_triangles: usize,
     water: Vec<super::hydrography::Batch>,
     anchor: Anchor,
     asset: Asset,
@@ -153,6 +156,7 @@ pub(crate) struct World {
     pub meshes: crate::meshes::Document,
     pub packs: Arc<Vec<crate::distant::Pack>>,
     pub normals: Vec<Arc<Vec<[f32; 3]>>>,
+    pub bed_layers: Vec<Arc<Vec<[f32; 3]>>>,
     pub surfaces: Vec<Surface>,
     cache: BTreeMap<Tile, Resource>,
     visual: Vec<Tile>,
@@ -315,6 +319,7 @@ impl World {
             meshes: Default::default(),
             packs: Default::default(),
             normals: vec![],
+            bed_layers: vec![],
             surfaces: vec![],
             cache: BTreeMap::new(),
             visual: vec![],
@@ -489,7 +494,7 @@ impl World {
                 .map(|p| q * DVec3::from(p.map(f64::from)) + offset)
                 .collect();
             let radial = (region.basis.transpose() * viewer).as_vec3();
-            for t in &resource.asset.geometry.triangles {
+            for t in &resource.asset.geometry.triangles[..resource.ground_triangles] {
                 super::grass::raster_triangle(
                     t.map(|i| positions[i as usize]),
                     origin,
@@ -515,19 +520,19 @@ impl World {
         let coverage_at = |xz: [f32; 2], y: f32, cosine: f32| {
             let (unit, altitude) =
                 region.unproject(DVec3::new(f64::from(xz[0]), f64::from(y), f64::from(xz[1])));
-            if self
-                .sampler
-                .hydro
-                .as_ref()
-                .is_some_and(|m| m.water(unit, altitude).depth_m > 0.12)
-            {
-                return 0.;
+            let mut soil = 1.;
+            if let Some(m) = &self.sampler.hydro {
+                let water = m.water(unit, altitude);
+                if water.depth_m > 0.12 { return 0.; }
+                if let Some(bed) = water.bed {
+                    soil = (1. - bed.cover).max(0.).powi(2);
+                }
             }
             let angle = DVec3::from(config.center.direction)
                 .cross(unit)
                 .length()
                 .atan2(DVec3::from(config.center.direction).dot(unit));
-            config.coverage((angle * region.radius) as f32, altitude as f32, cosine)
+            soil * config.coverage((angle * region.radius) as f32, altitude as f32, cosine)
                 * self
                     .environment
                     .as_ref()
@@ -632,9 +637,20 @@ impl World {
             let normal = continuous_normal(sampler, self.config.document.radius(), unit);
             normals.push((anchor.basis.transpose() * normal).as_vec3().to_array());
         }
+        let mut bed = Vec::new();
         let water = sampler.hydro.as_ref().map_or_else(Vec::new, |map| {
-            super::hydrography::surface(map, anchor, &geometry)
+            super::hydrography::surface(map, anchor, &geometry, &mut bed)
         });
+        // Form the water sheet before adding the fixed obstacles. Their tops
+        // receive light and collide, but never become new water emitters.
+        let ground_triangles = geometry.triangles.len();
+        let channel_stones = if let Some(map) = sampler.hydro.as_ref() {
+            super::hydrography::place(map, anchor, &mut geometry, &mut bed, &mut normals, &mut coordinates)?
+        } else { 0 };
+        // Authored detail textures own the projection weights.
+        if self.config.material.detail.is_some() {
+            bed = Vec::new();
+        }
         geometry.material_coordinates = Some(coordinates);
         geometry.validate()?;
         let mut material = self.config.material.clone();
@@ -668,6 +684,9 @@ impl World {
             None
         };
         Ok(Resource {
+            bed: Arc::new(bed),
+            channel_stones,
+            ground_triangles,
             water,
             anchor,
             asset,
@@ -754,6 +773,7 @@ impl World {
         self.physical = plan.physical;
         self.planned_at = self.actor_pose;
         if visual_changed {
+            self.bed_layers = self.visual.iter().map(|t| self.cache[t].bed.clone()).collect();
             self.normals = self
                 .visual
                 .iter()
@@ -939,6 +959,7 @@ impl World {
             "chart_xyz_m":self.chart_xyz_m(),
             "hydrography":self.sampler.hydrography(),"perennial_water":self.perennial_water(),
             "water_triangles":self.cache.values().flat_map(|r| &r.water).map(|b|b.triangles()).sum::<usize>(),
+            "resident_channel_stones":self.cache.values().map(|r| r.channel_stones).sum::<usize>(),
             "terrain_vertices":self.cache.values().map(|r|r.asset.geometry.positions.len()).sum::<usize>(),
             "visual_radius_meters":self.visual_radius,"visual_tiles":self.visual.len(),"physical_tiles":self.physical.len(),
             "habitat":self.environment.as_ref().and_then(|e|e.habitat.as_ref().map(|h|h.inspect(unit,&e.config))),

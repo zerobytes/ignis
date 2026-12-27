@@ -33,6 +33,14 @@ de largura e volume removido. No planeta, use `bank_detail` acima de zero
 para amostrar a curva entre os pontos da grade. Consulte os
 [parâmetros e limites](hydrography.md#variable-channel-sections).
 
+Para variar a espessura do solo e formar depósitos, inclua em `channel_form`
+o campo `"geology":{"rock":"granite","soil_variation":0.7,"deposit_m":0.6,"stone_spacing_m":3,"stone_detail":1}`.
+No modo de superfície do planeta, isso também gera pedras fixas com colisão.
+Use `boulder_diameter_m` para controlar o tamanho máximo nominal dos blocos.
+Para reduzir o custo, use `stone_detail` zero ou aumente `stone_spacing_m`.
+Omitir o espaçamento mantém o relevo e o material sem pedras individuais.
+Consulte os [controles do leito](hydrography.md#channel-geology).
+
 Para planejar o leito, os afloramentos e a vegetação de margem, consulte
 [Como o rio forma o leito e as margens](references/rivers/formacao-de-rios.pt-BR.md).
 O guia distingue os recursos atuais das propostas de geração.

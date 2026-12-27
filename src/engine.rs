@@ -2238,7 +2238,7 @@ impl Engine {
         if let Some(world) = &self.simulation.planet {
             frame
                 .meshes
-                .apply_smooth_normals(&world.normals)
+                .apply_terrain_surface(&world.normals, &world.bed_layers)
                 .expect("validated immutable planet normals");
         }
         let view_actor = resolved_view

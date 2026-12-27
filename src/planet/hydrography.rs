@@ -1,8 +1,10 @@
 //! A bounded tangent chart sampled once from the preceding relief stack.
 use super::*;
-use crate::terrain_workshop::hydrography::{Network, Settings, Water};
+use crate::terrain_workshop::hydrography::{Bed, Geology, Lithology, Network, Settings, Water};
 use glam::{DMat3, DVec2};
 use std::sync::{Arc, Mutex};
+mod stones;
+pub(super) use stones::place;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -115,6 +117,9 @@ impl Map {
     }
     pub fn report(&self) -> &Value {
         &self.data.report
+    }
+    pub(super) fn geology(&self) -> Option<Geology> {
+        self.data.channels.as_ref()?.geology()
     }
     pub fn covers(&self, unit: DVec3, pad: f64) -> bool {
         let p = self.basis.transpose() * unit;
@@ -279,6 +284,9 @@ impl Map {
             let mut lake_head: Option<f64> = None;
             for (i, t) in weights {
                 let v = self.data.water[i];
+                if let Some(layer) = v.bed && t > 0. {
+                    a.bed.get_or_insert_default().accumulate(layer, t as f32);
+                }
                 if v.depth_m > 0. && v.discharge_m3_s == 0. && t > 1e-6 {
                     let head = self.bed[i] + v.depth_m;
                     lake_head = Some(lake_head.map_or(head, |h| h.min(head)));
@@ -336,7 +344,9 @@ pub(super) fn refine(
                     let shallow = x.max(y) > 0.001 && x.min(y) < threshold;
                     let bed =
                         length > map.step * 0.72 && x.max(y) > 0.001 && x.min(y) < map.incision;
-                    if !(crosses || shallow || bed) {
+                    let shelf = map.geology().is_some() && length > map.step * 0.35
+                        && map.covers(mid, length) && map.cut(mid) > 0.05;
+                    if !(crosses || shallow || bed || shelf) {
                         continue;
                     }
                 } else if !map.covers(mid, length * 1.5) {
@@ -388,6 +398,20 @@ pub(super) fn refine(
     Ok(())
 }
 
+// Surface runtime only. Encode three 7-bit fields and the rock family
+// exactly in one float. The vertex shader unpacks before interpolation.
+pub(super) fn bed_vertex(rock: Lithology, bed: Bed, xz: DVec2) -> [f32; 3] {
+    let kind = match rock {
+        Lithology::Granite => 0,
+        Lithology::Basalt => 1,
+        Lithology::Gneiss => 2,
+        Lithology::Sandstone => 3,
+    };
+    let q = |v: f32| (v.clamp(0., 1.) * 127.).round() as u32;
+    let bits = (kind << 21) | (q(bed.gravel) << 14) | (q(bed.exposure) << 7) | q(bed.cover);
+    [-4. - bits as f32, xz.x as f32, xz.y as f32]
+}
+
 // Keep only wet faces of the resident ground. Projection and shading are
 // deferred to the current player frame, independent of the rain window.
 #[derive(Clone, Copy)]
@@ -401,7 +425,10 @@ pub(super) fn surface(
     map: &Map,
     anchor: residency::Anchor,
     g: &crate::meshes::Geometry,
+    layers: &mut Vec<[f32; 3]>,
 ) -> Vec<Batch> {
+    let geology = map.geology();
+    let mut has_bed = false;
     let to_tile = anchor.basis.transpose() * map.basis;
     let mut points: Vec<_> = g
         .positions
@@ -409,6 +436,12 @@ pub(super) fn surface(
         .map(|p| {
             let (u, bed) = anchor.unproject(glam::Vec3::from(*p).as_dvec3());
             let v = map.water(u, bed);
+            if let Some(g) = geology {
+                has_bed |= v.bed.is_some();
+                let p = map.basis.transpose() * u;
+                let xz = DVec2::new(p.x, p.z) * (map.radius / p.y.max(0.5));
+                layers.push(bed_vertex(g.rock, v.bed.unwrap_or_default(), xz));
+            }
             let [x, z] = v.velocity_m_s;
             (
                 u,
@@ -418,6 +451,9 @@ pub(super) fn surface(
             )
         })
         .collect();
+    if !has_bed {
+        *layers = Vec::new();
+    }
     // Give every dry corner a single extrapolated water height. Doing this
     // independently per face leaves triangular slits in the shore.
     let mut wet = Vec::new();

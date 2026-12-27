@@ -8,6 +8,8 @@ pub struct ChannelForm {
     pub width_variation: f64,
     pub soil_depth_m: f64,
     pub bedrock_erodibility: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub geology: Option<Geology>,
 }
 
 impl Default for ChannelForm {
@@ -16,6 +18,7 @@ impl Default for ChannelForm {
             width_variation: 0.32,
             soil_depth_m: 2.,
             bedrock_erodibility: 0.08,
+            geology: None,
         }
     }
 }
@@ -26,6 +29,7 @@ pub(super) struct Section {
     pub excavation: f64,
     pub bias: f64,
     pub freeboard: f64,
+    pub competence: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -49,6 +53,8 @@ pub(crate) struct Channels {
     pub(super) length: f64,
     pub(super) width_range: [f64; 2],
     pub(super) exposed: usize,
+    pub(super) visible: usize,
+    pub(super) deposited: f64,
     pub(super) soil_removed: f64,
     pub(super) rock_removed: f64,
     form: ChannelForm,
@@ -66,6 +72,8 @@ impl Channels {
             length: 0.,
             width_range: [f64::INFINITY, 0.],
             exposed: 0,
+            visible: 0,
+            deposited: 0.,
             soil_removed: 0.,
             rock_removed: 0.,
             form,
@@ -100,6 +108,7 @@ impl Channels {
                 excavation: u.excavation * r + v.excavation * t,
                 bias: u.bias * r + v.bias * t,
                 freeboard: u.freeboard * r + v.freeboard * t,
+                competence: u.competence * r + v.competence * t,
             };
             let delta = end - start;
             let pad = DVec2::splat(from.radius.max(to.radius));
@@ -141,6 +150,10 @@ impl Channels {
         Ok(())
     }
 
+    pub(crate) fn geology(&self) -> Option<Geology> {
+        self.form.geology
+    }
+
     pub(crate) fn sample(&self, point: DVec2) -> (f64, Water) {
         let p = (point - self.origin) / self.step;
         let edge = p
@@ -153,6 +166,9 @@ impl Channels {
         }
         let mut best = 0.;
         let mut bank = 0.;
+        let mut competence = 0.;
+        let mut inner = 0.;
+        let mut margin = 0.;
         for &id in &self.cells[p.y as usize * self.width + p.x as usize] {
             let span = &self.spans[id as usize];
             let diff = point - span.start;
@@ -174,16 +190,32 @@ impl Channels {
             if cut > best {
                 best = cut;
                 bank = a.freeboard + (b.freeboard - a.freeboard) * t;
+                competence = a.competence + (b.competence - a.competence) * t;
+                inner = (-side * bias).max(0.);
+                margin = 1. - profile;
                 water.velocity_m_s = (along * (span.speed * profile)).to_array();
                 water.discharge_m3_s = span.q;
             }
         }
         let soil = self.form.soil_depth_m;
-        let cut = (best.min(soil) + (best - soil).max(0.) * self.form.bedrock_erodibility)
-            * (edge / 3.).min(1.);
+        let fade = (edge / 3.).min(1.);
+        let cut = if let Some(g) = self.form.geology
+            && best > 0.
+        {
+            let (net, bed) = g.shape(self.form, point, best, competence, inner, margin, fade);
+            water.bed = Some(bed);
+            // Even a thin mantle can keep a low-flow path through an outcrop.
+            bank = bank.min(net * 0.55 + best * margin);
+            net
+        } else {
+            (best.min(soil) + (best - soil).max(0.) * self.form.bedrock_erodibility) * fade
+        };
         water.depth_m = (cut - bank).max(0.);
         if water.depth_m <= 0. {
-            water = Water::default();
+            water = Water {
+                bed: water.bed,
+                ..Water::default()
+            };
         }
         (cut, water)
     }
@@ -200,9 +232,18 @@ impl Channels {
             if cut <= 0. {
                 continue;
             }
-            self.soil_removed += cut.min(self.form.soil_depth_m) * cell_area;
-            self.rock_removed += (cut - self.form.soil_depth_m).max(0.) * cell_area;
-            self.exposed += usize::from(cut >= self.form.soil_depth_m);
+            let mut soil = self.form.soil_depth_m;
+            let mut gross = cut;
+            if let Some(bed) = river.bed {
+                soil = f64::from(bed.soil_depth_m);
+                gross += f64::from(bed.deposit_m);
+                self.deposited += f64::from(bed.deposit_m) * cell_area;
+                self.visible += usize::from(bed.cover * bed.exposure >= 0.5);
+                v.bed = Some(bed);
+            }
+            self.soil_removed += gross.min(soil) * cell_area;
+            self.rock_removed += (gross - soil).max(0.) * cell_area;
+            self.exposed += usize::from(gross >= soil);
             h[i] -= cut;
             if v.depth_m > 0. {
                 // Preserve the spill elevation where the channel enters a lake.

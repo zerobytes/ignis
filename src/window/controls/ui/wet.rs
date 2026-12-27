@@ -147,6 +147,10 @@ pub(super) fn show(
                     hint(ui, format!("Escavação estimada · {:.0} m³ de solo e {:.0} m³ de rocha",
                         r["channel_form"]["excavated_soil_m3"].as_f64().unwrap_or_default(),
                         r["channel_form"]["excavated_rock_m3"].as_f64().unwrap_or_default()));
+                    if let Some(deposits) = r["channel_form"]["sediment_m3"].as_f64() {
+                        hint(ui, format!("Depósitos estimados · {deposits:.0} m³ · {} amostras com rocha aparente",
+                            r["channel_form"]["visible_rock_samples"]));
+                    }
                 }
                 if let Some(target) = r["bank_target_m"].as_f64() {
                     hint(ui, format!("Espaçamento alvo nas margens · {target:.2} m"));
