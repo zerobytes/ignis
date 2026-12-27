@@ -412,6 +412,43 @@ pub(super) fn bed_vertex(rock: Lithology, bed: Bed, xz: DVec2) -> [f32; 3] {
     [-4. - bits as f32, xz.x as f32, xz.y as f32]
 }
 
+/// Equivalent circular cross-section at the waterline, in the current
+/// local frame. No edits to discharge, bed height or collision geometry.
+#[derive(Clone, Copy)]
+pub(crate) struct Obstacle {
+    pub center: glam::Vec3,
+    pub velocity: glam::Vec3,
+    pub radius: f32,
+    pub blockage: f32,
+}
+
+impl Obstacle {
+    pub fn wet(
+        lo: glam::Vec3,
+        hi: glam::Vec3,
+        surface: f32,
+        depth: f32,
+        velocity: glam::Vec3,
+    ) -> Option<Self> {
+        let extent = (hi - lo) * 0.5;
+        let radius = (extent.x * extent.z).sqrt().min(4.);
+        let immersion = (surface - lo.y).min(depth);
+        if radius < 0.06 || immersion <= 0.002 || surface - hi.y >= radius {
+            return None;
+        }
+        let blockage = (immersion / (0.45 * radius)).min(1.)
+            * (1. - (surface - hi.y).max(0.) / radius).powi(2);
+        let mut center = (hi + lo) * 0.5;
+        center.y = surface;
+        Some(Self {
+            center,
+            velocity,
+            radius,
+            blockage,
+        })
+    }
+}
+
 // Keep only wet faces of the resident ground. Projection and shading are
 // deferred to the current player frame, independent of the rain window.
 #[derive(Clone, Copy)]

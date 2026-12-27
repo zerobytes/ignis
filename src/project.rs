@@ -45,6 +45,8 @@ struct SceneRuntime {
     plant_contact: crate::planet::contact::Settings,
     #[serde(default)]
     channel_materials: Option<crate::render::channel::Settings>,
+    #[serde(default)]
+    channel_wake_strength: Option<f32>,
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -222,8 +224,14 @@ impl Service {
                 .into(),
             )?;
             engine.set_plant_contact(link.plant_contact)?;
+            let world = engine.simulation.planet.as_mut().ok_or_else(|| invalid("Missing planet"))?;
+            if let Some(strength) = link.channel_wake_strength {
+                if !(0.0..=2.).contains(&strength) {
+                    return Err(invalid("channel_wake_strength must be between 0 and 2"));
+                }
+                world.channel_wake_strength = strength;
+            }
             if let Some(maps) = link.channel_materials {
-                let world = engine.simulation.planet.as_mut().ok_or_else(|| invalid("Missing planet"))?;
                 world.channel_materials = Some(maps.load(self)?);
             }
             if let Some(path)=link.horizon_path {

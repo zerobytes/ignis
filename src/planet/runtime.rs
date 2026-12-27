@@ -138,6 +138,7 @@ pub fn ground_pose(config: &Config, pose: Pose, offset: [f64; 2]) -> Result<Pose
 struct Resource {
     bed: Arc<Vec<[f32; 3]>>,
     channel_stones: usize,
+    obstacles: Vec<super::hydrography::Obstacle>,
     ground_triangles: usize,
     water: Vec<super::hydrography::Batch>,
     anchor: Anchor,
@@ -147,6 +148,7 @@ struct Resource {
     normals: Arc<Vec<[f32; 3]>>,
 }
 pub(crate) struct World {
+    pub channel_wake_strength: f32,
     pub channel_materials: Option<Arc<crate::render::channel::Images>>,
     last_prepare_ms: f64,
     pub config: Config,
@@ -313,6 +315,7 @@ impl World {
         let mut out = Self {
             contact: None,
             channel_materials: None,
+            channel_wake_strength: 1.,
             last_prepare_ms: 0.,
             config,
             sampler,
@@ -646,9 +649,9 @@ impl World {
         // Form the water sheet before adding the fixed obstacles. Their tops
         // receive light and collide, but never become new water emitters.
         let ground_triangles = geometry.triangles.len();
-        let channel_stones = if let Some(map) = sampler.hydro.as_ref() {
+        let (channel_stones, obstacles) = if let Some(map) = sampler.hydro.as_ref() {
             super::hydrography::place(map, anchor, &mut geometry, &mut bed, &mut normals, &mut coordinates)?
-        } else { 0 };
+        } else { (0, Vec::new()) };
         // Authored detail textures own the projection weights.
         if self.config.material.detail.is_some() {
             bed = Vec::new();
@@ -688,6 +691,7 @@ impl World {
         Ok(Resource {
             bed: Arc::new(bed),
             channel_stones,
+            obstacles,
             ground_triangles,
             water,
             anchor,
@@ -697,6 +701,33 @@ impl World {
             normals: Arc::new(normals),
         })
     }
+    pub(crate) fn current_column(&self, center: glam::Vec3) -> Option<(f32, f32)> {
+        let map = self.sampler.hydro.as_ref()?;
+        let (unit, _) = self.anchor.unproject(center.as_dvec3());
+        let bed = self.sampler.height(unit);
+        let depth = map.water(unit, bed).depth_m;
+        Some((
+            self.anchor.project(unit, bed + depth).y as f32,
+            depth as f32,
+        ))
+    }
+
+    pub(crate) fn fixed_obstacles(&self, out: &mut Vec<super::hydrography::Obstacle>) {
+        for tile in self.cache.values().filter(|r| !r.obstacles.is_empty()) {
+            let offset = tile.anchor.origin_in(self.anchor).as_vec3();
+            let rotation = tile.anchor.rotation_to(self.anchor).as_quat();
+            for obstacle in &tile.obstacles {
+                let center = rotation * obstacle.center + offset;
+                if center.x.hypot(center.z) < 96. {
+                    out.push(super::hydrography::Obstacle {
+                        center,
+                        ..*obstacle
+                    });
+                }
+            }
+        }
+    }
+
     pub(super) fn draw_hydrography(&self, patch: Option<&super::wet::Patch>, out: &mut Vec<super::hydrography::Draw>) {
         if self.sampler.hydro.is_some() {
             super::hydrography::draw(self.cache.values().map(|r| (r.anchor, r.water.as_slice())), self.anchor, patch, out);
@@ -970,6 +1001,8 @@ impl World {
             "channel_materials":self.channel_materials.as_ref().map(|m|serde_json::json!({"resolution":m.size,"rock_width_m":m.metric[0],"gravel_width_m":m.metric[2]})),
             "resident_channel_stone_triangles":self.cache.values().map(|r| r.asset.geometry.triangles.len() - r.ground_triangles).sum::<usize>(),
             "resident_channel_stones":self.cache.values().map(|r| r.channel_stones).sum::<usize>(),
+            "channel_wake_strength":self.channel_wake_strength,
+            "resident_wet_stones":self.cache.values().map(|r| r.obstacles.len()).sum::<usize>(),
             "terrain_vertices":self.cache.values().map(|r|r.asset.geometry.positions.len()).sum::<usize>(),
             "visual_radius_meters":self.visual_radius,"visual_tiles":self.visual.len(),"physical_tiles":self.physical.len(),
             "habitat":self.environment.as_ref().and_then(|e|e.habitat.as_ref().map(|h|h.inspect(unit,&e.config))),

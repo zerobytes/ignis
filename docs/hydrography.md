@@ -342,3 +342,27 @@ the height range for lighting (0–0.5 m), without moving collision or
 geometry. The four RGBA8 layers with mipmaps cost about 85 MiB on the GPU
 at 2048, or 21 MiB at 1024. The native renderer shares the maps across
 tiles. A project-supplied rock map overrides the procedural rock palette.
+
+## Local current around obstacles
+
+On perennial surface water the native renderer splits the incident flow around
+obstacles, shelters the downstream side and advects short ripples, breaking
+foam and alternating eddies with the local current. This is a visual
+approximation. Discharge, water level, KCC forces and the sampled hydraulic
+velocity remain unchanged. There is no stored wake after the body leaves.
+
+- Fixed channel rocks cache a circular approximation at tile generation using
+  their final mesh bounds and the sampled water column. Submergence attenuates
+  the response. Changes to rain level do not rebuild the cache.
+- The same footprint calculation uses enabled, non-sensor entity colliders
+  each frame. Flow is relative to the body's current velocity, so standing
+  still in a moving stream still produces a wake. The surface planet session
+  currently admits a single Player/KCC. This does not expand actor support.
+- A local 32 by 32 index of 6 m cells avoids scanning the river per pixel.
+  It lists up to 24 influences per cell, prioritizing live bodies. Fade is
+  radial over 60–94 m from the player. Radius is limited to 0.06–4 m.
+- The optional project companion field `channel_wake_strength` defaults to 1.
+  Use 0 to skip the effect or a value up to 2 to amplify it. Inspect
+  `resident_wet_stones`, `local_current_obstacles`, `nearest_current_obstacle`
+  and `channel_wake_strength` with `inspect_planet_runtime`. The local count
+  includes eligible obstacles even where still water produces no wake.

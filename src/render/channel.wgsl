@@ -64,3 +64,75 @@ fn mapped_channel(v:VertexOut,fp:f32)->SurfaceSample {
     bed_sample.response.y*=cover;
     return bed_sample;
 }
+
+// One offset/count per spatial cell followed by pairs of obstacle records.
+// In a moving character frame the obstacles and water share world coordinates.
+@group(0) @binding(21) var<storage,read> river_grid:ProceduralData;
+fn river_wake(world:vec3<f32>,p:vec2<f32>,flow:vec2<f32>,foot:f32)->Wake {
+    var wake=Wake(flow,vec2<f32>(0.),0.);
+    let distance_fade=1.-smoothstep(60.,94.,length(world.xz));
+    if distance_fade<=0. || globals.water_projection.z==0. {return wake;}
+    let cell=vec2<u32>(floor(world.xz/6.)+16.);
+    let span=river_grid.items[cell.y*32u+cell.x];
+    let basis=transpose(mat2x2<f32>(globals.film_x.xz,globals.film_z.xz));
+    let time=globals.film_water.y;
+    var foam=0.;
+    var turbulence=0.;
+    for(var j=0u;j<u32(span.y);j++){
+        let index=u32(span.x)+2u*j;
+        let body=river_grid.items[index];
+        let r=body.z;
+        let delta=basis*(world.xz-body.xy);
+        if dot(delta,delta)>56.25*r*r {continue;}
+        let motion=river_grid.items[index+1u];
+        let relative=flow-basis*motion.xy;
+        let speed=length(relative);
+        if speed<0.02 {continue;}
+        let axis=relative/speed;
+        let across=vec2<f32>(-axis.y,axis.x);
+        let u=dot(delta,axis)/r;
+        let v=dot(delta,across)/r;
+        let d=length(delta)/r;
+        let amount=body.w*distance_fade*(1.-smoothstep(5.,7.5,d))
+            *(1.-smoothstep((0.65+0.48*abs(u))*r+0.08,(2.2+0.92*abs(u))*r+0.28,abs(world.y-motion.z)));
+        if amount<=0. {continue;}
+        // Potential flow around a cylinder. Cancel radial velocity at the
+        // upstream face, accelerate along both flanks and shelter the lee.
+        let radial=delta/max(0.001,length(delta));
+        let side=amount/max(1.,d*d);
+        let travel=max(u,0.);
+        // Fixed time frequency across each wake avoids spatial phase jumps
+        // as the speed varies down a reach. The clock wraps every 600 s.
+        let frequency=clamp(round(60./r),30.,240.)/100.;
+        let phase=travel*4.6-time*6.2831853*frequency;
+        let swing=0.34*sin(phase*0.5)*smoothstep(0.,3.,u);
+        let lee=smoothstep(0.,1.,u)*(1.-smoothstep(0.1,1.2+0.12*travel,abs(v-swing)));
+        wake.flow+=side*(relative-2.*radial*dot(relative,radial))-0.72*amount*lee*relative;
+        let activity=sqrt(amount)*smoothstep(0.02,0.55,speed);
+        let distortion=meadow_wave_noise(delta*5.4+vec2<f32>(sin(phase),cos(phase))*0.45)-0.5;
+        let crest=1.-smoothstep(0.03,0.46,abs(d-1.04+0.46*distortion));
+        let arms=1.-smoothstep(0.04,0.51+0.065*travel,abs(abs(v-swing)-0.92-0.13*travel+0.39*distortion));
+        let trail=arms*smoothstep(0.,1.3,u)*(1.-smoothstep(2.,7.,u));
+        let eddy=lee*(0.58+0.42*cos(phase+v*2.));
+        wake.slope+=activity*(0.17*crest*radial+across*(0.11*trail*sign(v)+0.105*eddy*sin(phase)));
+        turbulence+=activity*(crest+trail+0.85*eddy);
+        foam+=activity*(0.28+0.72*smoothstep(0.35,2.1,speed))*
+            (0.60*crest*(1.-smoothstep(-0.15,0.9,u))+0.75*trail+0.55*eddy);
+    }
+    if turbulence>0. {
+        // Advect broken highlights with the deflected current.
+        let motion=wake.flow*min(1.,2.6/max(0.001,length(wake.flow)));
+        let swirls=current_ripples(p,motion,1.7)/max(0.28,length(motion));
+        let phase=fract(time*3.);
+        let other=fract(phase+0.5);
+        let q=p+0.022*swirls;
+        let grain=mix(meadow_wave_noise((q-motion*((phase-0.5)/3.))*31.),
+                      meadow_wave_noise((q-motion*((other-0.5)/3.))*31.),
+                      smoothstep(0.,0.5,abs(phase-0.5)));
+        let breakup=0.56*mix(0.5,grain,meadow_fade(0.032,foot))
+            +0.44*meadow_wave_noise(q*7.+0.33*swirls);
+        wake.slope+=0.096*min(1.,turbulence)*swirls;
+        wake.foam=min(0.82,foam)*(0.08+0.88*smoothstep(0.36,0.74,breakup));
+    }
+    return wake;
+}

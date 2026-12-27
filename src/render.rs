@@ -29,7 +29,8 @@ pub(crate) fn shader_source() -> String {
 }
 pub(crate) fn scene_shader_source() -> String {
     let source = shader_source().replace(
-        "fn mapped_channel(v:VertexOut,fp:f32)->SurfaceSample { return SurfaceSample(); }",
+        concat!("fn mapped_channel(v:VertexOut,fp:f32)->SurfaceSample { return SurfaceSample(); }\n",
+            "fn river_wake(world:vec3<f32>,p:vec2<f32>,flow:vec2<f32>,foot:f32)->Wake { return Wake(flow,vec2<f32>(0.),0.); }"),
         include_str!("render/channel.wgsl"),
     );
     if crate::world_ambient::requested() {
@@ -210,6 +211,7 @@ fn scene_bindings(
         layout,
         entries: &[
             volume, linear, joints,
+            wgpu::BindGroupEntry { binding: 21, resource: channel.wakes.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 20, resource: wgpu::BindingResource::TextureView(&channel.view) },
             wgpu::BindGroupEntry {
                 binding: 0,
@@ -921,6 +923,14 @@ impl Renderer {
                         min_binding_size: None,
                     },
                     count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding:21, visibility:wgpu::ShaderStages::FRAGMENT,
+                    ty:wgpu::BindingType::Buffer {
+                        ty:wgpu::BufferBindingType::Storage {read_only:true},
+                        has_dynamic_offset:false,min_binding_size:None,
+                    },
+                    count:None,
                 },
                 fixed_texture_layout(20),
                 fixed_texture_layout(9),
@@ -1750,6 +1760,7 @@ impl Renderer {
             && self.object_impostor.is_none()
             && self.surface_field.is_none()
             && !self.instanced.has_microgeometry();
+        self.channel.upload_wakes(&self.queue, &scene.meshes.current_obstacles);
         let channel_changed = self.channel.prepare(&self.device, &self.queue, scene.meshes.channel_materials.as_ref());
         if self
             .world_ambient
@@ -2253,7 +2264,7 @@ impl Renderer {
                 contact_body: scene.meshes.contact.as_ref().map_or([[0.; 4]; 32], |c| c.boundary),
                 water_projection: {
                     let [a,b,metric] = crate::render_occlusion::depth_parameters(scene.clip);
-                    [a, b * metric, 0., 0.]
+                    [a, b * metric, f32::from(!scene.meshes.current_obstacles.is_empty()), 0.]
                 },
                 channel_metric: scene.meshes.channel_materials.as_ref().map_or([0.;4], |m|m.metric),
                 water_film: scene.meshes.water_film.as_deref().copied().unwrap_or_else(crate::planet::wet::Gpu::zeroed),

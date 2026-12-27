@@ -2136,6 +2136,7 @@ impl Engine {
         frame.meshes.weather_sky = None;
         frame.meshes.water_film = None;
         frame.meshes.perennial.clear();
+        frame.meshes.current_obstacles.clear();
         frame.meshes.channel_materials = None;
         frame.meshes.contact = None;
         frame.suppress_diagnostic_grid = self.planet_active() || self.scene.earthwork.sites.iter().any(|s| s.landscape.is_some());
@@ -2286,6 +2287,7 @@ impl Engine {
         }
         if let Some(world) = &self.simulation.planet {
             frame.meshes.channel_materials.clone_from(&world.channel_materials);
+            self.simulation.current_obstacles(&mut frame.meshes.current_obstacles);
             world.draw_surface_water(&mut frame.earthwork, &mut frame.meshes.perennial);
             frame.meshes.water_film = world.water_frame(self.simulation.tick, lighting.effective.snow);
             frame.meshes.planet_grass = world

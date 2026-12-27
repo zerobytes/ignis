@@ -1686,6 +1686,7 @@ pub struct Frame {
     pub(crate) horizon_distance: Option<f32>,
     pub(crate) water_film: Option<Arc<crate::planet::wet::Gpu>>,
     pub(crate) channel_materials: Option<Arc<crate::render::channel::Images>>,
+    pub(crate) current_obstacles: Vec<crate::planet::hydrography::Obstacle>,
     pub(crate) perennial: Vec<crate::planet::hydrography::Draw>,
     pub(crate) weather_sky: Option<[f32; 3]>,
     pub(crate) planet_grass: Option<crate::planet::grass::Frame>,
@@ -2197,6 +2198,7 @@ impl Frame {
         self.weather_sky = None;
         self.water_film = None;
         self.perennial.clear();
+        self.current_obstacles.clear();
         self.channel_materials = None;
         self.planet_grass = None;
         self.plant_wind = None;
@@ -3091,6 +3093,7 @@ impl Frame {
         self.weather_sky = input.weather_sky;
         self.water_film.clone_from(&input.water_film);
         self.perennial.clone_from(&input.perennial);
+        self.current_obstacles.clone_from(&input.current_obstacles);
         self.channel_materials.clone_from(&input.channel_materials);
     }
     pub(crate) fn set_botanical_instances(&mut self,document:&Document,templates:&[crate::distant::selection::Draw],input:&Frame)->Result<()> {

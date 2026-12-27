@@ -945,7 +945,9 @@ fn gravel_caps(p:vec2<f32>,seed:u32,share:f32,aa:f32)->vec3<f32> {
     return vec3<f32>(smoothstep(-aa,aa+0.04,cap),rise,tone);
 }
 
+struct Wake { flow:vec2<f32>, slope:vec2<f32>, foam:f32, };
 fn mapped_channel(v:VertexOut,fp:f32)->SurfaceSample { return SurfaceSample(); }
+fn river_wake(world:vec3<f32>,p:vec2<f32>,flow:vec2<f32>,foot:f32)->Wake { return Wake(flow,vec2<f32>(0.),0.); }
 fn channel_surface(v:VertexOut,fp:f32)->SurfaceSample {
     if globals.channel_metric.x>0. {return mapped_channel(v,fp);}
     let p=v.material_projection_weights.yz;
@@ -2411,6 +2413,7 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     let surface=select(1.,smoothstep(0.,max(0.001,shore_depth),depth),shore_depth>0.);
     let coverage=smoothstep(0.,1.,in.material_projection_weights.x)*smoothstep(0.,0.035,depth);
     let fine=1.-smoothstep(0.025,0.16,foot);
+    var foam=0.;
     var slope=wind_waves(p,in.world,foot).xy+local_slope(p);
     if fine>0. {
         var flow=(runoff_at(p).field.yz*255.-128.)/31.;
@@ -2418,6 +2421,10 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
             // Permanent streams carry their own world velocity in the colour
             // attribute, preserving slow currents below the rain atlas quantum.
             flow=vec2<f32>(dot(in.color,globals.film_x.xyz),dot(in.color,globals.film_z.xyz));
+            let wake=river_wake(in.world,p,flow,foot);
+            flow=wake.flow;
+            slope+=fine*wake.slope;
+            foam=fine*wake.foam*smoothstep(0.01,0.085,depth);
         }
         slope+=fine*(current_ripples(p,flow,meadow_wave_noise(p)*4.)*min(0.025/max(0.001,length(flow)),0.034)
             +0.105*globals.film_water.z*rain_rings(p,globals.film_water.y));
@@ -2474,8 +2481,9 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     let air=air_path_transmission(in.world);
     let volume=atmosphere_through(scatter,in.world,air)*(1.-transmission);
     let sparkle=sun_lobe*direct*air;
-    let source=mix(volume+transmission*bed*bend,reflected+sparkle,fresnel);
-    let remaining=(1.-fresnel)*transmission*(1.-bend);
+    let bubbles=atmosphere_through(vec3<f32>(0.82,0.89,0.87)*illumination,in.world,air);
+    let source=mix(mix(volume+transmission*bed*bend,reflected+sparkle,fresnel),bubbles,foam);
+    let remaining=(1.-foam)*(1.-fresnel)*transmission*(1.-bend);
     let tr=mix(vec3<f32>(1.),remaining,coverage);
     let alpha=1.-dot(tr,vec3<f32>(1./3.));
     let weight=clamp(1./(1.+0.01*dist),0.01,1.);

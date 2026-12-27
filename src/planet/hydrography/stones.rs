@@ -12,13 +12,15 @@ pub(in crate::planet) fn place(
     layers: &mut Vec<[f32; 3]>,
     normals: &mut Vec<[f32; 3]>,
     coordinates: &mut Vec<[f32; 3]>,
-) -> Result<usize> {
-    let Some(g) = map.geology() else { return Ok(0) };
+) -> Result<(usize, Vec<super::Obstacle>)> {
+    let Some(g) = map.geology() else {
+        return Ok((0, Vec::new()));
+    };
     let Some(step) = g.stone_spacing_m else {
-        return Ok(0);
+        return Ok((0, Vec::new()));
     };
     if layers.is_empty() {
-        return Ok(0);
+        return Ok((0, Vec::new()));
     }
     let mut candidates = Vec::new();
     let adaptive = g.stone_detail == 3;
@@ -110,7 +112,16 @@ pub(in crate::planet) fn place(
                         "River stone vertex budget exceeded; increase stone_spacing_m or reduce stone_detail",
                     ));
                 }
-                candidates.push((diameter, seed, kind, center, unit, thickness, blocks));
+                candidates.push((
+                    diameter,
+                    seed,
+                    kind,
+                    center,
+                    unit,
+                    thickness,
+                    blocks,
+                    water.depth_m as f32,
+                ));
             }
         }
     }
@@ -127,7 +138,8 @@ pub(in crate::planet) fn place(
         .count()
         .min((budget - count * minimum) / 120);
     let large = medium.min((budget - count * minimum - medium * 120) / 480);
-    for (index, (diameter, seed, kind, center, unit, thickness, blocks)) in
+    let mut obstacles = Vec::with_capacity(count);
+    for (index, (diameter, seed, kind, center, unit, thickness, blocks, depth)) in
         candidates.into_iter().enumerate()
     {
         let r = |i: u64| random(seed ^ i.wrapping_mul(0x9e3779b97f4a7c15));
@@ -211,8 +223,20 @@ pub(in crate::planet) fn place(
                 r(17) as f32,
             ]);
         }
+        // Cache a hydraulic footprint from the actual tilted, eroded mass.
+        // The water height is relative to the sampled bed at its centre.
+        let mut lo = Vec3::splat(f32::INFINITY);
+        let mut hi = Vec3::splat(f32::NEG_INFINITY);
+        for &p in &mesh.positions[base as usize..] {
+            lo = lo.min(p.into());
+            hi = hi.max(p.into());
+        }
+        let surface = center.y as f32 + depth;
+        if let Some(body) = super::Obstacle::wet(lo, hi, surface, depth, Vec3::ZERO) {
+            obstacles.push(body);
+        }
         faces.extend(rock.triangles.into_iter().map(|f| f.map(|i| base + i)));
     }
     mesh.triangles.extend(faces);
-    Ok(count)
+    Ok((count, obstacles))
 }
