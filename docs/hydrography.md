@@ -32,6 +32,11 @@ origin, with forward along negative Z. This example spans 2048 m on each axis.
       "meander": 0.85,
       "lake_bound": true,
       "bankfull_width_m": 12,
+      "channel_form": {
+        "width_variation": 0.32,
+        "soil_depth_m": 2.0,
+        "bedrock_erodibility": 0.08
+      },
       "incision_m": 1.2,
       "min_lake_area_m2": 500,
       "min_lake_depth_m": 0.25
@@ -55,6 +60,7 @@ planet player provides the permanent water surface and Earthwork integration.
 | `meander` | Lateral displacement in local channel widths, from 0 to 2. Omit or use zero for the original short corner smoothing. |
 | `lake_bound` | Set to true to publish only perennial channels draining into lakes inside the chart. Defaults to false for open regional boundaries. |
 | `bankfull_width_m` | Reference channel width at a spring. Width grows downstream up to 2.5 times this value. A minimum raster footprint keeps diagonal reaches connected. |
+| `channel_form` | Optional curved bed with variable cross-sections. Omit to preserve previous recipes. |
 | `incision_m` | Maximum vertical excavation, including at confluences. |
 | `min_lake_area_m2`, `min_lake_depth_m` | Keep depressions meeting both thresholds at their natural spill elevation. |
 
@@ -100,6 +106,40 @@ curvature and channel width](https://pubs.usgs.gov/publication/70185557).
 The lateral offsets approximate curved channels on an existing heightfield.
 They do not simulate bank migration or fit a particular surveyed river.
 
+## Variable channel sections
+
+Set `channel_form` to an object to enable the following controls.
+
+| Field | Range | Default | Effect |
+| --- | --- | --- | --- |
+| `width_variation` | 0–0.65 | 0.32 | Fractional strength of two overlapping width cycles along the channel. |
+| `soil_depth_m` | 0–1000 | 2 | Thickness of removable soil above the resistant substrate in metres. |
+| `bedrock_erodibility` | 0–1 | 0.08 | Fraction of the remaining cut into rock after soil removal. |
+
+At least one layer must allow excavation. For example, a potential cut of
+3 m with 2 m of soil and a rock factor of 0.08 removes 2.08 m. The water
+depth also accounts for a bank above the waterline. The estimate is a
+generated equilibrium profile. It does not advance geological time,
+transport the excavated volume or assign a new rock texture.
+
+The generator joins nodes with cubic Hermite curves, divides each link into
+three spans and indexes those spans by chart cell. Positive planetary
+`bank_detail` samples the sections directly inside each cell. Zero uses
+the baked grid. The minimum bank width is 1.72 grid intervals, so reduce
+sample spacing to resolve narrow streams. The 2.5× cap on catchment scaling
+applies before width modulation. At a lake the bed extends through the
+shoreline. Width flares by up to 38% and fades back over three reference
+widths. This is an authoring choice for this profile.
+
+The deeper channel shifts towards the outside of bends. A modulated
+pool and riffle sequence uses six local widths as a starting interval,
+informed by the [US Forest Service stream morphology guide](https://www.fs.usda.gov/biology/nsaec/fishxing/publications/PDFs/AOP_PDFs/AppendixA.pdf#page=21).
+The discharge and slope model still estimates velocity independently.
+The live surface panel and `hydrography.channel_form` report bank widths
+and approximate soil and rock volumes measured on the routing grid.
+Bank widths refer to the designed section including the exposed edges.
+The actual wet width depends on lateral slope, bends and overlapping reaches.
+
 ## Downstream current
 
 When `current_decay_m` is present, traverse the drainage network from sources
@@ -125,8 +165,8 @@ phases to avoid stretching at bends.
 ## Bank geometry
 
 The planetary `region.bank_detail` setting accepts integers 0–4. Zero or
-omission preserves the triangular raster. Positive values enable quadratic
-B-spline reconstruction of the routed channel profiles, with small irregularities
+omission preserves the triangular raster. Positive values use continuous
+sections when configured and quadratic B-splines otherwise, with small irregularities
 fixed in chart coordinates. The lake bed varies near the shore while the
 lake level comes from the spill elevation. Sampling, collision, ground cover
 and the water surface use the same regional source.

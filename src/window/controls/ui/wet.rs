@@ -141,6 +141,13 @@ pub(super) fn show(
                 if let Some(bend) = r["meander"].as_f64().filter(|x| *x > 0.) {
                     hint(ui, format!("Meandros · amplitude de referência {bend:.2} × largura do canal"));
                 }
+                if let Some(range) = r["channel_form"]["bank_width_range_m"].as_array() {
+                    hint(ui, format!("Largura entre margens · {:.1} a {:.1} m",
+                        range[0].as_f64().unwrap_or_default(), range[1].as_f64().unwrap_or_default()));
+                    hint(ui, format!("Escavação estimada · {:.0} m³ de solo e {:.0} m³ de rocha",
+                        r["channel_form"]["excavated_soil_m3"].as_f64().unwrap_or_default(),
+                        r["channel_form"]["excavated_rock_m3"].as_f64().unwrap_or_default()));
+                }
                 if let Some(target) = r["bank_target_m"].as_f64() {
                     hint(ui, format!("Espaçamento alvo nas margens · {target:.2} m"));
                 }

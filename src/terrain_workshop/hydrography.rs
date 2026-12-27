@@ -4,6 +4,9 @@ use super::{
     erosion::{self, Drainage},
     *,
 };
+mod channel;
+pub use channel::ChannelForm;
+use channel::{Channels, Section};
 use glam::DVec2;
 use serde_json::{Value, json};
 
@@ -25,6 +28,9 @@ pub struct Settings {
     /// Only publish perennial reaches that have a receiving lake in this chart.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lake_bound: Option<bool>,
+    /// Variable cross-sections with an erodible soil mantle above bedrock.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channel_form: Option<ChannelForm>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -38,11 +44,22 @@ impl Default for Settings {
             current_decay_m: None,
             meander: None,
             lake_bound: None,
+            channel_form: None,
         }
     }
 }
 impl Settings {
     pub(crate) fn validate(self, step: f64) -> Result<()> {
+        if let Some(form) = self.channel_form
+            && (!(0.0..=0.65).contains(&form.width_variation)
+                || !(0.0..=1000.).contains(&form.soil_depth_m)
+                || !(0.0..=1.).contains(&form.bedrock_erodibility)
+                || (form.soil_depth_m == 0. && form.bedrock_erodibility == 0.))
+        {
+            return Err(invalid(
+                "Channel form needs width variation 0..0.65, soil depth 0..1000 m and rock erodibility 0..1 with some erodible material",
+            ));
+        }
         if self.meander.is_some_and(|x| !(0.0..=2.).contains(&x)) {
             return Err(invalid("meander must be in 0..2 bankfull widths"));
         }
@@ -79,6 +96,7 @@ pub struct Water {
 pub(crate) struct Network {
     pub water: Vec<Water>,
     pub report: Value,
+    pub channels: Option<Channels>,
 }
 
 pub(super) fn generate(
@@ -249,7 +267,19 @@ pub(super) fn generate(
             let edge = (i % w).min(w - 1 - i % w).min(i / w).min(rows - 1 - i / w) as f64 * step;
             let limit = (1.6 * width).min(4. * step).min(edge);
             let bend = lateral * taper.min(1.) / (1. + grade * 6.);
-            bends[i] += normal * bend.clamp(-limit, limit);
+            bends[i] += normal
+                * if s.channel_form.is_some() {
+                    // A hard clamp flattens consecutive crests into long chords.
+                    let excursion = amplitude
+                        * width
+                        * (0.64 * angle.sin()
+                            + 0.28 * (1.91 * angle + 0.8).sin()
+                            + 0.08 * (3.28 * angle).sin());
+                    let offset = (bank + excursion) * taper.min(1.) / (1. + grade * 2.5);
+                    limit * (offset / limit.max(1e-6)).tanh()
+                } else {
+                    bend.clamp(-limit, limit)
+                };
         }
         // Relax the D8 staircase and rapid changes in valley orientation.
         // Jacobi updates preserve junctions regardless of traversal order.
@@ -309,7 +339,7 @@ pub(super) fn generate(
     // A new spring opens gradually. Keep lake outlets and the main stem
     // through each confluence at their established section.
     let mut opening = Vec::new();
-    if closed {
+    if closed || s.channel_form.is_some() {
         opening.resize(n, 1.);
         for &i in d.order.iter().rev() {
             if !active(i) || destination[i] == i || incoming[i] > 1 {
@@ -320,6 +350,65 @@ pub(super) fn generate(
                 0.
             } else {
                 (opening[a] + centre(a).distance(centre(i)) / (3. * s.bankfull_width_m)).min(1.)
+            };
+        }
+    }
+    let mut channels = s
+        .channel_form
+        .map(|form| Channels::new(w, rows, origin.into(), step, form));
+    let mut sections = Vec::new();
+    if let Some(form) = s.channel_form {
+        // Distances run along the routed channel, independent of grid axes.
+        // A lake initiates a fresh longitudinal profile at its spillway.
+        let mut distance = vec![0.; n];
+        let mut phase = vec![0.; n];
+        let mut to_lake = vec![f64::INFINITY; n];
+        for &i in &d.order {
+            if destination[i] == i {
+                to_lake[i] = 0.;
+            } else if active(i) {
+                let p = d.parent[i];
+                to_lake[i] = to_lake[p] + centre(i).distance(centre(p));
+            }
+        }
+        sections.resize(n, Section::default());
+        for &i in d.order.iter().rev() {
+            if !active(i) || destination[i] == i {
+                continue;
+            }
+            let a = upstream[i];
+            let p = d.parent[i];
+            let scale = scale_at(i);
+            let width = s.bankfull_width_m * scale;
+            let len = centre(a).distance(centre(i));
+            if a == i {
+                distance[i] = f64::INFINITY;
+            } else {
+                distance[i] = distance[a] + len;
+                phase[i] = phase[a] + std::f64::consts::TAU * len / (6. * width.max(step));
+            }
+            let angle = phase[i] + 0.58 * (0.47 * phase[i]).sin();
+            let bend = (centre(i) - centre(a))
+                .normalize_or_zero()
+                .perp_dot((centre(p) - centre(i)).normalize_or_zero());
+            let pool = 0.5 + 0.5 * (angle + 0.9).cos();
+            let shore = (distance[i].min(to_lake[i]) / (3. * width)).min(1.);
+            let inland = shore * shore * (3. - 2. * shore);
+            let variation = 0.66 * (angle - 0.5).sin() + 0.34 * (0.53 * angle + 1.2).sin();
+            let width_factor =
+                1. + form.width_variation * variation * inland + 0.38 * (1. - inland);
+            let growth = opening[i];
+            let radius = (0.5 * width * width_factor * (0.50 + 0.50 * growth)).max(step * 0.86);
+            let scour = (0.35 + 0.15 * scale + 0.33 * pool + 0.22 * bend.abs()).min(1.);
+            let excavation = s.incision_m * scour * (0.28 + 0.72 * growth);
+            let freeboard = 0.15
+                * excavation.min(form.soil_depth_m + excavation * form.bedrock_erodibility)
+                * inland;
+            sections[i] = Section {
+                radius,
+                excavation,
+                bias: -(bend * 2.8).clamp(-0.75, 0.75),
+                freeboard,
             };
         }
     }
@@ -351,12 +440,49 @@ pub(super) fn generate(
         let scale = scale_at(i);
         let r = (s.bankfull_width_m * 0.5 * scale).max(step * if closed { 1.35 } else { 0.8 });
         let depth = s.incision_m * (0.55 + 0.18 * scale);
-        let base = q / (r * depth);
+        let base = if let Some(form) = s.channel_form {
+            let section = sections[i];
+            let depth = section.excavation.min(form.soil_depth_m)
+                + (section.excavation - form.soil_depth_m).max(0.) * form.bedrock_erodibility;
+            q / (section.radius * (depth - section.freeboard).max(1e-6))
+        } else {
+            q / (r * depth)
+        };
         let speed = energy
             .get(i)
             .map_or(base, |v2| (base * base + v2).sqrt())
             .min(5.);
         peak_speed = peak_speed.max(speed);
+        if let Some(field) = channels.as_mut() {
+            let prev = upstream[i];
+            let next = d.parent[p];
+            let end = if active(p) && destination[p] != p {
+                sections[p]
+            } else {
+                Section {
+                    freeboard: 0.,
+                    ..sections[i]
+                }
+            };
+            let b = centre(p);
+            let after = if destination[p] == p {
+                b + ab
+            } else {
+                centre(next)
+            };
+            field.add([centre(prev), a, b, after], [sections[i], end], speed, q)?;
+            // Continue through the last wet lake node. A round cap at the
+            // first dry node otherwise pinches a diagonal spillway shut.
+            if destination[prev] == prev {
+                let lip = Section {
+                    freeboard: 0.,
+                    ..sections[i]
+                };
+                let start = centre(prev);
+                field.add([start, start, a, b], [lip, sections[i]], speed, q)?;
+            }
+            continue;
+        }
         let reach = (a - point(i))
             .abs()
             .max((centre(p) - point(i)).abs())
@@ -428,8 +554,12 @@ pub(super) fn generate(
     for (y, c) in h.iter_mut().zip(cut) {
         *y -= c;
     }
+    if let Some(field) = channels.as_mut() {
+        field.bake(h, &mut water);
+        length = field.length;
+    }
     let volume = water.iter().map(|v| v.depth_m).sum::<f64>() * step * step;
-    let report = json!({
+    let mut report = json!({
         "spring_count":spring_count,"springs":springs,"confluences":confluences,
         "current_decay_m":s.current_decay_m,"peak_channel_speed_m_s":peak_speed,
         "flat_reaches_with_inherited_current":carried_reaches,
@@ -438,5 +568,18 @@ pub(super) fn generate(
         "excluded_boundary_reaches":excluded,
         "outlets":if closed {"receiving_lakes"} else {"regional_boundary"}
     });
-    Ok(Network { water, report })
+    if let Some(field) = &channels {
+        report["channel_form"] = json!({
+            "settings":s.channel_form,
+            "bank_width_range_m":if length>0. {field.width_range} else {[0.;2]},
+            "excavated_soil_m3":field.soil_removed,
+            "excavated_rock_m3":field.rock_removed,
+            "bedrock_samples":field.exposed,
+        });
+    }
+    Ok(Network {
+        water,
+        report,
+        channels,
+    })
 }

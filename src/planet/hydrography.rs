@@ -177,8 +177,15 @@ impl Map {
                 + 0.065 * noise(point * 2.36, seed + 1)
                 + 0.021 * noise(point * 5.3, seed + 2)
         };
-        let uv = (p + scale * DVec2::new(offset(6121), offset(3412)) + DVec2::splat(self.half))
-            / self.step;
+        let warped = p + scale * DVec2::new(offset(6121), offset(3412));
+        let uv = (warped + DVec2::splat(self.half)) / self.step;
+        let mut cut = 0.;
+        let channels = self.data.channels.as_ref();
+        if let Some(field) = channels {
+            // Keep the surveyed spill planes from the coarse grid, but sample
+            // the continuous channel directly, even between dry grid vertices.
+            (cut, water) = field.sample(warped);
+        }
         let base = uv.round();
         let weights = |f: f64| {
             [
@@ -189,7 +196,6 @@ impl Map {
         };
         let wx = weights(uv.x - base.x);
         let wz = weights(uv.y - base.y);
-        let mut cut = 0.;
         let mut river = 0.;
         let mut lake = 0.;
         let mut lake_head = 0.;
@@ -207,8 +213,11 @@ impl Map {
                 let k = z as usize * self.w + x as usize;
                 let weight = a * b;
                 let sample = self.data.water[k];
-                cut += self.cut[k] * weight;
+                if channels.is_none() {
+                    cut += self.cut[k] * weight;
+                }
                 if sample.discharge_m3_s > 0. {
+                    if channels.is_some() { continue; }
                     river += weight;
                     water.depth_m += weight * sample.depth_m;
                     water.discharge_m3_s += weight * sample.discharge_m3_s;
@@ -232,7 +241,13 @@ impl Map {
             // A dry neighbour has negative clearance. Blending only positive
             // depths spreads a thin sheet over the whole spline footprint.
             let deficit = (1. - river - lake).max(0.) * 0.046 * self.incision;
-            let channel = (water.depth_m - deficit).max(0.) * fade;
+            let channel = if channels.is_some() {
+                river = if water.depth_m > 0. { 1. } else { 0. };
+                flow = DVec2::from(water.velocity_m_s);
+                water.depth_m * fade
+            } else {
+                (water.depth_m - deficit).max(0.) * fade
+            };
             let inundation = if lake > 1e-6 {
                 (lake_head - h).max(0.)
             } else {

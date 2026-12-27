@@ -22,6 +22,17 @@ lagos limitam a curva. Para que todo curso permanente publicado chegue
 a um lago, ative `lake_bound`. Esses dois campos ficam em `region.settings`
 no planeta e em `hydrography` no Terrain Workshop.
 
+Para variar o leito, adicione `channel_form` no mesmo local que `meander`.
+Experimente `{"width_variation":0.4,"soil_depth_m":2.5,"bedrock_erodibility":0.1}`.
+A largura muda ao longo do curso e a saída do lago se abre aos poucos. O
+canal se aprofunda no lado externo das curvas. A escavação pode atingir
+`incision_m` no solo. Neste exemplo, depois de 2,5 m de solo, cada metro
+adicional de escavação potencial remove 10 cm de rocha. A receita representa
+um perfil já formado. O painel **Rios e lagos da região** mostra estimativas
+de largura e volume removido. No planeta, use `bank_detail` acima de zero
+para amostrar a curva entre os pontos da grade. Consulte os
+[parâmetros e limites](hydrography.md#variable-channel-sections).
+
 Inclua a bacia receptora na região. Com `lake_bound` ativo, os trechos
 que só desaguariam fora da região ficam sem leito permanente.
 O relatório mostra a quantidade desses segmentos em `excluded_boundary_reaches`.
