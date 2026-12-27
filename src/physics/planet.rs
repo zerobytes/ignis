@@ -29,13 +29,18 @@ impl Simulation {
                 if center.x.hypot(center.z) >= 96. {
                     continue;
                 }
-                let Some((surface, depth)) = world.current_column(center) else {
+                let Some((surface, depth, current)) = world.current_column(center) else {
                     continue;
                 };
                 let velocity = glam::Vec3::from(<[f32; 3]>::from(*body.linvel()));
-                if let Some(obstacle) =
-                    crate::planet::hydrography::Obstacle::wet(lo, hi, surface, depth, velocity)
-                {
+                // Preserve the immersed height, but keep the wetted width
+                // independent of yaw (a rotated world AABB grows at 45°).
+                let size = collider.shape().compute_local_aabb().half_extents();
+                let extents = glam::Vec3::new(size.x, (hi.y - lo.y) * 0.5, size.z);
+                if let Some(obstacle) = crate::planet::hydrography::Obstacle::wet(
+                    center - extents, center + extents, surface, depth, velocity, current,
+                    world.config.document.surface_gravity_mps2 as f32,
+                ) {
                     out.push(obstacle);
                 }
             }

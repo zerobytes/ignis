@@ -38,6 +38,10 @@ impl Bounds {
     pub(crate) fn distance_squared(self, p: Vec3) -> f32 {
         p.distance_squared(p.clamp(self.lo, self.hi))
     }
+    pub(crate) fn expand(&mut self, margin: f32) {
+        self.lo -= Vec3::splat(margin);
+        self.hi += Vec3::splat(margin);
+    }
     pub(crate) fn include(&mut self, p: Vec3) {
         self.lo = self.lo.min(p);
         self.hi = self.hi.max(p);

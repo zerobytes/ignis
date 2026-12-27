@@ -104,7 +104,7 @@ impl Engine {
             report["local_current_obstacles"] = json!(obstacles.len());
             report["nearest_current_obstacle"] = json!(obstacles.iter()
                 .min_by(|a,b| a.center.length_squared().total_cmp(&b.center.length_squared()))
-                .map(|b|json!({"center":b.center.to_array(),"radius_m":b.radius,"velocity_m_s":b.velocity.to_array(),"blockage":b.blockage})));
+                .map(|b|json!({"center":b.center.to_array(),"radius_m":b.radius,"velocity_m_s":b.velocity.to_array(),"current_m_s":b.current.to_array(),"head_scale_m":b.head*b.blockage,"blockage":b.blockage})));
             let actor = &world.config.actor;
             let emitter = self.simulation.contact_emitter(actor);
             report["plant_contact"] = world

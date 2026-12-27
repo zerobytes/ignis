@@ -112,16 +112,7 @@ pub(in crate::planet) fn place(
                         "River stone vertex budget exceeded; increase stone_spacing_m or reduce stone_detail",
                     ));
                 }
-                candidates.push((
-                    diameter,
-                    seed,
-                    kind,
-                    center,
-                    unit,
-                    thickness,
-                    blocks,
-                    water.depth_m as f32,
-                ));
+                candidates.push((diameter, seed, kind, center, unit, thickness, blocks, water));
             }
         }
     }
@@ -139,7 +130,7 @@ pub(in crate::planet) fn place(
         .min((budget - count * minimum) / 120);
     let large = medium.min((budget - count * minimum - medium * 120) / 480);
     let mut obstacles = Vec::with_capacity(count);
-    for (index, (diameter, seed, kind, center, unit, thickness, blocks, depth)) in
+    for (index, (diameter, seed, kind, center, unit, thickness, blocks, water)) in
         candidates.into_iter().enumerate()
     {
         let r = |i: u64| random(seed ^ i.wrapping_mul(0x9e3779b97f4a7c15));
@@ -231,8 +222,17 @@ pub(in crate::planet) fn place(
             lo = lo.min(p.into());
             hi = hi.max(p.into());
         }
+        let depth = water.depth_m as f32;
         let surface = center.y as f32 + depth;
-        if let Some(body) = super::Obstacle::wet(lo, hi, surface, depth, Vec3::ZERO) {
+        if let Some(body) = super::Obstacle::wet(
+            lo,
+            hi,
+            surface,
+            depth,
+            Vec3::ZERO,
+            map.current(anchor, water),
+            map.gravity,
+        ) {
             obstacles.push(body);
         }
         faces.extend(rock.triangles.into_iter().map(|f| f.map(|i| base + i)));

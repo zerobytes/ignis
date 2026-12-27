@@ -345,24 +345,36 @@ tiles. A project-supplied rock map overrides the procedural rock palette.
 
 ## Local current around obstacles
 
-On perennial surface water the native renderer splits the incident flow around
-obstacles, shelters the downstream side and advects short ripples, breaking
-foam and alternating eddies with the local current. This is a visual
-approximation. Discharge, water level, KCC forces and the sampled hydraulic
-velocity remain unchanged. There is no stored wake after the body leaves.
+Perennial streams locally displace the rendered surface, its optical depth
+and its normal. The splitting current carries ripples through the disturbed
+area. There is no painted foam mask. This is a free-surface approximation
+for rendering. The sampled hydraulic velocity, discharge, collision, KCC
+forces and water inventory stay unchanged. No trail persists after removal.
 
-- Fixed channel rocks cache a circular approximation at tile generation using
-  their final mesh bounds and the sampled water column. Submergence attenuates
-  the response. Changes to rain level do not rebuild the cache.
-- The same footprint calculation uses enabled, non-sensor entity colliders
-  each frame. Flow is relative to the body's current velocity, so standing
-  still in a moving stream still produces a wake. The surface planet session
-  currently admits a single Player/KCC. This does not expand actor support.
-- A local 32 by 32 index of 6 m cells avoids scanning the river per pixel.
-  It lists up to 24 influences per cell, prioritizing live bodies. Fade is
-  radial over 60–94 m from the player. Radius is limited to 0.06–4 m.
-- The optional project companion field `channel_wake_strength` defaults to 1.
-  Use 0 to skip the effect or a value up to 2 to amplify it. Inspect
-  `resident_wet_stones`, `local_current_obstacles`, `nearest_current_obstacle`
-  and `channel_wake_strength` with `inspect_planet_runtime`. The local count
-  includes eligible obstacles even where still water produces no wake.
+- Each obstacle samples the incident current in the watershed frame. Rock
+  placement caches this vector with the wetted footprint in tile space.
+  Enabled non-sensor entity colliders sample it each frame. Rotation into
+  the player frame applies equally to rock position and flow. Horizontal
+  body speed relative to the stream modulates amplitude only. Turning an
+  upright collider keeps its local width. The planet session currently
+  admits a single Player/KCC.
+- The velocity head `speed² / (2 g)` uses the planet's gravity. The model
+  scales this by 0.65, caps the result by radius, depth and 0.24 m, then
+  applies motion, submergence and author strength. Smooth pressure lobes
+  give an upstream rise, lateral shoulders and a longer downstream dip.
+  Two travelling crests diverge from the shoulders downstream within 32 m.
+  Their derivatives guide reflections. The profile and limits are artistic
+  choices, not an empirical fit. A nearly still channel has no pressure wake.
+  See [USGS, open-channel energy](https://pubs.usgs.gov/of/1988/0707/report.pdf#page=51)
+  and [free-surface profiles around cylinders](https://pdfs.semanticscholar.org/ddfe/92e40ad5906badbc626d35690da1d13ae06c.pdf#page=12).
+- A 32 by 32 index of 6 m cells limits the search to 24 influences per
+  cell, prioritizing live bodies. Within 32 m, shared edges near obstacles
+  can split up to three times. Beyond that the existing mesh carries the
+  disturbance, fading over 60–94 m. Dry points retain their original
+  elevation. Rock footprints use the permanent water level.
+- The project field `channel_wake_strength` defaults to 1. Set 0 to skip
+  or up to 2 to amplify. Inspect `resident_wet_stones`, `local_current_obstacles`,
+  `nearest_current_obstacle` and `channel_wake_strength` with
+  `inspect_planet_runtime`. The nearest record distinguishes body
+  `velocity_m_s` from river `current_m_s`. Its `head_scale_m` is the scale
+  before spatial attenuation, not a measurement at a vertex.

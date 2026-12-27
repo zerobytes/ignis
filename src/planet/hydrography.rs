@@ -4,6 +4,8 @@ use crate::terrain_workshop::hydrography::{Bed, Geology, Lithology, Network, Set
 use glam::{DMat3, DVec2};
 use std::sync::{Arc, Mutex};
 mod stones;
+mod wakes;
+pub(crate) use wakes::Wakes;
 pub(super) use stones::place;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -44,6 +46,7 @@ impl Region {
 pub(super) struct Map {
     pub basis: DMat3,
     radius: f64,
+    gravity: f32,
     w: usize,
     pub step: f64,
     half: f64,
@@ -101,6 +104,7 @@ impl Map {
         }
         let map = Arc::new(Self {
             wet_prefix,
+            gravity: doc.surface_gravity_mps2 as f32,
             bed: heights,
             basis,
             radius,
@@ -418,8 +422,17 @@ pub(super) fn bed_vertex(rock: Lithology, bed: Bed, xz: DVec2) -> [f32; 3] {
 pub(crate) struct Obstacle {
     pub center: glam::Vec3,
     pub velocity: glam::Vec3,
+    pub current: glam::Vec3,
+    pub head: f32,
     pub radius: f32,
     pub blockage: f32,
+}
+
+impl Map {
+    pub(super) fn current(&self, anchor: residency::Anchor, water: Water) -> glam::Vec3 {
+        let [x, z] = water.velocity_m_s;
+        (anchor.basis.transpose() * (self.basis * DVec3::new(x, 0., z))).as_vec3()
+    }
 }
 
 impl Obstacle {
@@ -429,6 +442,8 @@ impl Obstacle {
         surface: f32,
         depth: f32,
         velocity: glam::Vec3,
+        current: glam::Vec3,
+        gravity: f32,
     ) -> Option<Self> {
         let extent = (hi - lo) * 0.5;
         let radius = (extent.x * extent.z).sqrt().min(4.);
@@ -440,9 +455,21 @@ impl Obstacle {
             * (1. - (surface - hi.y).max(0.) / radius).powi(2);
         let mut center = (hi + lo) * 0.5;
         center.y = surface;
+        // Scale the pressure response with incident velocity head. Translation
+        // modulates its strength but must never reverse the downstream axis.
+        let planar = |v: glam::Vec3| glam::Vec2::new(v.x, v.z);
+        let speed = planar(current).length();
+        let relative = planar(current - velocity).length();
+        let gain = (relative / speed.max(0.02)).clamp(0.55, 1.35);
+        let head = if gravity > 0. && speed >= 0.02 {
+            (speed * speed / (2. * gravity) * 0.65)
+                .min(0.47 * radius).min(0.38 * depth).min(0.24) * gain
+        } else { 0. };
         Some(Self {
             center,
             velocity,
+            current,
+            head,
             radius,
             blockage,
         })
@@ -608,6 +635,7 @@ pub(super) fn draw<'a>(
 pub(crate) fn visible_chunks(
     batches: &[Draw],
     vp: glam::Mat4,
+    wakes: &Wakes,
     out: &mut Vec<crate::render_earthwork::Chunk>,
 ) {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -635,7 +663,26 @@ pub(crate) fn visible_chunks(
             points,
         } = batch;
         let world = glam::Mat4::from_rotation_translation(*rotation, *offset);
-        if !bounds.visible(vp, world) {
+        let local = wakes.active() && bounds.distance_squared(rotation.inverse() * -*offset) < 96.*96.;
+        let mut visible = *bounds;
+        if local { visible.expand(0.4); }
+        if !visible.visible(vp, world) {
+            continue;
+        }
+        if local {
+            for tri in points.chunks_exact(3) {
+                let face = [0, 1, 2].map(|i| {
+                    let p = tri[i];
+                    Point {
+                        pos: *rotation * p.pos + *offset,
+                        normal: *rotation * p.normal,
+                        current: *rotation * p.current,
+                        depth: p.depth,
+                    }
+                });
+                wakes.emit(face, 3, &mut vertices);
+                if vertices.len() >= 393216 { flush(&mut vertices); }
+            }
             continue;
         }
         for p in points.iter() {
@@ -644,6 +691,7 @@ pub(crate) fn visible_chunks(
                 (*rotation * p.normal).to_array(),
                 (*rotation * p.current).to_array(),
             );
+            v.rest_position = [0.; 3];
             v.material_projection_weights = [(p.depth * 50.).min(1.), p.depth, 2.];
             vertices.push(v);
             if vertices.len() == 393216 {

@@ -98,9 +98,7 @@ impl Settings {
 
 pub(crate) struct Gpu {
     pub view: wgpu::TextureView,
-    pub wakes: wgpu::Buffer,
-    cells: Vec<Vec<[[f32; 4]; 2]>>,
-    staging: Vec<[f32; 4]>,
+    pub wakes: crate::planet::hydrography::Wakes,
     source: Option<Arc<Images>>,
 }
 impl Gpu {
@@ -123,14 +121,7 @@ impl Gpu {
     pub fn new(device: &wgpu::Device) -> Self {
         Self {
             view: Self::texture(device, 1).create_view(&Default::default()),
-            wakes: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("Local water obstacle grid"),
-                size: (SIDE * SIDE * (1 + 2 * MAX_CELL) * 16) as u64,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
-            cells: vec![Vec::new(); SIDE * SIDE],
-            staging: Vec::new(),
+            wakes: Default::default(),
             source: None,
         }
     }
@@ -147,7 +138,7 @@ impl Gpu {
         }
         self.source = images.cloned();
         let Some(images) = images else {
-            self.view = Self::texture(device, 1).create_view(&Default::default());
+            *self = Self::new(device);
             return true;
         };
         let texture = Self::texture(device, images.size);
@@ -197,53 +188,5 @@ impl Gpu {
         }
         self.view = texture.create_view(&Default::default());
         true
-    }
-}
-
-// Match the 6 m cells in channel.wgsl. Cell lists include the entire wake
-// footprint. The player frame moves, but no samples are snapped to this grid.
-const SIDE: usize = 32;
-const MAX_CELL: usize = 24;
-impl Gpu {
-    pub fn upload_wakes(
-        &mut self,
-        queue: &wgpu::Queue,
-        bodies: &[crate::planet::hydrography::Obstacle],
-    ) {
-        if bodies.is_empty() {
-            return;
-        }
-        for cell in &mut self.cells {
-            cell.clear();
-        }
-        for b in bodies {
-            let r = b.radius;
-            let p = b.center;
-            let reach = r * 7.5 + 0.5;
-            let cell = |x: f32| {
-                ((x / 6.).floor() as i32 + SIDE as i32 / 2).clamp(0, SIDE as i32 - 1) as usize
-            };
-            let record = [
-                [p.x, p.z, r, b.blockage],
-                [b.velocity.x, b.velocity.z, p.y, 0.],
-            ];
-            for z in cell(p.z - reach)..=cell(p.z + reach) {
-                for x in cell(p.x - reach)..=cell(p.x + reach) {
-                    let list = &mut self.cells[z * SIDE + x];
-                    // Bodies arrive before stones, which are sorted by size in
-                    // adaptive mode. Bound fragment work in dense deposits.
-                    if list.len() < MAX_CELL {
-                        list.push(record);
-                    }
-                }
-            }
-        }
-        self.staging.clear();
-        self.staging.resize(SIDE * SIDE, [0.; 4]);
-        for (index, list) in self.cells.iter().enumerate() {
-            self.staging[index] = [self.staging.len() as f32, list.len() as f32, 0., 0.];
-            self.staging.extend(list.iter().flatten().copied());
-        }
-        queue.write_buffer(&self.wakes, 0, bytemuck::cast_slice(&self.staging));
     }
 }

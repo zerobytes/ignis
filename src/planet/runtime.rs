@@ -701,14 +701,16 @@ impl World {
             normals: Arc::new(normals),
         })
     }
-    pub(crate) fn current_column(&self, center: glam::Vec3) -> Option<(f32, f32)> {
+    pub(crate) fn current_column(&self, center: glam::Vec3) -> Option<(f32, f32, glam::Vec3)> {
         let map = self.sampler.hydro.as_ref()?;
         let (unit, _) = self.anchor.unproject(center.as_dvec3());
         let bed = self.sampler.height(unit);
-        let depth = map.water(unit, bed).depth_m;
+        let water = map.water(unit, bed);
+        let depth = water.depth_m;
         Some((
             self.anchor.project(unit, bed + depth).y as f32,
             depth as f32,
+            map.current(self.anchor, water),
         ))
     }
 
@@ -721,6 +723,7 @@ impl World {
                 if center.x.hypot(center.z) < 96. {
                     out.push(super::hydrography::Obstacle {
                         center,
+                        current: rotation * obstacle.current,
                         ..*obstacle
                     });
                 }
