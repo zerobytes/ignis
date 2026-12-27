@@ -33,6 +33,10 @@ de largura e volume removido. No planeta, use `bank_detail` acima de zero
 para amostrar a curva entre os pontos da grade. Consulte os
 [parâmetros e limites](hydrography.md#variable-channel-sections).
 
+Para planejar o leito, os afloramentos e a vegetação de margem, consulte
+[Como o rio forma o leito e as margens](references/rivers/formacao-de-rios.pt-BR.md).
+O guia distingue os recursos atuais das propostas de geração.
+
 Inclua a bacia receptora na região. Com `lake_bound` ativo, os trechos
 que só desaguariam fora da região ficam sem leito permanente.
 O relatório mostra a quantidade desses segmentos em `excluded_boundary_reaches`.
