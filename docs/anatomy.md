@@ -83,6 +83,38 @@ For wrist motion, opposition and individual finger controls, see
 Quadrupeds use the defaults. For complete body recipes see
 [body types](anatomy-muscles.md#body-types).
 
+## Humanoid bind proportions
+
+Use the recipes under `anatomy.templates.physiques` for these examples.
+The table gives distances in millimetres from `anatomy.compile` with
+`detailed: true`, before muscle pose or tissue generation. Spans use both
+sides. Segment lengths use the left side and all three coordinates.
+
+| Physique | Shoulder span | Hip span | Upper arm | Forearm | Thigh | Lower leg |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| male_standard | 378.8 | 185.8 | 327.8 | 278.1 | 422.9 | 425.8 |
+| female_standard | 290.5 | 192.6 | 307.5 | 260.8 | 405.4 | 395.5 |
+| bodybuilder | 450.2 | 205.0 | 354.5 | 287.5 | 431.8 | 434.8 |
+| bodybuilder with arm_clearance set to zero | 450.2 | 205.0 | 339.0 | 287.5 | 431.8 | 434.8 |
+
+The arm chain uses `humerus`, `forearm`, and `wrist`. The leg chain uses
+`femur`, `shin`, and `ankle`. Append `_left` or `_right` to each name.
+The spans measure joint centers. Surface widths also depend on the bony
+landmarks outside the joints and the overlying tissues.
+
+Version 1 couples several dimensions when editing a physique:
+
+- Upper-arm length depends on stature and lateral clearance. Forearm length
+  is a fixed fraction of stature. To isolate muscular development, keep the
+  recipe and pose fixed and vary the muscle settings.
+- Rib lateral reach scales with the product of shoulder ratio and rib width.
+  Keeping this product fixed preserves the lateral rib stations at a given
+  stature and flare, subject to recipe limits.
+- Raising the hip changes lumbar spacing below the fixed thoracic base at
+  65.8% of stature. It also increases hip-to-ankle reach. The ankle stays
+  at 4.5% of stature. Knee offset in depth makes the thigh fraction of 3D
+  segment length differ from the vertical fraction.
+
 ## Humanoid shape
 
 The controls below are optional for a version 1 humanoid. A value of one
