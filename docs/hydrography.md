@@ -250,8 +250,15 @@ and the water surface use the same regional source.
 Each extra pass can halve the spacing at the waterline. A 6.08 m raster
 targets 1.52 m at level 2, 76 cm at 3 and 38 cm at 4. These are targets.
 The base tile density and the split budget also constrain the final spacing.
-Deep interiors skip the fine passes. Shared edges depend on the same endpoint
-samples regardless of player position. Recheck the spawn with
+Deep interiors skip the fine passes. For continuous channels the mesh also
+follows the dry crest. Edges crossing the limit of excavation subdivide even
+when both ends are dry. Along the bank, including shallow submerged slopes,
+the generator compares the cut at the midpoint against linear interpolation
+and splits when the difference exceeds 6% of the target spacing. This guides
+sampling within the pass budget and does not bound the final vertical error.
+Shared edges use identical samples regardless of player position. When two
+sides split, the shorter diagonal connects the remaining quadrilateral.
+Recheck the spawn with
 `query_planet_placement` after changing the bed.
 
 ## Inspection and gameplay

@@ -314,18 +314,62 @@ impl Map {
     }
 }
 
-// Split decisions depend only on the two endpoints. Adjacent triangles
-// (even on a different cube face) therefore get exactly the same new edge.
+#[derive(Clone, Copy)]
+pub(super) struct BankSample {
+    depth: f64,
+    cut: f64,
+}
+
+impl Map {
+    pub(super) fn bank_sample(&self, u: DVec3, bed: f64) -> BankSample {
+        let (cut, water) = if self.detail > 0 {
+            self.profile(u, Some(bed))
+        } else {
+            (0., self.water(u, bed))
+        };
+        BankSample { depth: water.depth_m, cut }
+    }
+
+    fn split_bank(&self, a: BankSample, b: BankSample, mid: DVec3, length: f64, finest: f64) -> bool {
+        let low = a.depth.min(b.depth);
+        let high = a.depth.max(b.depth);
+        if high > 0.001 && (low <= 0.001
+            || low < 0.15 * self.incision * length / self.step
+            || (length > self.step * 0.72 && low < self.incision))
+        {
+            return true;
+        }
+        // The crest can be entirely dry. Resolve the transition from
+        // untouched soil to the carved bank even above the waterline.
+        let channel = self.detail > 0 && self.data.channels.is_some();
+        let bank = channel && low < self.incision * 0.35;
+        if bank && (a.cut > 0.) != (b.cut > 0.) {
+            return true;
+        }
+        let shelf = self.geology().is_some() && length > self.step * 0.35;
+        if !(shelf || bank) || (a.cut.max(b.cut) <= 0. && !self.covers(mid, length)) {
+            return false;
+        }
+        let cut = self.cut(mid);
+        // Compare incision rather than absolute height so unrelated
+        // hillside relief cannot consume the river's refinement budget.
+        (shelf && cut > 0.05) || (bank && (cut - (a.cut + b.cut) * 0.5).abs() > finest * 0.06)
+    }
+}
+
+// Each decision uses only the shared edge and the fixed regional field.
+// Neighbours on different cube faces therefore agree on the split.
 pub(super) fn refine(
     map: &Map,
     mut units: Vec<DVec3>,
-    mut depths: Vec<f64>,
+    mut banks: Vec<BankSample>,
     faces: &mut Vec<[u32; 3]>,
-    mut insert: impl FnMut(DVec3) -> Result<f64>,
+    mut insert: impl FnMut(DVec3) -> Result<BankSample>,
 ) -> Result<()> {
     let finest = map.step / f64::from(1u32 << map.detail);
     for _ in 0..3 + map.detail {
         let mut edges = std::collections::HashMap::new();
+        let previous = units.len();
         let mut next = Vec::with_capacity(faces.len());
         for tri in faces.drain(..) {
             let mut m = [None; 3];
@@ -337,41 +381,28 @@ pub(super) fn refine(
                 if length <= finest * 1.45 {
                     continue;
                 }
-                let mid = (u + v).normalize();
-                if length <= map.step * 1.45 {
-                    // Resolve the channel first, then concentrate smaller
-                    // edges along the waterline, leaving deep interiors alone.
-                    let x = depths[a as usize];
-                    let y = depths[b as usize];
-                    let threshold = 0.15 * map.incision * length / map.step;
-                    let crosses = (x > 0.001) != (y > 0.001);
-                    let shallow = x.max(y) > 0.001 && x.min(y) < threshold;
-                    let bed =
-                        length > map.step * 0.72 && x.max(y) > 0.001 && x.min(y) < map.incision;
-                    let shelf = map.geology().is_some() && length > map.step * 0.35
-                        && map.covers(mid, length) && map.cut(mid) > 0.05;
-                    if !(crosses || shallow || bed || shelf) {
-                        continue;
-                    }
-                } else if !map.covers(mid, length * 1.5) {
+                let key = (a.min(b), a.max(b));
+                if let Some(&decision) = edges.get(&key) {
+                    m[k] = decision;
                     continue;
                 }
-                let key = (a.min(b), a.max(b));
-                let id = if let Some(&id) = edges.get(&key) {
-                    id
+                let mid = (u + v).normalize();
+                let split = if length <= map.step * 1.45 {
+                    map.split_bank(banks[a as usize], banks[b as usize], mid, length, finest)
                 } else {
+                    map.covers(mid, length * 1.5)
+                };
+                if split {
                     if units.len() >= 300_000 {
                         return Err(invalid(
                             "Watershed refinement exceeds 300k vertices per tile",
                         ));
                     }
-                    depths.push(insert(mid)?);
-                    let id = units.len() as u32;
+                    banks.push(insert(mid)?);
+                    m[k] = Some(units.len() as u32);
                     units.push(mid);
-                    edges.insert(key, id);
-                    id
-                };
-                m[k] = Some(id);
+                }
+                edges.insert(key, m[k]);
             }
             match m {
                 [None, None, None] => next.push(tri),
@@ -385,17 +416,24 @@ pub(super) fn refine(
                         .unwrap();
                     let (a, b, c) = (tri[k], tri[(k + 1) % 3], tri[(k + 2) % 3]);
                     let x = m[k].unwrap();
-                    next.push([a, x, c]);
                     if let Some(y) = m[(k + 1) % 3] {
-                        next.extend([[x, b, y], [x, y, c]])
+                        next.push([x, b, y]);
+                        // Use the shorter diagonal of the remaining quad
+                        // to avoid long fans across the bank.
+                        let span = |i: u32, j: u32| units[i as usize].distance_squared(units[j as usize]);
+                        if map.detail > 0 && span(a, y) < span(x, c) {
+                            next.extend([[a, x, y], [a, y, c]]);
+                        } else {
+                            next.extend([[a, x, c], [x, y, c]]);
+                        }
                     } else {
-                        next.push([x, b, c])
+                        next.extend([[a, x, c], [x, b, c]]);
                     }
                 }
             }
         }
         *faces = next;
-        if edges.is_empty() {
+        if units.len() == previous {
             break;
         }
     }

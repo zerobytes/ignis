@@ -125,7 +125,7 @@ pub(super) fn compile_prepared(
     };
     let hydro = sampler.hydro.as_ref().filter(|_| faces == 1 && basis.is_some());
     let mut units = Vec::new();
-    let mut depths = Vec::new();
+    let mut banks = Vec::new();
     let mut positions = Vec::with_capacity(count);
     let mut triangles = Vec::with_capacity(faces * 2 * usize::from(n).pow(2));
     let mut welded = BTreeMap::new();
@@ -181,7 +181,7 @@ pub(super) fn compile_prepared(
                     let (pf, h) = project(d)?;
                     if let Some(map) = hydro {
                         units.push(d);
-                        depths.push(map.water(d, h).depth_m);
+                        banks.push(map.bank_sample(d, h));
                     }
                     let i = positions.len() as u32;
                     positions.push(pf);
@@ -203,10 +203,10 @@ pub(super) fn compile_prepared(
         }
     }
     if let Some(map) = hydro {
-        hydrography::refine(map, units, depths, &mut triangles, |d| {
+        hydrography::refine(map, units, banks, &mut triangles, |d| {
             let (pf, h) = project(d)?;
             positions.push(pf);
-            Ok(map.water(d, h).depth_m)
+            Ok(map.bank_sample(d, h))
         })?;
         document.orbit_tile_budget(positions.len())?;
     }
