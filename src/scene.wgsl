@@ -47,6 +47,7 @@ struct Globals {
     water_color:vec4<f32>,
     water_lens:vec4<f32>,
     water_projection:vec4<f32>,
+    channel_metric:vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var shadow_map: texture_depth_2d;
@@ -937,7 +938,9 @@ fn gravel_caps(p:vec2<f32>,seed:u32,share:f32,aa:f32)->vec3<f32> {
     return vec3<f32>(smoothstep(-aa,aa+0.04,cap),rise,tone);
 }
 
+fn mapped_channel(v:VertexOut,fp:f32)->SurfaceSample { return SurfaceSample(); }
 fn channel_surface(v:VertexOut,fp:f32)->SurfaceSample {
+    if globals.channel_metric.x>0. {return mapped_channel(v,fp);}
     let p=v.material_projection_weights.yz;
     if v.chart0.w>3.5 {
         return river_stone(v.chart1.xyz,normalize(v.normal),v.chart0.w-4.,p,fp);

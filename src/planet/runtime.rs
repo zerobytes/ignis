@@ -147,6 +147,7 @@ struct Resource {
     normals: Arc<Vec<[f32; 3]>>,
 }
 pub(crate) struct World {
+    pub channel_materials: Option<Arc<crate::render::channel::Images>>,
     last_prepare_ms: f64,
     pub config: Config,
     pub contact: Option<super::contact::State>,
@@ -311,6 +312,7 @@ impl World {
         let initial_forward = -anchor.basis.z_axis;
         let mut out = Self {
             contact: None,
+            channel_materials: None,
             last_prepare_ms: 0.,
             config,
             sampler,
@@ -965,6 +967,7 @@ impl World {
             "chart_xyz_m":self.chart_xyz_m(),
             "hydrography":self.sampler.hydrography(),"perennial_water":self.perennial_water(),
             "water_triangles":self.cache.values().flat_map(|r| &r.water).map(|b|b.triangles()).sum::<usize>(),
+            "channel_materials":self.channel_materials.as_ref().map(|m|serde_json::json!({"resolution":m.size,"rock_width_m":m.metric[0],"gravel_width_m":m.metric[2]})),
             "resident_channel_stone_triangles":self.cache.values().map(|r| r.asset.geometry.triangles.len() - r.ground_triangles).sum::<usize>(),
             "resident_channel_stones":self.cache.values().map(|r| r.channel_stones).sum::<usize>(),
             "terrain_vertices":self.cache.values().map(|r|r.asset.geometry.positions.len()).sum::<usize>(),

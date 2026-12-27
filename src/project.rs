@@ -43,6 +43,8 @@ struct SceneRuntime {
     environment_path: Option<String>,
     #[serde(default)]
     plant_contact: crate::planet::contact::Settings,
+    #[serde(default)]
+    channel_materials: Option<crate::render::channel::Settings>,
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -220,6 +222,10 @@ impl Service {
                 .into(),
             )?;
             engine.set_plant_contact(link.plant_contact)?;
+            if let Some(maps) = link.channel_materials {
+                let world = engine.simulation.planet.as_mut().ok_or_else(|| invalid("Missing planet"))?;
+                world.channel_materials = Some(maps.load(self)?);
+            }
             if let Some(path)=link.horizon_path {
                 let horizon=self.read(&path)?;
                 engine.execute(Command::SetPlanetHorizon{horizon:Some(horizon)}.into())?;

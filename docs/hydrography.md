@@ -305,3 +305,40 @@ limit and 300k vertices per refined tile still apply. Rasterization is limited t
 samples and reference widths of at most 32 intervals. A single cached map is
 reused for identical documents. The existing rolling Earthwork grids determine
 the size and cost of the active simulation.
+
+## Local rock and gravel textures
+
+A planet project can supply optional `channel_materials` in the scene's
+`.runtime.json` companion. Load the project scene in the editor, in Play
+or via the project API. Inspect `channel_materials` in `inspect_planet_runtime`
+for the loaded resolution and widths. Omitting the block keeps the procedural
+materials. The geometry, collision and channel settings are independent.
+
+```json
+{
+  "channel_materials": {
+    "rock": {
+      "diffuse": "materials/rock.png",
+      "arm": "materials/rock_arm.png",
+      "displacement": "materials/rock_height.png",
+      "width_m": 1.5, "relief_m": 0.05
+    },
+    "gravel": {
+      "diffuse": "materials/bed.png",
+      "arm": "materials/bed_arm.png",
+      "displacement": "materials/bed_height.png",
+      "width_m": 2.9, "relief_m": 0.1
+    }
+  }
+}
+```
+
+Supply seamless square PNGs of one common power-of-two size from 64 to
+2048. Paths are relative to the project. Diffuse is sRGB. The linear ARM
+map supplies ambient occlusion in red and roughness in green. Metalness is
+ignored. Height uses red or grayscale, white high, reduced to eight bits
+on import. Width is the physical repeat size (0.1–100 m). Relief scales
+the height range for lighting (0–0.5 m), without moving collision or
+geometry. The four RGBA8 layers with mipmaps cost about 85 MiB on the GPU
+at 2048, or 21 MiB at 1024. The native renderer shares the maps across
+tiles. A project-supplied rock map overrides the procedural rock palette.

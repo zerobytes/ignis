@@ -6,6 +6,7 @@ use glam::{Mat4, Vec3};
 pub(crate) mod anatomy;
 mod core_pipelines;
 mod plant_contact;
+pub(crate) mod channel;
 pub(crate) mod fixed_materials;
 pub(crate) mod gpu_timing;
 pub mod object_impostor;
@@ -27,7 +28,10 @@ pub(crate) fn shader_source() -> String {
     }
 }
 pub(crate) fn scene_shader_source() -> String {
-    let source = shader_source();
+    let source = shader_source().replace(
+        "fn mapped_channel(v:VertexOut,fp:f32)->SurfaceSample { return SurfaceSample(); }",
+        include_str!("render/channel.wgsl"),
+    );
     if crate::world_ambient::requested() {
         source.replace(
             "fn world_ambient_visibility(world:vec3<f32>,normal:vec3<f32>)->f32 {return 1.;}",
@@ -92,6 +96,7 @@ struct Globals {
     weather_sky: [f32; 4],
     water_film: crate::planet::wet::Gpu,
     water_projection: [f32; 4],
+    channel_metric: [f32; 4],
 }
 
 #[cfg(test)]
@@ -196,6 +201,7 @@ fn scene_bindings(
     environment: &crate::environment_gpu::Gpu,
     contact: &plant_contact::Volume,
     fixed: &fixed_materials::Gpu,
+    channel: &channel::Gpu,
     ambient: &crate::world_ambient::Field,
 ) -> wgpu::BindGroup {
     let [volume, linear, joints] = contact.entries();
@@ -204,6 +210,7 @@ fn scene_bindings(
         layout,
         entries: &[
             volume, linear, joints,
+            wgpu::BindGroupEntry { binding: 20, resource: wgpu::BindingResource::TextureView(&channel.view) },
             wgpu::BindGroupEntry {
                 binding: 0,
                 resource: uniform.as_entire_binding(),
@@ -706,6 +713,7 @@ pub struct Renderer {
     shadow_cache_enabled: bool,
     shadow_cache_eligible: bool,
     fixed_materials: fixed_materials::Gpu,
+    channel: channel::Gpu,
     material_cache: Option<Vec<crate::materials::GpuMaterial>>,
     material_source: Vec<crate::materials::Material>,
     environment: crate::environment_gpu::Gpu,
@@ -914,6 +922,7 @@ impl Renderer {
                     },
                     count: None,
                 },
+                fixed_texture_layout(20),
                 fixed_texture_layout(9),
                 fixed_texture_layout(10),
                 fixed_texture_layout(11),
@@ -950,6 +959,7 @@ impl Renderer {
         let environment = crate::environment_gpu::Gpu::new(&device);
         let contact = plant_contact::Volume::new(&device);
         let fixed_materials = fixed_materials::Gpu::new(&device);
+        let channel = channel::Gpu::new(&device);
         let world_ambient = crate::world_ambient::Field::new(&device, &queue);
         let bind_group = scene_bindings(
             &device,
@@ -961,6 +971,7 @@ impl Renderer {
             &environment,
             &contact,
             &fixed_materials,
+            &channel,
             &world_ambient,
         );
         // Separate depth-only bindings avoid sampling the map while rendering into it.
@@ -1165,6 +1176,7 @@ impl Renderer {
             shadow_cache_enabled: !std::env::var("IGNIS_SHADOW_CACHE").is_ok_and(|v| v == "0"),
             shadow_cache_eligible: false,
             fixed_materials,
+            channel,
             material_cache: None,
             material_source: Vec::new(),
             transparent_pipeline,
@@ -1738,9 +1750,10 @@ impl Renderer {
             && self.object_impostor.is_none()
             && self.surface_field.is_none()
             && !self.instanced.has_microgeometry();
+        let channel_changed = self.channel.prepare(&self.device, &self.queue, scene.meshes.channel_materials.as_ref());
         if self
             .world_ambient
-            .prepare(&self.device, &self.queue, scene, ambient_supported)
+            .prepare(&self.device, &self.queue, scene, ambient_supported) || channel_changed
         {
             self.bind_group = scene_bindings(
                 &self.device,
@@ -1752,6 +1765,7 @@ impl Renderer {
                 &self.environment,
                 &self.contact,
                 &self.fixed_materials,
+                &self.channel,
                 &self.world_ambient,
             );
         }
@@ -1783,6 +1797,7 @@ impl Renderer {
                 &self.environment,
                 &self.contact,
                 &self.fixed_materials,
+                &self.channel,
                 &self.world_ambient,
             );
         }
@@ -1975,6 +1990,7 @@ impl Renderer {
                     &self.environment,
                     &self.contact,
                     &self.fixed_materials,
+                    &self.channel,
                     &self.world_ambient,
                 );
                 self.shadow_bind_group = depth_bindings(
@@ -2239,6 +2255,7 @@ impl Renderer {
                     let [a,b,metric] = crate::render_occlusion::depth_parameters(scene.clip);
                     [a, b * metric, 0., 0.]
                 },
+                channel_metric: scene.meshes.channel_materials.as_ref().map_or([0.;4], |m|m.metric),
                 water_film: scene.meshes.water_film.as_deref().copied().unwrap_or_else(crate::planet::wet::Gpu::zeroed),
                 weather_sky: scene.meshes.weather_sky.map_or([0.; 4], |[r,g,b]| [r,g,b,1.]),
                 plant_wind: scene.meshes.plant_wind.as_ref().map_or([[0.; 4]; 4], |a| a.head),
