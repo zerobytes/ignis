@@ -326,7 +326,7 @@ impl App {
                 } else if service.engine.planet_view_active() {
                     "Roda zoom orbital · G globo/voltar · F voltar ao jogador · clique olhar · Esc soltar"
                 } else if service.engine.planet_active() {
-                    "Espaço voar · V voo · WASD mover · Shift correr · roda zoom · F restaurar câmera · Tab 1ª/3ª · G globo · clique olhar · Esc soltar · P pausa"
+                    "Espaço voar · WASD mover · Shift correr · roda zoom · F restaurar câmera · Tab 1ª/3ª · G globo · clique olhar · Esc soltar · P pausa"
                 } else if guides.npc_routes {
                     "J: rotas | branco: caminho/destino | lilas: patrulha | vermelho: inacessivel"
                 } else if guides.npc_hearing || guides.noise_events {
@@ -694,6 +694,12 @@ impl ApplicationHandler for App {
                         !service.remote_client() && service.engine.player_view_context().is_some()
                     }
                 {
+                    {
+                        let service = self.service.lock().unwrap();
+                        if service.engine.planet_active() && !service.engine.inspection_flight_active() {
+                            return;
+                        }
+                    }
                     self.keys.clear();
                     if let Err(e) = self
                         .keyboard
@@ -1162,10 +1168,18 @@ impl ApplicationHandler for App {
 #[derive(Default)]
 pub(crate) struct KeyboardControl {
     revision: Option<u64>,
+    space_held: bool,
     remote_control: Option<String>,
 }
 impl KeyboardControl {
     pub(crate) fn toggle_inspection(&mut self, service: &mut Service) -> crate::model::Result<()> {
+        if service.engine.planet_active() && !service.engine.inspection_flight_active() {
+            return Ok(());
+        }
+        self.switch_flight(service)
+    }
+
+    fn switch_flight(&mut self, service: &mut Service) -> crate::model::Result<()> {
         self.release(service)?;
         let config = (!service.engine.inspection_flight_active()).then(|| {
             let mut c = crate::engine::inspection_flight::Config::default();
@@ -1187,14 +1201,16 @@ impl KeyboardControl {
         service: &mut Service,
         keys: &BTreeSet<KeyCode>,
     ) -> crate::model::Result<()> {
-        if keys.contains(&KeyCode::Space)
+        let space = keys.contains(&KeyCode::Space);
+        if space && !self.space_held
             && service.engine.planet_active()
             && !service.engine.planet_view_active()
             && !service.engine.inspection_flight_active()
             && !service.remote_client()
         {
-            self.toggle_inspection(service)?;
+            self.switch_flight(service)?;
         }
+        self.space_held = space;
         if service.engine.inspection_flight_active() {
             service.execute(
                 Command::SetInspectionFlightVertical {
@@ -1235,6 +1251,7 @@ impl KeyboardControl {
         Ok(())
     }
     pub(crate) fn release(&mut self, service: &mut Service) -> crate::model::Result<()> {
+        self.space_held = false;
         if let Some(control) = self.remote_control.take()
             && service.remote_client()
         {

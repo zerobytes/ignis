@@ -385,7 +385,10 @@ impl ApplicationHandler for App {
                         && (!graphics.context.wants_keyboard_input() || viewport_focus)
                         && (!response.consumed || viewport_focus)
                         && self.service.lock().unwrap().engine.playing;
-                    if eligible && down && !event.repeat && code == KeyCode::KeyV {
+                    if eligible && down && !event.repeat && code == KeyCode::KeyV && {
+                        let service = self.service.lock().unwrap();
+                        !service.engine.planet_active() || service.engine.inspection_flight_active()
+                    } {
                         self.keys.clear();
                         let _ = self
                             .keyboard

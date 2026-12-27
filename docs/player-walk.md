@@ -125,7 +125,8 @@ ou rede desta cena grande nem FPS universal.
 
 Em PLAY local contínuo, segure Espaço para decolar e subir. Solte para
 pairar. Option (Alt) ou C desce. WASD move na horizontal mesmo olhando
-para baixo. Shift acelera. V alterna entre voo e caminhada. Ao sair no
+para baixo. Shift acelera. O contato com o piso encerra o voo automaticamente.
+Para decolar outra vez, pressione Espaço de novo. V encerra o voo. Ao sair no
 ar, a gravidade volta a atuar. O voo acompanha o jogador pelo terreno e
 respeita o piso físico, mas atravessa a vegetação. Use Tab para alternar
 entre primeira e terceira pessoa.

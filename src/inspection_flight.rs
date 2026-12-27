@@ -125,15 +125,21 @@ impl Engine {
         let id = &self.simulation.definitions().entities[entity].id;
         let p = glam::Vec3::from_array(self.simulation.position(id)?);
         let mut target = p + velocity * speed * crate::model::FIXED_DT;
+        let actor = f.reference;
         if let Some(world) = &self.simulation.planet {
             let player = &self.simulation.definitions().entities[entity];
             let half = player.transform.size[1] * 0.5;
             // The anchor is transported after every step. Limit descent against
             // the resident collision mesh, including incised river beds.
-            world.limit_flight_descent(&mut target, half);
+            if world.limit_flight_descent(&mut target, half) && velocity.y <= 0. {
+                // Finish this clamped step with zero momentum. The next tick
+                // consumes the held walking input through the normal KCC.
+                self.inspection_flight = None;
+                self.view_revision += 1;
+            }
         }
         Some(Motion {
-            actor: f.reference,
+            actor,
             target: target.to_array(),
         })
     }
