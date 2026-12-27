@@ -379,8 +379,13 @@ impl Flow {
                 let depth = (sample.depth + level.base_depth[j]) * 1000.;
                 let encode = |v: f32| (v * 31. + 128.).round() as u8;
                 let saturation = (sample.soil * 1000. / capacity as f32).min(1.);
+                // Classify the column before the GPU blends it with dry banks
+                // or another resolution. A permanent reach has its own surface.
+                // Keep the full depth for bed lighting and plant immersion.
+                let wetness = saturation.max((depth / 0.8).min(1.));
+                let rain_only = level.base_depth[j] == 0. && sample.depth > water::WET;
                 let pixel = u32::from_le_bytes([
-                    (saturation * 255.) as u8,
+                    (wetness * 127.).round() as u8 | (u8::from(rain_only) << 7),
                     encode(speed.x),
                     encode(speed.y),
                     ((depth / (depth + 3.)) * 255.).round() as u8,

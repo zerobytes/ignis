@@ -288,6 +288,20 @@ Each coarser display window includes the entire footprint of the finer
 one. It averages depth and soil by area, and surface height and current by
 mobile water volume. These samples never feed back into the solver.
 
+The terrain shader classifies shallow rain pools before filtering adjoining
+cells or blending resolutions. The first byte of each runoff texel stores
+seven bits of wetness and one bit for mobile water above 1 mm on ground
+without perennial water. Depth and velocity remain available for lighting
+and immersion. A dry cell beside a river therefore contributes no pool
+reflection, even when the coarser grid also covers the river.
+
+On level ground the rain-pool response builds between 1 and 4.5 mm, then
+fades between 18 and 36 mm as the free surface takes over. The ground
+reflection fades between 1.5 and 4 degrees of geometric slope. These are
+material settings in the shader. They leave wet soil, hydraulic storage,
+and reflections on the actual river or lake surface independent of this
+shallow-pool effect.
+
 At each of the first two detail transitions the renderer subdivides the
 actual parent triangles. Vertex height, normal, depth and coverage approach
 the parent interpolation from 6 to 11 cell widths, before the edge of the

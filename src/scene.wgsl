@@ -1189,11 +1189,28 @@ fn rain_site(p:vec2<u32>,kind:u32)->vec4<f32> {
     cell.w=f32((packed>>select(24u,28u,kind==5u))&15u)/15.;
     return cell;
 }
-// World-aligned samples of soil saturation, horizontal velocity and
-// compressed physical depth. Use the same overlap for rising and falling LOD.
-fn runoff_site(level:u32,p:vec2<u32>)->vec4<f32>{
+// Filter shallow rain coverage separately from total column depth. Blending
+// a river cell with a dry bank must never manufacture a few mm of puddle.
+struct Runoff {
+    // Wetness, encoded horizontal velocity and compressed depth for bed lighting.
+    field:vec4<f32>,
+    pool:f32,
+};
+fn runoff_site(level:u32,p:vec2<u32>)->Runoff{
     let i=level*1024u+p.y*32u+p.x;
-    return unpack4x8unorm(globals.runoff_cells[i/4u][i%4u]);
+    let bits=globals.runoff_cells[i/4u][i%4u];
+    var field=unpack4x8unorm(bits);
+    field.x=f32(bits&127u)/127.;
+    var pool=0.;
+    if (bits&128u)!=0u {
+        let mm=3.*field.w/max(0.001,1.-field.w);
+        // A thin film wets the receiver. Deeper pools have a free surface.
+        pool=smoothstep(1.,4.5,mm)*(1.-smoothstep(18.,36.,mm));
+    }
+    return Runoff(field,pool);
+}
+fn blend_runoff(a:Runoff,b:Runoff,t:f32)->Runoff{
+    return Runoff(mix(a.field,b.field,t),mix(a.pool,b.pool,t));
 }
 // Use the transported observer, not the snapped tile centre. Both grids
 // cover the entire circular overlap at walking speed. The edge guard also
@@ -1203,7 +1220,8 @@ fn runoff_weight(p:vec2<f32>,spacing:f32,edge:f32)->f32{
     let d=(p-centre)/spacing;
     return (1.-smoothstep(36.,121.,dot(d,d)))*smoothstep(0.,1.,edge);
 }
-fn runoff_at(p:vec2<f32>)->vec4<f32>{
+fn runoff_at(p:vec2<f32>)->Runoff{
+    var pool=0.;
     var sum=vec4<f32>(0.);
     var left=1.;
     for(var l=0u;l<5u;l++){
@@ -1215,13 +1233,15 @@ fn runoff_at(p:vec2<f32>)->vec4<f32>{
         if w<=0. {continue;}
         let i=vec2<u32>(floor(uv));
         let t=fract(uv);
-        let a=mix(runoff_site(l,i),runoff_site(l,i+vec2<u32>(1,0)),t.x);
-        let b=mix(runoff_site(l,i+vec2<u32>(0,1)),runoff_site(l,i+vec2<u32>(1,1)),t.x);
-        sum+=w*mix(a,b,t.y);
+        let a=blend_runoff(runoff_site(l,i),runoff_site(l,i+vec2<u32>(1,0)),t.x);
+        let b=blend_runoff(runoff_site(l,i+vec2<u32>(0,1)),runoff_site(l,i+vec2<u32>(1,1)),t.x);
+        let value=blend_runoff(a,b,t.y);
+        sum+=w*value.field;
+        pool+=w*value.pool;
         left-=w;
         if left<=0. {break;}
     }
-    return sum+left*vec4<f32>(0.,128./255.,128./255.,0.);
+    return Runoff(sum+left*vec4<f32>(0.,128./255.,128./255.,0.),pool);
 }
 fn rain_field(coord:vec2<f32>,dry:vec4<f32>,kind:u32)->vec4<f32> {
     let uv=coord/globals.film_water.x-0.5;
@@ -1386,7 +1406,7 @@ fn bed_focus(world:vec3<f32>,p:vec2<f32>,depth:f32,light:vec3<f32>)->f32{
 struct RainFilm {
     dark:f32, weight:f32, roughness:f32, reflection:vec3<f32>, normal:vec3<f32>, water_depth:f32,
 };
-fn rain_film(kind:u32,world:vec3<f32>,n:vec3<f32>,rest:vec3<f32>,index:u32)->RainFilm {
+fn rain_film(kind:u32,world:vec3<f32>,n:vec3<f32>,rest:vec3<f32>,index:u32,face:vec3<f32>)->RainFilm {
     let dry=RainFilm(1.,0.,1.,vec3<f32>(0.),n,0.);
     var water_depth=0.;
     if kind==0u || globals.film_water.w==0. {return dry;}
@@ -1406,21 +1426,18 @@ fn rain_film(kind:u32,world:vec3<f32>,n:vec3<f32>,rest:vec3<f32>,index:u32)->Rai
             var flow=vec2<f32>(0.);
             if globals.runoff_levels[0].w>0. {
                 let region=runoff_at(p);
-                let mm=3.*region.w/max(0.001,1.-region.w);
-                water_depth=mm*0.001;
-                flow=(region.yz*255.-128.)/31.;
-                wet=max(wet,max(region.x,smoothstep(0.,0.8,mm)));
-                let still=smoothstep(0.97,1.,exposed);
-                let current=min(1.,length(flow)*0.8);
-                sheet=clamp(0.18*still*min(1.,mm*mm)+max(0.,mm-1.)*0.28+current*0.28*smoothstep(0.7,1.6,mm),0.,1.);
+                water_depth=0.003*region.field.w/max(0.001,1.-region.field.w);
+                flow=(region.field.yz*255.-128.)/31.;
+                wet=max(wet,region.field.x);
+                sheet=region.pool;
             }
-            // A submerged bed is seen through the free surface. Keep the
-            // wet soil response, removing the second reflecting film below it.
-            let submerged=smoothstep(0.018,0.045,water_depth);
-            sheet*=1.-submerged;
             if sheet>0.01 {
+                // Use the actual supporting triangle, independent of the
+                // normal map. Fade the mirror from 1.5 to 4 degrees of tilt.
+                let level=abs(dot(face,up))*inverseSqrt(max(dot(face,face),1e-30));
+                let flat=smoothstep(0.997564,0.999657,level);
                 let detail=meadow_wave_noise(p*1.27)+0.48*meadow_wave_noise(p*4.1)+0.15*meadow_wave_noise(p*11.);
-                pool=smoothstep(0.65,0.86,sqrt(sheet)*1.08+0.47-detail*0.79);
+                pool=flat*smoothstep(0.04,0.5,sheet)*smoothstep(0.65,0.86,sqrt(sheet)*1.08+0.47-detail*0.79);
                 var wave=rain_rings(p,globals.film_water.y)*globals.film_water.z*wet;
                 let speed=length(flow);
                 if speed>0.03 {
@@ -1642,7 +1659,7 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
     }
     let snow_normal=select(normal,normalize(in.normal),receiver==2u);
     let snow=snow_cover(receiver,in.world,snow_normal,in.rest,in.material);
-    let film=rain_film(receiver,in.world,normal,in.rest,in.material);
+    let film=rain_film(receiver,in.world,normal,in.rest,in.material,cross(px,py));
     if film.weight>0. {
         var roughness=max(film.roughness,0.20);
         if receiver==3u || receiver==4u {
@@ -2163,7 +2180,7 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     let fine=1.-smoothstep(0.025,0.16,foot);
     var slope=wind_waves(p,in.world,foot).xy+local_slope(p);
     if fine>0. {
-        var flow=(runoff_at(p).yz*255.-128.)/31.;
+        var flow=(runoff_at(p).field.yz*255.-128.)/31.;
         if in.material_projection_weights.z>1.5 {
             // Permanent streams carry their own world velocity in the colour
             // attribute, preserving slow currents below the rain atlas quantum.
