@@ -333,10 +333,14 @@ fn water_sun(world:vec3<f32>)->f32 {
     let d=vec2<f32>(0.42,0.18)*globals.shadow_settings.z;
     let e=vec2<f32>(d.y,-d.x);
     let z=q.z-globals.shadow_settings.y;
-    return 0.25*(textureSampleCompareLevel(shadow_map,shadow_sampler,uv+d,z)
+    let visibility=0.25*(textureSampleCompareLevel(shadow_map,shadow_sampler,uv+d,z)
         +textureSampleCompareLevel(shadow_map,shadow_sampler,uv-d,z)
         +textureSampleCompareLevel(shadow_map,shadow_sampler,uv+e,z)
         +textureSampleCompareLevel(shadow_map,shadow_sampler,uv-e,z));
+    // Fade before leaving the directional light's finite projection.
+    let border=min(uv,1.-uv);
+    let edge=min(min(border.x,border.y),min(q.z,1.-q.z));
+    return mix(1.,visibility,smoothstep(0.,0.095,edge));
 }
 fn selected_visibility(world: vec3<f32>, needed: bool) -> f32 {
     if globals.shadow_settings.x < 0.5 { return 1.0; }
@@ -2148,24 +2152,6 @@ fn water_screen_weight(uv:vec2<f32>)->f32{
 fn water_scene(uv:vec2<f32>)->vec3<f32>{
     return textureSampleLevel(water_background,environment_sampler,uv,0.).rgb;
 }
-// A foreground object can hide the bank in the colour buffer. Search
-// both sides of that occlusion at the ray's height, preferring nearby
-// background over a bright sky-shaped hole. Never copy the occluder.
-fn occluded_bank(uv:vec2<f32>,start_z:f32,far_z:f32,fallback:vec3<f32>)->vec3<f32>{
-    var offset=0.003;
-    for(var i=0;i<6;i++){
-        let d=vec2<f32>(offset,0.);
-        let a=water_z(uv-d);
-        let b=water_z(uv+d);
-        let left=select(0.,water_screen_weight(uv-d),a>start_z+0.04 && a<far_z);
-        let right=select(0.,water_screen_weight(uv+d),b>start_z+0.04 && b<far_z);
-        if left+right>0. {
-            return (water_scene(uv-d)*left+water_scene(uv+d)*right)/(left+right);
-        }
-        offset*=2.;
-    }
-    return fallback;
-}
 // March the reflected ray in homogeneous camera coordinates. Refine a
 // crossing and reject foreground silhouettes and off-screen samples.
 fn bank_reflection(start:vec4<f32>,ray:vec3<f32>,fallback:vec3<f32>,weight:f32)->vec3<f32>{
@@ -2174,19 +2160,32 @@ fn bank_reflection(start:vec4<f32>,ray:vec3<f32>,fallback:vec3<f32>,weight:f32)-
     let dir=globals.view_projection*vec4<f32>(ray,0.);
     if dir.w<0.05 {return fallback;}
     var previous=0.;
-    var blocked=vec2<f32>(0.);
-    var missing=false;
+    var shift=vec2<f32>(0.);
+    var probe=0.003;
     let reach=clamp(12.+2.2*start.w,18.,95.);
     for(var i=1u;i<=steps;i++){
         let u=f32(i)/f32(steps);
         let t=0.07+reach*u*u;
         let q=start+dir*t;
-        let uv=water_uv(q);
+        let origin=water_uv(q);
+        let uv=origin+shift;
         if water_screen_weight(uv)<=0. {break;}
-        let z=water_z(uv);
-        if z<=start.w+0.03 && !missing {
-            missing=true;
-            blocked=uv;
+        var z=water_z(uv);
+        // Move the remaining ray beside a foreground occluder. Spend at
+        // most six pairs of probes per ray, then require a real crossing.
+        // Copying colour here would reflect the bed under the occluder.
+        while z<=start.w+0.03 && probe<0.10 {
+            let d=vec2<f32>(probe,0.);
+            probe*=2.;
+            let a=water_z(origin-d);
+            let b=water_z(origin+d);
+            let left=a>start.w+0.03 && water_screen_weight(origin-d)>0.;
+            let right=b>start.w+0.03 && water_screen_weight(origin+d)>0.;
+            if left || right {
+                let use_left=left && (!right || a<b);
+                shift=select(d,-d,use_left);
+                z=select(b,a,use_left);
+            }
         }
         if z<q.w && z>start.w+0.03 {
             var lo=previous;
@@ -2194,24 +2193,18 @@ fn bank_reflection(start:vec4<f32>,ray:vec3<f32>,fallback:vec3<f32>,weight:f32)-
             for(var j=0;j<3;j++){
                 let mid=0.5*(lo+hi);
                 let at=start+dir*mid;
-                if water_z(water_uv(at))<at.w {hi=mid;} else {lo=mid;}
+                let scene_z=water_z(water_uv(at)+shift);
+                if scene_z<at.w && scene_z>start.w+0.03 {hi=mid;} else {lo=mid;}
             }
             let h=start+dir*hi;
-            let hit=water_uv(h);
+            let hit=water_uv(h)+shift;
             let depth=water_z(hit);
             let tolerance=0.09+0.015*h.w+(t-previous)*0.16;
             let near=smoothstep(0.025,0.18,depth-start.w);
             let confidence=near*(1.-smoothstep(0.25*tolerance,tolerance,abs(h.w-depth)));
-            if confidence>0.9 || !missing {
-                return mix(fallback,water_scene(hit),confidence*weight*water_screen_weight(hit));
-            }
-            break;
+            return mix(fallback,water_scene(hit),confidence*weight*water_screen_weight(hit));
         }
         previous=t;
-    }
-    if missing {
-        let bank=occluded_bank(blocked,start.w,start.w+reach*dir.w,fallback);
-        return mix(fallback,bank,weight*water_screen_weight(blocked));
     }
     return fallback;
 }

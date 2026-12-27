@@ -264,9 +264,10 @@ extends farther across gentle slopes. Lower **Clareza** for turbid water.
 This shortens the distance at which the bed disappears without moving the
 bank or changing the simulation. Refraction rejects foreground
 samples. Reflections refine a detected depth crossing with three bisections.
-Where an object in front of the water hides the bank, the shader can borrow
-nearby background on the same screen row using up to six pairs of depth
-samples. Unresolved rays and screen edges use the environment. This
+Where an object in front of the water hides the bank, the shader can shift
+the remaining ray sideways using up to six pairs of depth samples. It
+checks the shifted ray for an intersection before taking colour from the scene.
+Unresolved rays and screen edges use the environment. This
 screen-space approximation cannot recover hidden or off-screen objects or
 reflect other transparent layers. Lowering the step budget reduces GPU work
 without changing the hydraulic grid.
@@ -276,7 +277,8 @@ generic transparency compositor. For the water shader, inspect
 `inspect_planet_runtime`.
 
 The water surface samples the directional shadow map with a compact
-four-tap filter. Direct highlights and sunlight scattered in the water
+four-tap filter and fades at the boundary of the light projection.
+Direct highlights and sunlight scattered in the water
 respond to occlusion. Sky and bank reflections still show their incoming
 radiance. Within the Earthwork depth atlas, submerged ground estimates the
 sunlight entry point by refraction through a locally horizontal interface.
