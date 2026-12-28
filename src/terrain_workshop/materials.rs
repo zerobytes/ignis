@@ -241,7 +241,7 @@ fn evaluate(p: DVec3, n: DVec3, g: &Raster, r: &Recipe, origin: DVec3) -> Sample
     }
     result
 }
-fn material(mut samples: Vec<Sample>, resolution: u16) -> Result<crate::materials::Material> {
+pub(crate) fn material(mut samples: Vec<Sample>, resolution: u16) -> Result<crate::materials::Material> {
     let mut n = usize::from(resolution);
     let mut start = 0;
     while n > 1 {

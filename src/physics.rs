@@ -57,6 +57,7 @@ fn player_input(legacy: Input, controls: &[Option<Input>], actor: usize, players
 }
 
 mod fluid_contacts;
+mod overworld;
 pub struct Simulation {
     pub(crate) fluids: crate::mist::interaction::State,
     pub(crate) wind: wind::Runtime,
@@ -75,6 +76,7 @@ pub struct Simulation {
     /// Runtime overrides of entity components.
     pub components: crate::components::State,
     pub(crate) planet: Option<Box<crate::planet::runtime::World>>,
+    pub(crate) overworld: Option<Box<crate::overworld::World>>,
     pub(crate) physical_surfaces: Vec<crate::surfaces::Surface>,
     surface_bodies: BTreeMap<String, RigidBodyHandle>,
     wood_collider: Option<ColliderHandle>,
@@ -160,6 +162,7 @@ impl Simulation {
             programs: Default::default(),
             components: Default::default(),
             planet: None,
+            overworld: None,
             physical_surfaces: crate::surfaces::prepare(scene),
             surface_bodies: BTreeMap::new(),
             wood_collider: None,

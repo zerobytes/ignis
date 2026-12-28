@@ -151,6 +151,7 @@ pub mod audio_device;
 
 pub mod planet;
 pub mod world_space;
+pub mod overworld;
 
 pub mod landforms;
 pub mod terrain;

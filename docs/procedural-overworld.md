@@ -1,0 +1,36 @@
+# Continuous procedural overworlds
+
+A local game can open a planar `.ignis-world` document directly. Ignis creates
+the player in memory and samples the terrain around the starting position.
+The game can author interiors and dungeons as separate scene files.
+
+```sh
+ignis --root /path/to/game --overworld world/your-world.ignis-world --play
+```
+
+Use `temperature` and `moisture` Surface drafts to define two continuous fields
+in the range 0–1. Each biome declares a position in those fields, a relief
+draft and two surface colors. `blend` controls how broadly neighboring
+biome contributions mix. The same weighted height field drives rendering
+and collision. A biome can also contribute a visual water surface and
+seeded rock rules using the engine's procedural rock recipes.
+
+`start` is a canonical world-space position with a zero vertical component.
+The generator supplies the player's elevation. `tile_radius` is one or two.
+A radius of two keeps up to 25 tiles of 1,024 m on a side. Each tile has a 16 m
+terrain grid. Neighbors sample the same global addresses at their shared
+vertices. The renderer may shade normals differently at tile boundaries.
+
+On crossing a tile boundary, the runtime prepares the incoming mesh and
+static colliders before publishing the new set. It keeps the same player
+body and clock and shifts the local physics origin by a whole tile. Tile
+generation is synchronous on a boundary crossing. The signed world-space
+cell domain bounds logical addresses while the tile radius bounds residency.
+
+MCP can load the document with `load_overworld { path }`, read the active
+coordinates and tile set with `inspect_overworld`, and query the generator
+with `sample_overworld { points }` for up to 4,096 canonical positions.
+Queries use the horizontal coordinates and leave the tile set unchanged.
+This release supports one local
+player. Persistent world edits, saved progression, multiplayer, and
+transitions to a dungeon are separate runtime contracts.

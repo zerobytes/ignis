@@ -1,0 +1,58 @@
+use super::*;
+
+impl Engine {
+    pub fn new_overworld(config: crate::overworld::Config) -> Result<Self> {
+        let mut scene = crate::project::initial_scene(&config.name)?;
+        scene.entities.retain(|entity| entity.id == "player");
+        let player = &mut scene.entities[0];
+        player.transform.size = [0.7, 1.6, 0.7];
+        player.character_controller = Some(Default::default());
+        scene.light = config.light.clone();
+        let world = crate::overworld::World::new(std::sync::Arc::new(config))?;
+        let [x, y, z] = world.spawn_local(0.8)?;
+        scene.camera.position = [x, y + 3., z + 8.];
+        scene.camera.target = [x, y + 0.5, z - 16.];
+        let mut engine = Self::new_with_mode(scene, ExecutionMode::Continuous)?;
+        engine.simulation.install_overworld(world)?;
+        engine.execute(
+            Command::SetPlayerView {
+                view: Some(crate::player_view::Config {
+                    actor: "player".into(),
+                    yaw_degrees: 0.,
+                    pitch_degrees: 0.,
+                    eye_height: 1.45,
+                    fov_degrees: 65.,
+                    mode: crate::player_view::Mode::ThirdPerson,
+                    third_person: Default::default(),
+                }),
+            }
+            .into(),
+        )?;
+        Ok(engine)
+    }
+
+    pub fn overworld_active(&self) -> bool {
+        self.simulation.overworld.is_some()
+    }
+
+    pub fn inspect_overworld(&self) -> Result<Value> {
+        let Some(world) = self.simulation.overworld.as_ref() else {
+            return Ok(json!({"active": false}));
+        };
+        let local = self
+            .simulation
+            .position("player")
+            .ok_or_else(|| invalid("Overworld player is missing"))?;
+        let resident: Vec<_> = world
+            .keys()
+            .map(|key| key.map(|cell| cell.to_string()))
+            .collect();
+        Ok(json!({
+            "active": true, "name": world.config.name, "position": world.point(local)?,
+            "resident_tiles": resident, "tile_meters": crate::world_space::CELL_METERS,
+            "mesh_instances": world.meshes.instances.len(),
+            "controller": self.simulation.character_controllers.get("player"), "tick": self.simulation.tick,
+            "uses_scene_file": false,
+        }))
+    }
+}
