@@ -6,8 +6,10 @@ use glam::{IVec2, Vec2, Vec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-pub const MAX_SIDE: usize = 96;
-pub(crate) const PACKED: usize = MAX_SIDE * MAX_SIDE / 8;
+mod drops;
+mod impact;
+pub const MAX_SIDE: usize = 481;
+pub const MIN_CELL: f32 = 0.01875;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -23,8 +25,8 @@ pub struct Waves {
 impl Default for Waves {
     fn default() -> Self {
         Self {
-            resolution: 64,
-            cell_m: 0.08,
+            resolution: 481,
+            cell_m: MIN_CELL,
             contact: 1.,
             damping_per_s: 1.8,
             wind: 1.,
@@ -35,7 +37,7 @@ impl Default for Waves {
 impl Waves {
     pub(crate) fn valid(self) -> bool {
         (self.resolution == 0 || (8..=MAX_SIDE as u32).contains(&self.resolution))
-            && (0.02..=1.).contains(&self.cell_m)
+            && (MIN_CELL..=1.).contains(&self.cell_m)
             && (0.1..=12.).contains(&self.damping_per_s)
             && [self.contact, self.wind, self.caustics]
                 .into_iter()
@@ -130,12 +132,17 @@ pub(crate) struct Field {
     previous: Option<Contact>,
     active: bool,
     height: Vec<f32>,
-    velocity: Vec<f32>,
+    last: Vec<f32>,
+    air: Vec<f32>,
+    lip: Vec<f32>,
+    impacts: Vec<impact::Impact>,
+    spray: drops::Spray,
     depth: Vec<f32>,
     fringe: Vec<f32>,
     scratch: Vec<f32>,
     drift: Vec<Vec2>,
     max_drift: f32,
+    transported: Vec<Vec3>,
     peak: f32,
     step_us: f64,
 }
@@ -163,7 +170,9 @@ impl Field {
         if self.height.is_empty() {
             for v in [
                 &mut self.height,
-                &mut self.velocity,
+                &mut self.last,
+                &mut self.air,
+                &mut self.lip,
                 &mut self.depth,
                 &mut self.fringe,
                 &mut self.scratch,
@@ -171,7 +180,7 @@ impl Field {
                 v.resize(n * n, 0.);
             }
         } else if delta != IVec2::ZERO {
-            for v in [&mut self.height, &mut self.velocity] {
+            for v in [&mut self.height, &mut self.last, &mut self.air] {
                 self.scratch.fill(0.);
                 if delta.abs().max_element() < n as i32 {
                     let start = (-delta).max(IVec2::ZERO);
@@ -188,44 +197,64 @@ impl Field {
         }
     }
 
-    // Backtrace the short-wave displacement and its time derivative together.
-    // A substep can move at most one cell per axis. Block dry donors and
-    // corner shortcuts as in the wave stencil. This transports no water mass.
+    // Backtrace once per tick, sampling the same four neighbours for both
+    // time levels and air. March long displacements to avoid crossing dry banks.
     fn advect(&mut self, dt: f32) {
         if self.max_drift <= 0.0001 {
             return;
         }
         let n = self.side;
-        let passes = (self.max_drift * dt / self.dx).ceil().max(1.) as usize;
-        let scale = dt / (passes as f32 * self.dx);
-        for _ in 0..passes {
-            for field in [&mut self.height, &mut self.velocity] {
-                for i in n..n * (n - 1) {
-                    if self.depth[i] == 0. {
-                        self.scratch[i] = 0.;
-                        continue;
-                    }
-                    let d = self.drift[i] * scale;
-                    let x = if d.x > 0. { i - 1 } else { i + 1 };
-                    let z = if d.y > 0. { i - n } else { i + n };
-                    let diagonal = x + z - i;
-                    let donor = |j| {
-                        if self.depth[j] > 0. {
-                            field[j]
-                        } else {
-                            field[i]
-                        }
-                    };
-                    let corner = if self.depth[x] == 0. && self.depth[z] == 0. {
-                        field[i]
-                    } else {
-                        donor(diagonal)
-                    };
-                    let mix = |a: f32, b: f32| a + d.x.abs() * (b - a);
-                    let row = mix(field[i], donor(x));
-                    self.scratch[i] = row + d.y.abs() * (mix(donor(z), corner) - row);
+        let scale = dt / self.dx;
+        self.transported.resize(n * n, Vec3::ZERO);
+        for z in 1..n - 1 {
+            for x in 1..n - 1 {
+                let i = z * n + x;
+                if self.depth[i] == 0. {
+                    continue;
                 }
-                field[n..n * (n - 1)].copy_from_slice(&self.scratch[n..n * (n - 1)]);
+                let d = self.drift[i] * scale;
+                let start = Vec2::new(x as f32, z as f32);
+                let mut p = (start - d).clamp(Vec2::ZERO, Vec2::splat((n - 1) as f32 - 0.001));
+                let steps = d.abs().max_element().ceil() as usize;
+                if steps > 1 {
+                    let mut last = i;
+                    for k in 1..=steps {
+                        let q = start.lerp(p, k as f32 / steps as f32).round().as_uvec2();
+                        let j = q.y as usize * n + q.x as usize;
+                        if self.depth[j] == 0.
+                            || (self.depth[last / n * n + j % n] == 0.
+                                && self.depth[j / n * n + last % n] == 0.)
+                        {
+                            p = start;
+                            break;
+                        }
+                        last = j;
+                    }
+                }
+                let base = p.floor();
+                let a = base.y as usize * n + base.x as usize;
+                let f = p - base;
+                let read = |j: usize| {
+                    let j = if self.depth[j] > 0.
+                        && (self.depth[i / n * n + j % n] > 0.
+                            || self.depth[j / n * n + i % n] > 0.)
+                    {
+                        j
+                    } else {
+                        i
+                    };
+                    Vec3::new(self.height[j], self.last[j], self.air[j])
+                };
+                self.transported[i] = read(a)
+                    .lerp(read(a + 1), f.x)
+                    .lerp(read(a + n).lerp(read(a + n + 1), f.x), f.y);
+            }
+        }
+        for (i, v) in self.transported.iter().enumerate() {
+            if self.depth[i] > 0. {
+                self.height[i] = v.x;
+                self.last[i] = v.y;
+                self.air[i] = v.z;
             }
         }
     }
@@ -269,19 +298,16 @@ impl Field {
         self.follow(c.point);
         let n = self.side;
         let dx = self.dx;
-        let radius = (1.5 * c.radius).max(1.6 * dx);
-        let amplitude = s.contact * 0.075 * (c.radius * 1.5 / radius).powi(2);
-        let weight = |p: Vec2, foot: Contact| {
-            let r2 = p.distance_squared(foot.point) / radius.powi(2);
-            (1. - r2).max(0.).powi(2) * foot.immersion.min(0.22)
-        };
         // Leave half a sample for snapping. Absorb around the actual
         // contact, so the four sides of the storage window cannot reflect
         // a moving square or cut through a wake as the window translates.
         let inv_radius_sq = (dx * (n as f32 * 0.5 - 1.)).powi(2).recip();
-        let mut max_depth = 0.0_f32;
+        let decay = 0.9925_f32.powf(s.damping_per_s / 1.8);
+
         self.drift.resize(n * n, Vec2::ZERO);
         for z in 0..n {
+            let mut last_column = None;
+            let mut drift = Vec2::ZERO;
             for x in 0..n {
                 let i = z * n + x;
                 let p = self.origin + Vec2::new(x as f32, z as f32) * dx;
@@ -290,125 +316,150 @@ impl Field {
                 let d = column.map_or(0., |j| grid.water.depth[j] + base_depth[j]);
                 if d <= WET || x == 0 || z == 0 || x + 1 == n || z + 1 == n {
                     self.depth[i] = 0.;
-                    self.velocity[i] = 0.;
+                    self.last[i] = 0.;
+                    self.air[i] = 0.;
                     self.height[i] = 0.;
                     continue;
                 }
                 let t = ((r2 - 0.42) / 0.58).clamp(0., 1.);
-                self.fringe[i] = t * t * (3. - 2. * t);
+                let shore = ((d + 0.03) / 0.16).min(1.);
+                self.fringe[i] = decay
+                    * (1. - t * t * (3. - 2. * t))
+                    * (0.52 + 0.48 * shore * shore * (3. - 2. * shore));
                 self.depth[i] = d.min(0.6);
                 let j = column.expect("wet sample has a water column");
-                let drift = (level.base_velocity[j] + level.velocity(j)).clamp_length_max(5.);
+                if last_column != column {
+                    last_column = column;
+                    drift = (level.base_velocity[j] + level.velocity(j)).clamp_length_max(5.);
+                }
                 self.drift[i] = drift;
                 self.max_drift = self.max_drift.max(drift.abs().max_element());
-                max_depth = max_depth.max(self.depth[i]);
-                if moving {
-                    // A translating source leaves a trough behind it. A
-                    // stationary body cannot keep injecting a train of waves.
-                    self.height[i] += amplitude * (weight(p, c) - weight(p, prev));
-                }
             }
         }
         self.advect(dt);
-        // Nine-point Laplacian with axial:diagonal weights 4:1. Use the
-        // same depth on both ends of each link. Dry walls block transport.
-        let steps = (dt * (9.81 * max_depth).sqrt() / (dx * 0.55))
-            .ceil()
-            .max(1.) as usize;
-        let h = dt / steps as f32;
-        let scale = 9.81 * h / (6. * dx * dx);
-        let drag = (-s.damping_per_s * h).exp();
-        // Let the zero-frequency mode decay too, even in an isolated
-        // pool with no absorbing boundary. It carries no water mass.
-        let relax = (-0.25 * s.damping_per_s * h).exp();
-        let mut energy = 0.0_f32;
+        if moving {
+            let vertical = (c.sole_y - prev.sole_y) / dt;
+            let entering = prev.immersion <= WET && c.immersion > WET && vertical < -0.35;
+            let gain = s.contact * (submerged / 0.06).min(1.);
+            let velocity = (c.point - prev.point) / dt;
+            if entering {
+                self.impact(
+                    c.point,
+                    (-vertical * 0.32) * gain,
+                    velocity.to_angle(),
+                    true,
+                );
+            }
+            self.body_pressure(c.point, c.radius, velocity, vertical, entering, gain);
+        }
+        // dxu/wobble-fx waves.js advance(). Two fixed steps per physics tick.
+        // Dry cells remain at rest. River advection transports both time levels.
+        let k = (1.48 * impact::DT / dx).powi(2);
+        for _ in 0..2 {
+            for i in n + 1..n * (n - 1) - 1 {
+                if self.depth[i] == 0. {
+                    continue;
+                }
+                let y = &self.height;
+                let sides = y[i - 1] + y[i + 1] + y[i - n] + y[i + n];
+                let corners = y[i - n - 1] + y[i - n + 1] + y[i + n - 1] + y[i + n + 1];
+                let laplace = (4. * sides + corners - 20. * y[i]) / 6.;
+                self.last[i] = y[i] + self.fringe[i] * (y[i] - self.last[i] + k * laplace);
+            }
+            std::mem::swap(&mut self.height, &mut self.last);
+        }
+        for a in &mut self.air {
+            *a *= 0.934;
+        }
+        self.lip.fill(0.);
+        self.crests(dt);
         self.peak = 0.;
-        for _ in 0..steps {
-            for z in 1..n - 1 {
-                for x in 1..n - 1 {
-                    let i = z * n + x;
-                    let d = self.depth[i];
-                    if d == 0. {
-                        continue;
-                    }
-                    let flux = |j: usize| (self.height[j] - self.height[i]) * d.min(self.depth[j]);
-                    let axial = flux(i - 1) + flux(i + 1) + flux(i - n) + flux(i + n);
-                    // Do not let waves leak through a dry corner connecting
-                    // two otherwise separate pools.
-                    let across = |a: usize, b: usize, j: usize| {
-                        if self.depth[a] == 0. && self.depth[b] == 0. {
-                            0.
-                        } else {
-                            flux(j)
-                        }
-                    };
-                    let diagonal = across(i - n, i - 1, i - n - 1)
-                        + across(i - n, i + 1, i - n + 1)
-                        + across(i + n, i - 1, i + n - 1)
-                        + across(i + n, i + 1, i + n + 1);
-                    let absorb = 1. - (h * 32.).min(1.) * self.fringe[i];
-                    self.velocity[i] =
-                        (self.velocity[i] + scale * (4. * axial + diagonal)) * drag * absorb;
-                    let cap = (d * 0.25).min(0.05);
-                    let y =
-                        ((self.height[i] + h * self.velocity[i]) * absorb * relax).clamp(-cap, cap);
-                    self.scratch[i] = y;
-                    self.peak = self.peak.max(y.abs());
-                    energy = energy.max(y.abs() + 0.05 * self.velocity[i].abs());
-                }
-            }
-            for (i, y) in self.height.iter_mut().enumerate() {
-                if self.depth[i] > 0. {
-                    *y = self.scratch[i];
-                }
-            }
+        let mut activity = 0.0_f32;
+        for i in 0..n * n {
+            let y = self.height[i];
+            // Limit the visible crest without feeding its nonlinear profile back into the solver.
+            let margin = (self.fringe[i] / decay).min(1.);
+            self.lip[i] = ((y / (1. + 2.8 * y.abs()) + self.lip[i]) * margin)
+                .clamp(-0.8 * self.depth[i], 0.8 * self.depth[i]);
+            self.peak = self.peak.max(self.lip[i].abs());
+            activity = activity.max((y - self.last[i]).abs() * 6. + self.air[i] * 0.01);
+        }
+        self.advance_spray(grid, dt);
+        if moving {
+            self.trail(
+                grid,
+                c,
+                (c.point - prev.point) / dt,
+                (c.sole_y - prev.sole_y) / dt,
+            );
         }
         self.step_us = start.elapsed().as_secs_f64() * 1e6;
-        self.active = energy > 0.00005;
+        self.active = !self.spray.drops.is_empty()
+            || !self.impacts.is_empty()
+            || activity.max(self.peak) > 0.00005;
         if !self.active {
             self.height.fill(0.);
-            self.velocity.fill(0.);
+            self.last.fill(0.);
+            self.air.fill(0.);
             self.peak = 0.;
         }
     }
 
     pub(crate) fn reading(&self, p: Vec2) -> serde_json::Value {
-        let q = ((p - self.origin) / self.dx.max(0.02)).round().as_ivec2();
+        let q = ((p - self.origin) / self.dx.max(MIN_CELL))
+            .round()
+            .as_ivec2();
         let inside = self.active && q.min_element() >= 0 && q.max_element() < self.side as i32;
         serde_json::json!({"resolution": self.side, "cell_m": self.dx, "active": self.active,
-            "step_us":self.step_us, "peak_m":self.peak, "height_m":inside.then(|| self.height[q.y as usize*self.side+q.x as usize])})
+            "impacts":self.impacts.len(), "drops":self.spray.drops.len(), "step_us":self.step_us, "peak_m":self.peak, "height_m":inside.then(|| self.lip[q.y as usize*self.side+q.x as usize])})
     }
 
-    /// Pack two signed slopes per sample. The render pass interpolates
-    /// them independently of the much coarser hydraulic mesh.
-    pub(crate) fn pack(&self, offset: Vec2, out: &mut [[u32; 4]; PACKED]) -> [f32; 4] {
+    pub(crate) fn drops(&self) -> &[drops::Drop] {
+        &self.spray.drops
+    }
+
+    pub(crate) fn body(&self, offset: Vec2) -> [f32; 4] {
+        let Some(c) = self.previous.filter(|c| c.immersion > WET) else {
+            return [0.; 4];
+        };
+        let p = c.point - offset;
+        [p.x, p.y, c.radius, 1.]
+    }
+
+    pub(crate) fn mapping(&self, offset: Vec2) -> [f32; 4] {
         if !self.active {
             return [0.; 4];
         }
-        let n = self.side;
-        for z in 1..n - 1 {
-            for x in 1..n - 1 {
-                let i = z * n + x;
-                if self.depth[i] == 0. {
-                    continue;
-                }
-                let slope = |a: usize, b: usize| {
-                    let v = |j| {
-                        if self.depth[j] > 0. {
-                            self.height[j]
-                        } else {
-                            self.height[i]
-                        }
-                    };
-                    (((v(b) - v(a)) * ((1. - self.fringe[i]) * 127. / (0.6 * self.dx)))
-                        .round()
-                        .clamp(-127., 127.) as i8) as u8
-                };
-                let word = u16::from_le_bytes([slope(i - 1, i + 1), slope(i - n, i + n)]);
-                out[i / 8][(i / 2) % 4] |= u32::from(word) << ((i % 2) * 16);
-            }
-        }
         let corner = self.origin - offset;
-        [corner.x, corner.y, self.dx, n as f32]
+        [corner.x, corner.y, self.dx, self.side as f32]
+    }
+
+    // The four channels match the pond's height, gradient and air field.
+    pub(crate) fn samples(&self) -> Option<Vec<[u16; 4]>> {
+        if !self.active {
+            return None;
+        }
+        let n = self.side;
+        let mut data = vec![[0u16; 4]; n * n];
+        let pack = |x: f32| half::f16::from_f32(x).to_bits();
+        for (i, sample) in data
+            .iter_mut()
+            .enumerate()
+            .take(n * (n - 1) - 1)
+            .skip(n + 1)
+        {
+            if self.depth[i] == 0. {
+                continue;
+            }
+            let slope =
+                |step: usize| pack((self.lip[i + step] - self.lip[i - step]) / (2. * self.dx));
+            *sample = [
+                pack(self.lip[i]),
+                slope(1usize),
+                slope(n),
+                pack(self.air[i] * self.fringe[i]),
+            ];
+        }
+        Some(data)
     }
 }

@@ -1684,6 +1684,7 @@ pub struct Frame {
     pub(crate) dynamic_material_assets: std::collections::BTreeSet<String>,
     /// Explicit finite planetary presentation; zero/absent retains legacy coverage.
     pub(crate) horizon_distance: Option<f32>,
+    pub(crate) contact_waves: Option<Arc<Vec<[u16; 4]>>>,
     pub(crate) water_film: Option<Arc<crate::planet::wet::Gpu>>,
     pub(crate) channel_materials: Option<Arc<crate::render::channel::Images>>,
     pub(crate) current_obstacles: Vec<crate::planet::hydrography::Obstacle>,
@@ -2196,6 +2197,7 @@ impl Frame {
     ) {
         self.horizon_distance = None;
         self.weather_sky = None;
+        self.contact_waves = None;
         self.water_film = None;
         self.perennial.clear();
         self.current_obstacles.clear();
@@ -3091,6 +3093,7 @@ impl Frame {
         self.hair_wind.clone_from(&input.hair_wind);
         self.horizon_distance=input.horizon_distance;
         self.weather_sky = input.weather_sky;
+        self.contact_waves.clone_from(&input.contact_waves);
         self.water_film.clone_from(&input.water_film);
         self.perennial.clone_from(&input.perennial);
         self.current_obstacles.clone_from(&input.current_obstacles);

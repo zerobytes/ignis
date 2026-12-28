@@ -236,6 +236,13 @@ impl World {
         }
     }
 
+    pub(crate) fn contact_waves(&self, particles: &mut particles::Frame) -> Option<std::sync::Arc<Vec<[u16; 4]>>> {
+        let state = self.precipitation.as_ref().filter(|s| s.settings.event.surfaces.enabled)?;
+        let patch = state.patch.as_ref()?;
+        patch.spray(self.anchor, particles);
+        patch.wave_samples().map(std::sync::Arc::new)
+    }
+
     pub(crate) fn water_frame(
         &self,
         tick: u64,

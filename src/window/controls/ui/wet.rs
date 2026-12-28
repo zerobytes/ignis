@@ -329,14 +329,14 @@ pub(super) fn show(
                     let w = &mut s.waves;
                     let mut local = w.resolution != 0;
                     if ui.checkbox(&mut local, "Simular marolas locais").changed() {
-                        w.resolution = if local { 64 } else { 0 };
+                        w.resolution = if local { 481 } else { 0 };
                     }
                     if local {
                         let mut res = f64::from(w.resolution);
-                        if row(ui, "Amostras por lado", &mut res, 8. ..=96., "", 0) {
+                        if row(ui, "Amostras por lado", &mut res, 8. ..=481., "", 0) {
                             w.resolution = res.round() as u32;
                         }
-                        number(ui, "Espaçamento", &mut w.cell_m, 0.02..=1., " m", 2);
+                        number(ui, "Espaçamento", &mut w.cell_m, 0.01875..=1., " m", 5);
                         ui.label(format!("Área local de {:.2} m de lado", w.cell_m * (w.resolution - 1) as f32));
                         number(ui, "Amortecimento", &mut w.damping_per_s, 0.1..=12., " /s", 1);
                     }

@@ -2159,6 +2159,7 @@ impl Engine {
         frame.meshes.wind = None;
         frame.meshes.plant_wind = None;
         frame.meshes.weather_sky = None;
+        frame.meshes.contact_waves = None;
         frame.meshes.water_film = None;
         frame.meshes.perennial.clear();
         frame.meshes.current_obstacles.clear();
@@ -2317,6 +2318,7 @@ impl Engine {
                 &frame.meshes.current_obstacles, self.simulation.tick, &mut frame.particles,
             );
             world.draw_surface_water(&mut frame.earthwork, &mut frame.meshes.perennial);
+            frame.meshes.contact_waves = world.contact_waves(&mut frame.particles);
             frame.meshes.water_film = world.water_frame(self.simulation.tick, lighting.effective.snow);
             frame.meshes.planet_grass = world
                 .grass

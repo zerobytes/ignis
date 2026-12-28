@@ -161,7 +161,7 @@ impl Core<'_> {
             Kind::Water { reversed } => (
                 "earthwork water",
                 self.water,
-                "vs_main",
+                "vs_water",
                 &mesh,
                 "fs_water",
                 &constants_water,

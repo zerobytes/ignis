@@ -119,7 +119,7 @@ pub(crate) struct Gpu {
     pub runoff: [[[u32; 4]; N / 4]; flow::LEVELS],
     pub wave_map: [f32; 4],
     pub wave_light: [f32; 4],
-    pub wave_slopes: [[u32; 4]; water::waves::PACKED],
+    pub wave_body: [f32; 4],
     pub water_color: [f32; 4],
     pub water_lens: [f32; 4],
 }
@@ -723,6 +723,29 @@ impl Patch {
             flow.draw(self.anchor, current, out);
         }
     }
+    pub(super) fn wave_samples(&self) -> Option<Vec<[u16; 4]>> {
+        self.flow.as_ref()?.waves.samples()
+    }
+
+    pub(super) fn spray(&self, current: Anchor, frame: &mut crate::particles::Frame) {
+        let Some(flow) = &self.flow else { return };
+        let offset = Vec3::new(flow.offset.x, self.anchor.pose.altitude_meters as f32, flow.offset.y);
+        let rotation = self.anchor.rotation_to(current).as_quat();
+        for d in flow.waves.drops() {
+            let position = self.anchor.point_in(current, (d.position-offset).as_dvec3()).as_vec3();
+            let stretch = 1. + 0.15*d.velocity.length() + 1.48*(-32.*d.age).exp()
+                + 0.08*(64.*d.age + 0.83*56.).sin();
+            let material = frame.start_weather();
+            frame.channel_drops += 1;
+            frame.samples.push(crate::particles::Sample {
+                position: position.to_array(), velocity: (rotation*d.velocity).to_array(),
+                color: [0.79, 0.90, 0.95, 0.83], size: 2.*d.radius*stretch,
+                aspect: stretch.powf(-1.5), angle: 0., softness: 0.4, align_velocity: true,
+                rain_streak: false, snowflake: false, age: d.age, material,
+            });
+        }
+    }
+
     pub(super) fn gpu(&self, current: Anchor, s: &Surfaces, tick: u64) -> Gpu {
         let mut gpu = Gpu::zeroed();
         gpu.optics(s);
@@ -756,7 +779,8 @@ impl Patch {
             && !f.levels.is_empty()
         {
             gpu.levels = f.mapping();
-            gpu.wave_map = f.waves.pack(f.offset, &mut gpu.wave_slopes);
+            gpu.wave_map = f.waves.mapping(f.offset);
+            gpu.wave_body = f.waves.body(f.offset);
             for (dst, src) in gpu.runoff.iter_mut().zip(f.atlas.chunks_exact(N / 4)) {
                 dst.copy_from_slice(src);
             }

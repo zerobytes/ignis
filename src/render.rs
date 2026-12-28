@@ -210,6 +210,7 @@ fn scene_bindings(
         layout,
         entries: &[
             volume, linear, joints,
+            wgpu::BindGroupEntry { binding: 21, resource: wgpu::BindingResource::TextureView(&channel.wave_view) },
             wgpu::BindGroupEntry { binding: 20, resource: wgpu::BindingResource::TextureView(&channel.view) },
             wgpu::BindGroupEntry {
                 binding: 0,
@@ -923,6 +924,16 @@ impl Renderer {
                     count: None,
                 },
                 fixed_texture_layout(20),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 21,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
                 fixed_texture_layout(9),
                 fixed_texture_layout(10),
                 fixed_texture_layout(11),
@@ -2278,6 +2289,14 @@ impl Renderer {
                 ],
             }),
         );
+        if let Some(samples) = &scene.meshes.contact_waves {
+            let n = samples.len().isqrt() as u32;
+            self.queue.write_texture(
+                self.channel.waves.as_image_copy(), bytemuck::cast_slice(samples.as_slice()),
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n*8), rows_per_image: None },
+                wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
+            );
+        }
         let mut combined;
         let chunks = if scene.meshes.perennial.is_empty() {
             &scene.earthwork

@@ -97,6 +97,8 @@ impl Settings {
 }
 
 pub(crate) struct Gpu {
+    pub waves: wgpu::Texture,
+    pub wave_view: wgpu::TextureView,
     pub view: wgpu::TextureView,
     pub wakes: crate::planet::hydrography::Wakes,
     source: Option<Arc<Images>>,
@@ -119,7 +121,24 @@ impl Gpu {
         })
     }
     pub fn new(device: &wgpu::Device) -> Self {
+        let side = crate::earthwork::water::waves::MAX_SIDE as u32;
+        let waves = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Local contact height, slopes and entrained air"),
+            size: wgpu::Extent3d {
+                width: side,
+                height: side,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
         Self {
+            wave_view: waves.create_view(&Default::default()),
+            waves,
             view: Self::texture(device, 1).create_view(&Default::default()),
             wakes: Default::default(),
             source: None,

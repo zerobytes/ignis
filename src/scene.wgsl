@@ -43,7 +43,7 @@ struct Globals {
     runoff_cells:array<vec4<u32>,1280>,
     wave_map:vec4<f32>,
     wave_light:vec4<f32>,
-    wave_slopes:array<vec4<u32>,1152>,
+    wave_body:vec4<f32>,
     water_color:vec4<f32>,
     water_lens:vec4<f32>,
     water_projection:vec4<f32>,
@@ -1515,25 +1515,49 @@ fn rain_rings(p:vec2<f32>,clock:f32)->vec2<f32>{
     let radial=r/max(0.01,d)*sin(wave)*exp(-0.17*wave*wave)*(1.-age)*(1.-smoothstep(0.25,0.32,d));
     return vec2<f32>(0.86*radial.x-0.51*radial.y,0.51*radial.x+0.86*radial.y);
 }
-// Short gravity waves share the hydraulic coordinate frame. The CPU
-// packet contains two signed slope components per active lattice point.
-fn contact_slope(i:u32)->vec2<f32>{
-    let word=globals.wave_slopes[i/8u][(i/2u)%4u];
-    let slopes=unpack4x8snorm(word);
-    return select(slopes.xy,slopes.zw,(i&1u)!=0u)*0.3;
-}
-fn local_slope(p:vec2<f32>)->vec2<f32>{
+// Adapted from dxu/wobble-fx pond.mjs and waves.js (MIT). Coordinates stay
+// in the hydraulic frame across camera rotations and render anchor shifts.
+@group(0) @binding(21) var contact_waves:texture_2d<f32>;
+fn local_wave(p:vec2<f32>)->vec4<f32>{
     let grid=globals.wave_map;
-    if grid.w==0. {return vec2<f32>(0.);}
+    if grid.w==0. {return vec4<f32>(0.);}
     let q=(p-grid.xy)/grid.z;
-    if any(q<vec2<f32>(0.)) || any(q>=vec2<f32>(grid.w-1.)) {return vec2<f32>(0.);}
-    let n=u32(grid.w);
-    let i=u32(floor(q.x))+n*u32(floor(q.y));
-    let f=fract(q);
-    return mix(mix(contact_slope(i),contact_slope(i+1u),f.x),
-               mix(contact_slope(i+n),contact_slope(i+n+1u),f.x),f.y);
+    if any(q<vec2<f32>(0.)) || any(q>=vec2<f32>(grid.w-1.)) {return vec4<f32>(0.);}
+    let uv=(q+0.5)/vec2<f32>(textureDimensions(contact_waves));
+    return textureSampleLevel(contact_waves,contact_filter,uv,0.);
 }
-
+fn local_slope(p:vec2<f32>)->vec2<f32>{return local_wave(p).yz;}
+fn pond_swells(p:vec2<f32>,t:f32)->vec3<f32>{
+    let kx=vec3<f32>(3.6,8.2,-6.2);
+    let kz=vec3<f32>(4.7,-3.9,15.3);
+    let amplitude=vec3<f32>(0.0074,0.0041,0.00162);
+    // Integer cycles in the 600 s weather clock to avoid a phase jump.
+    let a=kx*p.x+kz*p.y+t*round(vec3<f32>(-3.05,-3.9,5.74)*95.492966)/95.492966;
+    let d=amplitude*cos(a);
+    return vec3<f32>(dot(sin(a),amplitude),dot(d,kx),dot(d,kz));
+}
+@vertex fn vs_water(@location(0) position: vec3<f32>, @location(1) normal:vec3<f32>,
+                    @location(2) color:vec3<f32>, @location(3) rest:vec3<f32>,
+                    @location(4) material:u32, @location(5) weights:vec3<f32>)->VertexOut{
+    var out:VertexOut;
+    var world=position;
+    if weights.z>0.5 && weights.y>0. {
+        let p=vec2<f32>(dot(globals.film_x.xyz,position)+globals.film_x.w,
+                        dot(globals.film_z.xyz,position)+globals.film_z.w)+globals.film_origin.xy;
+        let wake=local_wave(p);
+        let lake=select(0.,1.-smoothstep(0.03,0.55,length(color)),weights.z>1.5);
+        let lift=wake.x+lake*globals.wave_light.z*pond_swells(p,globals.film_water.y).x;
+        world+=ambient_up()*lift*smoothstep(0.,0.12,weights.y);
+    }
+    out.world=world;
+    out.clip=globals.view_projection*vec4<f32>(world,1.);
+    out.normal=normal;
+    out.color=color;
+    out.rest=rest;
+    out.material=material;
+    out.material_projection_weights=weights;
+    return out;
+}
 // Compact radial height kernels at the corners of an equilateral
 // triangle. At its opposite edge the kernel and its derivatives vanish.
 // Return the analytic slope and Laplacian for refraction and bed lighting.
@@ -2538,10 +2562,44 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     let fine=1.-smoothstep(0.025,0.16,foot);
     let stream=vec2<f32>(dot(in.color,globals.film_x.xyz),dot(in.color,globals.film_z.xyz));
     let lake=select(0.,1.-smoothstep(0.03,0.55,length(stream)),in.material_projection_weights.z>1.5);
-    var slope=wind_waves(p,in.world,foot,lake).xy+local_slope(p);
+    let wake=local_wave(p);
+    let t=globals.film_water.y;
+    var slope=wind_waves(p,in.world,foot,lake).xy+wake.yz;
     let power=max(vec2<f32>(0.),in.material_projection_weights.zx-vec2<f32>(2.,1.));
     let entrained=river_air(p,stream,power,foot)*smoothstep(0.005,0.09,depth);
-    let foam=entrained.y;
+    var foam=entrained.y;
+    let bubbles=wake.w*smoothstep(0.005,0.08,depth);
+    if lake>0. || bubbles>0. {
+        let detail=vec2<f32>(meadow_wave_noise(p*vec2<f32>(13.,26.)+0.72*t),
+                             meadow_wave_noise(p*vec2<f32>(27.,49.)-0.62*t))-0.5;
+        if lake>0. {
+            let wind=vec2<f32>(meadow_wave_noise(p*vec2<f32>(4.5,9.1)+t*vec2<f32>(0.19,-0.65)),
+                               meadow_wave_noise(p*vec2<f32>(8.,6.1)-t*vec2<f32>(-0.34,0.5)))-0.5;
+            let micro=0.067*wind*meadow_fade(0.14,foot)+0.026*detail*meadow_fade(0.035,foot);
+            let pond=pond_swells(p,t).yz*meadow_fade(0.55,foot)+micro;
+            slope=mix(slope,wake.yz+globals.wave_light.z*pond,lake*meadow_fade(2.,foot));
+        }
+        if bubbles>0. {
+            let roughness=vec2<f32>(meadow_wave_noise(p*63.+t*1.28),meadow_wave_noise(p*48.-t*1.16))-0.5;
+            slope+=roughness*0.39*bubbles*meadow_fade(0.024,foot);
+            let steep=smoothstep(0.17,0.91,length(wake.yz));
+            let crest=steep*smoothstep(0.002,0.068,wake.x);
+            let froth=bubbles*(0.38+0.36*steep)+0.11*crest;
+            let grain=meadow_wave_noise(p*62.+0.56*t+2.*detail);
+            let fleck=meadow_wave_noise(p*139.-0.28*t+1.6*roughness);
+            let glitter=meadow_wave_noise(27.*p+t*0.41);
+            let radial=distance(p,globals.wave_body.xy)-globals.wave_body.z;
+            let trail=(1.-smoothstep(0.03,0.14,radial))*smoothstep(0.04,0.32,bubbles)*globals.wave_body.w;
+            let islands=smoothstep(0.76,1.17,0.30*grain+0.57*fleck+0.37*glitter+detail.x*0.26+0.15*steep+0.16*trail);
+            foam=max(foam,min(0.89,(froth+0.18*trail)*mix(0.18,islands,meadow_fade(0.024,foot))));
+        }
+    }
+    if globals.wave_body.w>0. {
+        let delta=p-globals.wave_body.xy;
+        let width=0.005+0.5*foot;
+        let meniscus=0.005/width*exp(-abs(length(delta)-globals.wave_body.z)/width);
+        slope-=0.30*meniscus*delta/max(0.015,globals.wave_body.z);
+    }
     if fine>0. {
         var flow=(runoff_at(p).field.yz*255.-128.)/31.;
         if in.material_projection_weights.z>1.5 {
@@ -2578,7 +2636,7 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     let rough=0.065+0.085*smoothstep(0.025,0.38,foot)+0.095*churn;
     // Taper the coherent reflection over the wet bank independently of
     // absorption. Even a very shallow, muddy pool can obscure the bed.
-    let fresnel=0.0204+surface*(0.9796-rough)*pow(1.-facing,5.);
+    let fresnel=mix(0.0204+surface*(0.9796-rough)*pow(1.-facing,5.),0.021+surface*0.8*pow(1.-facing,4.),lake);
     var sky=atmosphere_color(ray);
     if globals.atmosphere_sky.w>0. {sky=mix(sky,globals.atmosphere_sky.xyz,smoothstep(0.,0.28,dot(ray,up)));}
     if globals.environment.x>0. {
@@ -2611,7 +2669,8 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     let tint=globals.water_color.rgb;
     let mean=dot(tint,vec3<f32>(1./3.));
     let peak=max(0.001,max(tint.r,max(tint.g,tint.b)));
-    let extinction=max(vec3<f32>(0.5),1.+(mean-tint)/peak)/globals.water_color.w;
+    let extinction=mix(max(vec3<f32>(0.5),1.+(mean-tint)/peak),
+        vec3<f32>(2.96,1.1,0.84),lake)/globals.water_color.w;
     let transmission=exp(-path*extinction);
     let air=air_path_transmission(in.world);
     let volume=atmosphere_through(scatter,in.world,air)*(1.-transmission);
@@ -2619,7 +2678,7 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     // Entrained air scatters along the refracted ray below the interface.
     // Preserve the reflected scene above it. Only surface foam covers both.
     let bubbly_path=min(path,0.34/max(0.55,abs(dot(refracted,up))));
-    let clear=exp(-3.4*bubbly_path*entrained.x);
+    let clear=exp(-3.4*bubbly_path*(entrained.x+0.38*bubbles));
     let diffuse=mix(illumination,ambient+direct*max(0.,dot(light,n)),0.32+0.5*churn);
     let whitewater=atmosphere_through(vec3<f32>(0.52,0.68,0.69)*diffuse,in.world,air);
     let below=mix(whitewater,volume+transmission*bed*bend,clear);
