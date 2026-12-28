@@ -62,12 +62,15 @@ impl Engine {
             .keys()
             .map(|key| key.map(|cell| cell.to_string()))
             .collect();
+        let (light, weather) = self.resolve_weather_light();
         Ok(json!({
             "active": true, "name": world.config.name, "position": world.point(local)?,
             "resident_tiles": resident, "tile_meters": crate::world_space::CELL_METERS,
             "mesh_instances": world.meshes.instances.len(),
             "controller": self.simulation.character_controllers.get("player"), "tick": self.simulation.tick,
             "uses_scene_file": false, "vegetation": world.vegetation_info(),
+            "lighting": {"shadow": light.shadow, "cloud_cover": weather.cloud_cover},
+            "camera_clip": world.camera_clip(),
         }))
     }
 }

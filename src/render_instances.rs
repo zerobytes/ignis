@@ -1463,7 +1463,8 @@ impl Gpu {
                     transparent,
                     fixed_recipe: material.procedural.as_ref().is_some_and(|p| {
                         p.fixed.is_some() && (p.recipe.anatomy.is_none() || anatomy.is_some())
-                    }) && opaque_no_discard,
+                    }) && material.pattern.is_none() && material.secondary_pattern.is_none()
+                        && material.detail.is_none() && opaque_no_discard,
                     opaque_no_discard,
                     instances: start..start + 1,
                 });

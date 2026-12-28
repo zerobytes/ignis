@@ -226,9 +226,13 @@ impl Occlusion {
         let contact_strength = setting("IGNIS_SCREEN_CONTACT_STRENGTH", 1., 0., 1.);
         self.settings = Some([radius, strength, contact_strength]);
         let mut data = [0f32; 48];
-        data[..16].copy_from_slice(&vp.inverse().to_cols_array());
-        data[16..32].copy_from_slice(&vp.to_cols_array());
-        data[32..36].copy_from_slice(&[eye.x, eye.y, eye.z, radius]);
+        // The pass measures small differences between reconstructed points.
+        // Remove the camera translation before inverting so differences do
+        // not inherit rounding from the world's coordinate magnitude.
+        let relative = vp.as_dmat4() * glam::DMat4::from_translation(eye.as_dvec3());
+        data[..16].copy_from_slice(&relative.inverse().as_mat4().to_cols_array());
+        data[16..32].copy_from_slice(&relative.as_mat4().to_cols_array());
+        data[35] = radius;
         data[36..40].copy_from_slice(&[
             width as f32,
             height as f32,

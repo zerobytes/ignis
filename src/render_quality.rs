@@ -4,7 +4,7 @@
 use glam::Mat4;
 
 /// Bytes of the resolve parameters: settings, size and three matrices.
-const PARAMS_BYTES: u64 = 16 + 16 + 64 + 64 + 64;
+const PARAMS_BYTES: u64 = 16 + 16 + 64 + 16;
 /// Draws a capture makes of the same view so the temporal history converges.
 pub(crate) const CAPTURE_CONVERGENCE_DRAWS: u32 = 8;
 
@@ -260,7 +260,9 @@ impl Quality {
         let (_, _, history) = self.history.as_ref().unwrap();
         let temporal = self.current.is_some();
         let valid = temporal && self.previous.is_some();
-        let (plain, jittered) = self.current.unwrap_or((Mat4::IDENTITY, Mat4::IDENTITY));
+        let inverse = self.current.map_or(glam::DMat4::IDENTITY, |(_, jittered)| {
+            jittered.as_dmat4().inverse()
+        });
         let mut data = vec![
             exposure.exp2(),
             f32::from(aa),
@@ -271,18 +273,18 @@ impl Quality {
             0.,
             0.,
         ];
-        data.extend(jittered.inverse().to_cols_array());
-        // Last frame's view of this frame's render points: through the
-        // world frame from this origin to the last one.
+        // Compose clip-to-clip on the CPU. Unprojecting to world coordinates
+        // and projecting again per pixel loses precision away from the origin.
         let travel = match (self.placement, self.previous_placement) {
             (Some((o, r)), Some((po, pr))) => {
                 let back = pr.inverse();
-                glam::DMat4::from_rotation_translation(back * r, back * (o - po)).as_mat4()
+                glam::DMat4::from_rotation_translation(back * r, back * (o - po))
             }
-            _ => Mat4::IDENTITY,
+            _ => glam::DMat4::IDENTITY,
         };
-        data.extend((self.previous.unwrap_or(Mat4::IDENTITY) * travel).to_cols_array());
-        data.extend(plain.to_cols_array());
+        let previous = self.previous.unwrap_or(Mat4::IDENTITY).as_dmat4();
+        data.extend((previous * travel * inverse).as_mat4().to_cols_array());
+        data.extend(inverse.row(3).as_vec4().to_array());
         queue.write_buffer(&self.params, 0, bytemuck::cast_slice(&data));
         let write = 1 - self.read;
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {

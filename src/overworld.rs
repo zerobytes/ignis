@@ -31,7 +31,20 @@ pub struct Config {
     pub biomes: Vec<Biome>,
     pub light: Light,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appearance: Option<Appearance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vegetation: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Appearance {
+    pub shadow_follows_player: bool,
+    pub near_clip_meters: Option<f32>,
+    pub weather_lighting: Option<crate::weather::Lighting>,
+    pub terrain_variation: Option<Draft>,
+    pub terrain_detail: Option<Arc<crate::materials::Detail>>,
+    pub water_material: Option<Material>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
@@ -43,9 +56,19 @@ pub struct Biome {
     pub relief: Draft,
     pub color: [f32; 3],
     pub detail_color: [f32; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<BiomeSurface>,
     pub water_level_meters: Option<f32>,
     #[serde(default)]
     pub rocks: Vec<RockRule>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BiomeSurface {
+    pub exposed_color: [f32; 3],
+    pub exposed_slope_degrees: [f32; 2],
+    pub roughness: f32,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
@@ -120,6 +143,23 @@ impl Source {
             ));
         }
         config.light.validate()?;
+        if let Some(appearance) = &config.appearance {
+            if appearance
+                .near_clip_meters
+                .is_some_and(|near| !(0.01..=1.).contains(&near))
+            {
+                return Err(invalid("Overworld near clip must lie within 0.01..=1 m"));
+            }
+            if let Some(lighting) = appearance.weather_lighting {
+                lighting.validate()?;
+            }
+            if let Some(detail) = &appearance.terrain_detail {
+                detail.validate()?;
+            }
+            if let Some(material) = &appearance.water_material {
+                material.validate()?;
+            }
+        }
         let domain = Domain::Plane {
             datum: datum([0; 2])?,
         };
@@ -156,6 +196,18 @@ impl Source {
                     "Invalid overworld biome name, climate, colors or water level",
                 ));
             }
+            if let Some(surface) = biome.surface {
+                let [first, full] = surface.exposed_slope_degrees;
+                if !(0. ..full).contains(&first)
+                    || full > 90.
+                    || !(0.2..=1.).contains(&surface.roughness)
+                    || !surface.exposed_color.iter().all(|v| (0. ..=1.).contains(v))
+                {
+                    return Err(invalid(
+                        "Invalid overworld exposed surface colors, slope or roughness",
+                    ));
+                }
+            }
             relief.push(compile(&biome.relief, [-2000., 2000.])?);
             if biome.rocks.len() > 4 {
                 return Err(invalid(
@@ -178,7 +230,7 @@ impl Source {
         }
         let temperature = compile(&config.temperature, [0., 1.])?;
         let moisture = compile(&config.moisture, [0., 1.])?;
-        let detail = Draft {
+        let default_detail = Draft {
             nodes: vec![crate::terrain::surface::Node::Noise {
                 seed: (config.seed ^ (config.seed >> 32)) as u32,
                 period_meters: 64,
@@ -188,9 +240,16 @@ impl Source {
                 style: crate::terrain::NoiseKind::Smooth,
             }],
             output: 0,
-        }
-        .prepare()?
-        .compile(domain)?;
+        };
+        let detail = if let Some(variation) = config
+            .appearance
+            .as_ref()
+            .and_then(|a| a.terrain_variation.as_ref())
+        {
+            compile(variation, [-1., 1.])?
+        } else {
+            default_detail.prepare()?.compile(domain)?
+        };
         Ok(Self {
             temperature,
             moisture,
@@ -225,16 +284,36 @@ impl Source {
         Ok((climate, weights))
     }
 
-    fn color(&self, point: Position, weights: [f64; MAX_BIOMES]) -> Result<[f32; 3]> {
+    fn color_roughness(
+        &self,
+        point: Position,
+        weights: [f64; MAX_BIOMES],
+        slope: f32,
+    ) -> Result<[f32; 4]> {
         let grain = (self.detail.sample(point)? * 0.5 + 0.5) as f32;
         let mut color = [0.; 3];
+        let mut roughness = 0.;
         for (biome, weight) in self.config.biomes.iter().zip(weights) {
+            let weight = weight as f32;
+            let (exposed, exposed_color, ground_roughness) =
+                biome.surface.map_or((0., [0.; 3], 0.93), |surface| {
+                    let [bare, full] = surface.exposed_slope_degrees;
+                    let t = ((slope - bare) / (full - bare)).clamp(0., 1.);
+                    (
+                        t * t * (3. - 2. * t),
+                        surface.exposed_color,
+                        surface.roughness,
+                    )
+                });
             for (channel, value) in color.iter_mut().enumerate() {
-                *value += weight as f32
-                    * (biome.color[channel] * (1. - grain) + biome.detail_color[channel] * grain);
+                let ground =
+                    biome.color[channel] * (1. - grain) + biome.detail_color[channel] * grain;
+                let rock = exposed_color[channel] * (1.12 - 0.24 * grain);
+                *value += weight * (ground * (1. - exposed) + rock * exposed).min(1.);
             }
+            roughness += weight * (ground_roughness * (1. - exposed) + 0.86 * exposed);
         }
-        Ok(color)
+        Ok([color[0], color[1], color[2], roughness.clamp(0.2, 1.)])
     }
 
     fn water(&self, weights: [f64; MAX_BIOMES]) -> Option<f32> {
@@ -274,7 +353,7 @@ impl Source {
             "position": point, "height_meters": sample.height, "climate": sample.climate,
             "biomes": self.config.biomes.iter().zip(sample.weights)
                 .map(|(biome, weight)| (&biome.id, weight)).collect::<BTreeMap<_, _>>(),
-            "water_level_meters": sample.water, "surface_color": self.color(horizontal, sample.weights)?,
+            "water_level_meters": sample.water, "surface_color": &self.color_roughness(horizontal, sample.weights, 0.)?[..3],
         }))
     }
 }
@@ -409,6 +488,41 @@ fn surface_height(geometry: &Geometry, x: f32, z: f32) -> (f32, f32) {
 }
 
 impl Tile {
+    fn slopes(origin: Position, vertices: &[[f32; 3]], source: &Source) -> Result<Vec<f32>> {
+        let step = CELL_METERS / f64::from(CELLS);
+        let height = |x: i32, z: i32| -> Result<f64> {
+            if (0..=CELLS as i32).contains(&x) && (0..=CELLS as i32).contains(&z) {
+                return Ok(f64::from(
+                    vertices[(z as u32 * (CELLS + 1) + x as u32) as usize][1],
+                ));
+            }
+            let point = translated(origin, [f64::from(x) * step, 0., f64::from(z) * step])?;
+            Ok(f64::from(source.sample(point)?.height as f32))
+        };
+        let mut slopes = Vec::with_capacity(vertices.len());
+        for z in 0..=CELLS as i32 {
+            for x in 0..=CELLS as i32 {
+                let dx = height(x + 1, z)? - height(x - 1, z)?;
+                let dz = height(x, z + 1)? - height(x, z - 1)?;
+                slopes.push((dx.hypot(dz) / (2. * step)).atan().to_degrees() as f32);
+            }
+        }
+        Ok(slopes)
+    }
+
+    fn slope_at(slopes: &[f32], offset: [f64; 2]) -> f32 {
+        let [x, z] = offset.map(|m| (m * f64::from(CELLS) / CELL_METERS) as f32);
+        let i = (x.floor() as u32).min(CELLS - 1);
+        let j = (z.floor() as u32).min(CELLS - 1);
+        let fx = x - i as f32;
+        let fz = z - j as f32;
+        let vertex = (j * (CELLS + 1) + i) as usize;
+        let row = (CELLS + 1) as usize;
+        let a = slopes[vertex] + (slopes[vertex + 1] - slopes[vertex]) * fx;
+        let b = slopes[vertex + row] + (slopes[vertex + row + 1] - slopes[vertex + row]) * fx;
+        a + (b - a) * fz
+    }
+
     fn new(key: TileKey, source: &Source) -> Result<Self> {
         let id = format!("ground_{}_{}", key[0], key[1]);
         let origin = datum(key)?;
@@ -446,6 +560,13 @@ impl Tile {
             TriMeshFlags::FIX_INTERNAL_EDGES,
         )
         .map_err(|e| invalid(e.to_string()))?;
+        let slopes = source
+            .config
+            .biomes
+            .iter()
+            .any(|b| b.surface.is_some())
+            .then(|| Self::slopes(origin, &vertices, source))
+            .transpose()?;
         let mut samples = Vec::with_capacity(crate::materials::recipe::sample_count(TEXTURE));
         for z in 0..tex {
             for x in 0..tex {
@@ -454,20 +575,23 @@ impl Tile {
                 });
                 let point = translated(origin, [offset[0], 0., offset[1]])?;
                 let (_, weights) = source.weights(point)?;
-                let [r, g, b] = source.color(point, weights)?;
+                let slope = slopes
+                    .as_deref()
+                    .map_or(0., |slopes| Self::slope_at(slopes, offset));
+                let mut color_roughness = source.color_roughness(point, weights, slope)?;
+                if slopes.is_none() {
+                    color_roughness[3] = 0.93;
+                }
                 samples.push(Sample {
-                    color_roughness: [r, g, b, 0.93],
+                    color_roughness,
                     ..Default::default()
                 });
             }
         }
-        let ground = mesh(
-            id,
-            vertices,
-            faces,
-            Some(uv),
-            crate::terrain_workshop::atlas_material(samples, TEXTURE)?,
-        );
+        let appearance = source.config.appearance.as_ref();
+        let mut ground_material = crate::terrain_workshop::atlas_material(samples, TEXTURE)?;
+        ground_material.detail = appearance.and_then(|a| a.terrain_detail.clone());
+        let ground = mesh(id, vertices, faces, Some(uv), ground_material);
         let geometry = &ground.geometry;
         let mut water_positions = Vec::new();
         let mut water_faces = Vec::new();
@@ -492,14 +616,16 @@ impl Tile {
                 water_positions,
                 water_faces,
                 None,
-                Material {
-                    reflectance: Some(crate::materials::Reflectance {
-                        roughness: 0.38,
-                        f0: 0.03,
-                        metallic: 0.,
+                appearance
+                    .and_then(|a| a.water_material.clone())
+                    .unwrap_or_else(|| Material {
+                        reflectance: Some(crate::materials::Reflectance {
+                            roughness: 0.38,
+                            f0: 0.03,
+                            metallic: 0.,
+                        }),
+                        ..Default::default()
                     }),
-                    ..Default::default()
-                },
             )
         });
         let mut props = Vec::new();
@@ -575,6 +701,55 @@ impl World {
 
     pub fn point(&self, local: [f32; 3]) -> Result<Position> {
         translated(datum(self.center)?, local.map(f64::from))
+    }
+
+    pub fn camera_clip(&self) -> Option<crate::render::Clip> {
+        Some(crate::render::Clip {
+            near: self.config.appearance.as_ref()?.near_clip_meters?,
+            far: crate::picking::FAR,
+            reverse_z: false,
+        })
+    }
+
+    pub fn origin_from_start(&self) -> glam::DVec3 {
+        let start: Coordinates = self.config.start.into();
+        let tile_offset = |i, axis| {
+            (i128::from(self.center[i]) - i128::from(start.cell[axis])) as f64 * CELL_METERS
+        };
+        glam::DVec3::new(tile_offset(0, 0), 0., tile_offset(1, 2))
+    }
+
+    pub fn align_shadow(&self, light: &mut Light, player: [f32; 3]) {
+        if !self
+            .config
+            .appearance
+            .as_ref()
+            .is_some_and(|a| a.shadow_follows_player)
+        {
+            return;
+        }
+        let Some(shadow) = &mut light.shadow else {
+            return;
+        };
+        use glam::DVec3;
+        let direction = DVec3::from(light.direction.map(f64::from)).normalize();
+        let up = if direction.y.abs() > 0.95 {
+            DVec3::Z
+        } else {
+            DVec3::Y
+        };
+        let right = direction.cross(up).normalize();
+        let mut center =
+            DVec3::from(player.map(f64::from)) + DVec3::from(shadow.center.map(f64::from));
+        let origin = self.origin_from_start();
+        // Shift the orthographic map by integer texels. Larger steps let a
+        // walking player reuse the static pass, including across terrain tiles.
+        let step = 64. * f64::from(shadow.extent) / f64::from(shadow.resolution);
+        for axis in [right, right.cross(direction), direction] {
+            let phase = ((center + origin).dot(axis) / step).fract();
+            center += axis * ((phase.round() - phase) * step);
+        }
+        shadow.center = center.as_vec3().to_array();
     }
 
     pub fn spawn_local(&self, half: f32) -> Result<[f32; 3]> {

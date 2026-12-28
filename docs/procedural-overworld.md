@@ -34,6 +34,26 @@ Queries use the horizontal coordinates and leave the tile set unchanged.
 This release supports one local player. Persistent world edits, saved progression, multiplayer, and
 transitions to a dungeon are separate runtime contracts.
 
+## Rendering
+
+The overworld `light` uses the same directional light, shadow, environment
+probe and atmospheric layers as scene rendering. With `appearance.shadow_follows_player`,
+the shadow center becomes an offset from the player. The projection advances
+in texel-aligned steps so static shadows can be reused as the player walks.
+`appearance.weather_lighting` adds the native sky and cloud controls.
+`inspect_overworld` reports the resolved shadow and cloud cover.
+Set `appearance.near_clip_meters` between 0.01 and 1 m to tune the camera's
+near plane. A larger value gives distant surfaces more depth precision while
+clipping geometry closer to the eye. Inspection flight and explicit capture
+settings can override the world default.
+
+An optional `appearance.terrain_variation` Surface draft in the range −1 to 1
+controls the blend between each biome's two ground colors. A biome's `surface`
+can add exposed colors on steeper faces and set roughness. Slopes at tile edges
+use the same neighboring heights on both sides. `appearance.terrain_detail`
+adds a standard Ignis detail layer in padded atlas UV coordinates, and
+`appearance.water_material` sets the visual material of shallow water surfaces.
+
 ## Vegetation
 
 The optional `vegetation` field refers to a root-relative ecology document.

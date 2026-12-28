@@ -2063,7 +2063,9 @@ impl Engine {
         Ok(())
     }
     pub fn default_weather_lighting(&self) -> crate::weather::Lighting {
-        self.simulation.planet.as_ref().and_then(|world| world.environment.as_ref()?.config.weather_lighting).unwrap_or_default()
+        self.simulation.planet.as_ref().and_then(|world| world.environment.as_ref()?.config.weather_lighting)
+            .or_else(|| self.simulation.overworld.as_ref()?.config.appearance.as_ref()?.weather_lighting)
+            .unwrap_or_default()
     }
     fn resolve_weather_light(&self) -> (Light, crate::weather::LightingReading) {
         let mut light = self.scene.light.clone();
@@ -2093,6 +2095,11 @@ impl Engine {
             event, wind.x.hypot(wind.z) as f32, now, settings.response.transition_s,
         );
         let reading = settings.apply(&mut light, conditions);
+        if let Some(world) = &self.simulation.overworld
+            && let Some(player) = self.simulation.position("player")
+        {
+            world.align_shadow(&mut light, player);
+        }
         (light, reading)
     }
     pub(crate) fn surface_clip(&self) -> Option<crate::render::Clip> {
@@ -2152,7 +2159,8 @@ impl Engine {
             .particles
             .declare(&self.scene.programs, &self.scene.particles);
         self.update_particles(&mut frame.particles);
-        frame.clip = if film.is_some() { None } else { self.inspection_clip() };
+        let inspection_clip = if film.is_some() { None } else { self.inspection_clip() };
+        frame.clip = inspection_clip.or_else(|| self.simulation.overworld.as_ref()?.camera_clip());
         frame.planet_air = None;
         frame.meshes.horizon_distance = None;
         frame.meshes.planet_grass = None;
@@ -2252,6 +2260,9 @@ impl Engine {
             }
             let r = reference.expect("set above");
             (origin, world.anchor.rotation_to(r))
+        }).or_else(|| {
+            let world = self.simulation.overworld.as_ref()?;
+            Some((world.origin_from_start(), glam::DQuat::IDENTITY))
         });
         frame.meshes.plant_wind = frame.meshes.wind.as_ref().and_then(|w| {
             if film.is_some() {

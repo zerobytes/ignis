@@ -1,6 +1,6 @@
-# HDR display and spatial antialiasing
+# HDR display and antialiasing
 
-The optional `IGNIS_RENDER_QUALITY=1` path renders scene lighting and existing
+The default quality path renders scene lighting and existing
 Horizon representations into linear RGBA16Float, before one final display pass.
 The public/native surface and PNG captures remain sRGB. Geometry, source assets,
 LOD selection and physics are unchanged.
@@ -11,29 +11,30 @@ This softens shadow transitions but does not add virtual shadow maps or contact
 visibility beyond the existing shadow depth map.
 
 The final pass applies exposure (`IGNIS_RENDER_EXPOSURE_EV`, finite -16..16,
-default 0), a compact fitted filmic curve, then edge-directed spatial smoothing.
-The fitted curve is not the full ACES pipeline and does not reproduce Unreal's
-color management exactly. `IGNIS_RENDER_AA=0` disables spatial smoothing while
-retaining HDR and the display transform. This is not temporal reconstruction;
-there is no motion history or rejection of disoccluded pixels yet.
+default 0) and a compact fitted filmic curve. Forward-depth views that support
+temporal antialiasing accumulate subpixel camera samples using reprojected color
+and depth history. The reprojector composes the transform between this frame's
+and the previous frame's clip spaces in double precision on the CPU.
+Edge-directed spatial smoothing is the fallback. Use `IGNIS_RENDER_TAA=0`
+to select that fallback and `IGNIS_RENDER_AA=0` to bypass its filter.
 
 Launch with `python3 scripts/open_plant_inspection.py --quality --light-config
 examples/tree-lighting-preview.json`. The launcher preserves an existing human
 inspection window and asks that it be closed before replacement. Existing
 windows keep their loaded executable and settings.
 
-This path is opt-in while visual and performance acceptance are pending. It
-adds a full-resolution 8-byte-per-pixel color attachment and one fullscreen pass
-(up to five HDR texel reads per output pixel). At 1600x900 the attachment is
-10.99 MiB. Other optional effects allocate their own resources separately.
-It is not presented as a performance improvement.
+Set `IGNIS_RENDER_QUALITY=0` to bypass the quality path. The resolve uses a
+full-resolution 8-byte-per-pixel input and two history attachments. At
+1600x900 each attachment is 10.99 MiB. Other effects allocate resources separately.
 
-The existing experimental screen obscurance remains separate and off by default.
-It still multiplies final opaque color; indirect-only occlusion, temporal antialiasing and scene-space sky visibility remain work.
+Screen obscurance runs separately on eligible forward-depth views and can be
+disabled with `IGNIS_SCREEN_OCCLUSION=0`. Its depth reconstruction works in
+coordinates relative to the camera so it can measure short distances reliably
+in views far from the world origin.
 Editor diagnostic overlays currently share the scene display transform; egui is
 composited by the editor afterward.
 
-## Native review
+## Initial spatial resolve review
 
 Release compilation and native GPU captures completed at 1600x900, using the same
 complete ancestral-tree scene, camera and light recipe. The comparison is in
