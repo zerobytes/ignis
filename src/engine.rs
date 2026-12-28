@@ -2,6 +2,8 @@
 pub mod inspection_flight;
 #[path = "engine_planet.rs"]
 mod planet;
+#[path = "engine_overworld.rs"]
+mod overworld;
 #[path = "engine_planet_view.rs"]
 mod planet_view;
 #[path = "engine_portable.rs"]
@@ -839,6 +841,10 @@ pub enum Command {
         path: String,
     },
     InspectPlanetRuntime,
+    /// Read a procedural world document and start a local surface session.
+    LoadOverworld { path: String },
+    InspectOverworld,
+    SampleOverworld { points: Vec<crate::world_space::Position> },
     /// Local player contact with generated plants. Omitted switches are off.
     SetPlantContact {
         #[serde(default)]
@@ -1424,9 +1430,9 @@ impl Engine {
                 "Disable inspection flight before changing execution mode",
             ));
         }
-        if self.planet_active() && mode != ExecutionMode::Continuous {
+        if (self.planet_active() || self.overworld_active()) && mode != ExecutionMode::Continuous {
             return Err(invalid(
-                "Planet runtime currently requires continuous execution",
+                "Procedural terrain runtime requires continuous execution",
             ));
         }
         if mode == self.execution_mode {
@@ -1510,9 +1516,9 @@ impl Engine {
         Ok(())
     }
     pub fn replace(&mut self, scene: Scene) -> Result<()> {
-        if self.planet_active() {
+        if self.planet_active() || self.overworld_active() {
             return Err(invalid(
-                "Disable planet runtime before replacing authoring scene",
+                "Open a separate session before replacing the generated world with a scene",
             ));
         }
         self.commit_scene(scene)
@@ -1521,6 +1527,9 @@ impl Engine {
     /// by the reset. Only edits the planet adapter supports may come here
     /// while it is active (the world wind).
     pub(crate) fn commit_scene(&mut self, mut scene: Scene) -> Result<()> {
+        if self.overworld_active() {
+            return Err(invalid("Edit the world definition before reopening an overworld"));
+        }
         crate::extensions::migrate(&mut scene)?;
         scene.validate()?;
         scene.normalize();
@@ -1785,6 +1794,8 @@ impl Engine {
         self.inspection_flight = None;
         self.particle_preview = None;
         self.planet_view = None;
+        let overworld = self.simulation.overworld.as_ref().map(|w| w.config.clone());
+        let overworld_view = overworld.as_ref().and_then(|_| self.player_view_config());
         let planet = self.simulation.planet.as_ref().map(|w| w.config.clone());
         let contact = self.simulation.planet.as_ref().and_then(|w| w.contact.as_ref().map(|c| c.settings));
         let horizon = self.simulation.planet.as_ref().and_then(|w| w.horizon);
@@ -1845,6 +1856,14 @@ impl Engine {
         self.input = Input::default();
         self.input_revision += 1;
         self.playing = false;
+        if let Some(config) = overworld {
+            self.simulation.install_overworld(crate::overworld::World::new(config)
+                .expect("validated overworld configuration")).expect("validated overworld spawn");
+            if let Some(view) = overworld_view {
+                self.execute(Command::SetPlayerView { view: Some(view) }.into())
+                    .expect("validated overworld view");
+            }
+        }
         if let Some(config) = planet {
             self.enable_planet_runtime(config)
                 .expect("previously validated planet reset");
@@ -1919,6 +1938,12 @@ impl Engine {
                 inspection_motion,
             );
             self.simulation.transport_planet_after_step();
+            if let Err(error) = self.simulation.prepare_overworld_step() {
+                self.playing = false;
+                self.input = Input::default();
+                self.input_revision += 1;
+                return Err(error);
+            }
             self.advance_air(false);
             self.controls
                 .observe_lifecycle(&self.simulation.actors, &self.simulation.vitality);
@@ -2082,7 +2107,7 @@ impl Engine {
         let mut frame = crate::render::RenderFrame {
             clip: None,
             planet_air: None,
-            suppress_diagnostic_grid: self.planet_active(),
+            suppress_diagnostic_grid: self.planet_active() || self.overworld_active(),
             meshes: Default::default(),
             particles: Default::default(),
             earthwork: Vec::new(),
@@ -2139,7 +2164,7 @@ impl Engine {
         frame.meshes.current_obstacles.clear();
         frame.meshes.channel_materials = None;
         frame.meshes.contact = None;
-        frame.suppress_diagnostic_grid = self.planet_active() || self.scene.earthwork.sites.iter().any(|s| s.landscape.is_some());
+        frame.suppress_diagnostic_grid = self.planet_active() || self.overworld_active() || self.scene.earthwork.sites.iter().any(|s| s.landscape.is_some());
         if let Some(view) = self.planet_view.as_ref().filter(|v| v.render_ready()) {
             frame.light = self.scene.light.clone();
             frame.light.direction = self
@@ -2167,7 +2192,7 @@ impl Engine {
             .simulation
             .planet
             .as_ref()
-            .map_or(meshes, |w| &w.meshes);
+            .map_or_else(|| self.simulation.overworld.as_ref().map_or(meshes, |w| &w.meshes), |w| &w.meshes);
         let resolved_view = if film.is_some() {
             None
         } else {
@@ -2176,7 +2201,7 @@ impl Engine {
         let lod_camera = film.unwrap_or_else(|| {
             resolved_view.as_ref().map_or(&self.scene.camera, |v| &v.camera)
         });
-        let lod_document = if self.planet_active() || self.mesh_selection.is_some() {
+        let lod_document = if self.planet_active() || self.overworld_active() || self.mesh_selection.is_some() {
             None
         } else {
             self.botany_lods
@@ -3492,7 +3517,7 @@ impl Engine {
         if let Command::Particles { operation } = &request.command {
             return self.particles_command(operation);
         }
-        if self.planet_active()
+        if (self.planet_active() || self.overworld_active())
             && matches!(
                 &request.command,
                 Command::Undo | Command::Redo | Command::EditSceneLive { .. }
@@ -3564,6 +3589,9 @@ impl Engine {
                 return Ok(self.inspect_planet_view());
             }
             Command::SetPlanetRuntime { config } => {
+                if self.overworld_active() {
+                    return Err(invalid("Open a separate session for a planetary source"));
+                }
                 if self.planet_view.is_some() {
                     return Err(invalid(
                         "Disable planet view before replacing its source runtime",
@@ -3655,6 +3683,17 @@ impl Engine {
                 return Ok(json!({"precipitation": self.planet_precipitation()}));
             }
             Command::InspectPlanetRuntime => return Ok(self.inspect_planet_runtime()),
+            Command::InspectOverworld => return self.inspect_overworld(),
+            Command::SampleOverworld { points } => {
+                if points.len() > 4096 {
+                    return Err(invalid("Overworld sample query supports at most 4096 points"));
+                }
+                let world = self.simulation.overworld.as_ref()
+                    .ok_or_else(|| invalid("No open overworld"))?;
+                let samples = points.into_iter().map(|point| world.source.inspect(point))
+                    .collect::<Result<Vec<_>>>()?;
+                return Ok(json!({"samples": samples}));
+            }
             Command::SetMeshLodSettings { settings } => {
                 settings.validate()?;
                 self.mesh_lod_settings = settings;
@@ -4980,9 +5019,9 @@ impl Engine {
         self.baseline_tick
     }
     pub(crate) fn capture_checkpoint(&self) -> Result<crate::checkpoint::Checkpoint> {
-        if self.planet_active() {
+        if self.planet_active() || self.overworld_active() {
             return Err(invalid(
-                "Planet runtime primaries are not part of checkpoint5; refusing an incomplete save",
+                "Procedural world primaries are not part of checkpoint5",
             ));
         }
         if self.playing
@@ -5048,9 +5087,9 @@ impl Engine {
         Ok(candidate)
     }
     pub fn load_checkpoint(&mut self, bytes: &[u8], mode: Option<ExecutionMode>) -> Result<()> {
-        if self.planet_active() {
+        if self.planet_active() || self.overworld_active() {
             return Err(invalid(
-                "Disable planet runtime before loading a checkpoint",
+                "Open a separate session to load a scene checkpoint",
             ));
         }
         if self.playing {

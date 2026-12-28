@@ -135,7 +135,7 @@ impl Simulation {
         // A paused actor can have moved since the last residence plan. Publish
         // the same physical tile set that the successful candidate now uses.
         self.sync_planet_surfaces();
-        self.publish_planet_aabbs();
+        self.publish_surface_aabbs();
         Ok(())
     }
     pub(crate) fn enable_planet(
@@ -158,7 +158,7 @@ impl Simulation {
         body.set_linvel(Vector::zeros(), true);
         self.planet = Some(Box::new(candidate));
         self.sync_planet_surfaces();
-        self.publish_planet_aabbs();
+        self.publish_surface_aabbs();
         Ok(())
     }
     pub(crate) fn prepare_planet_step(&mut self) -> Result<()> {
@@ -166,7 +166,7 @@ impl Simulation {
             && world.prepare(false)?
         {
             self.sync_planet_surfaces();
-            self.publish_planet_aabbs();
+            self.publish_surface_aabbs();
         }
         if let Some(world) = self.planet.as_mut() {
             world.prepare_grass()?;
@@ -174,9 +174,13 @@ impl Simulation {
         Ok(())
     }
     fn sync_planet_surfaces(&mut self) {
-        let world = self.planet.as_ref().expect("planet enabled");
+        self.sync_surfaces(None);
+    }
+
+    pub(super) fn sync_surfaces(&mut self, replacement: Option<&[crate::surfaces::Surface]>) {
+        let surfaces = replacement.unwrap_or_else(|| &self.planet.as_ref().expect("planet enabled").surfaces);
         self.surface_bodies.retain(|id, &mut handle| {
-            if world.surfaces.iter().any(|s| s.id == *id) {
+            if surfaces.iter().any(|s| s.id == *id) {
                 return true;
             }
             self.bodies.remove(
@@ -189,7 +193,7 @@ impl Simulation {
             );
             false
         });
-        for surface in &world.surfaces {
+        for surface in surfaces {
             let handle = if let Some(&h) = self.surface_bodies.get(&surface.id) {
                 h
             } else {
@@ -210,21 +214,22 @@ impl Simulation {
             body.set_position(surface.pose, false);
             self.colliders[body.colliders()[0]].set_position(surface.pose);
         }
-        if self.physical_surfaces.len() == world.surfaces.len()
+        if self.physical_surfaces.len() == surfaces.len()
             && self
                 .physical_surfaces
                 .iter()
-                .zip(&world.surfaces)
+                .zip(surfaces)
                 .all(|(a, b)| a.id == b.id)
         {
-            for (a, b) in self.physical_surfaces.iter_mut().zip(&world.surfaces) {
+            for (a, b) in self.physical_surfaces.iter_mut().zip(surfaces) {
                 a.pose = b.pose;
             }
         } else {
-            self.physical_surfaces.clone_from(&world.surfaces);
+            self.physical_surfaces.clear();
+            self.physical_surfaces.extend_from_slice(surfaces);
         }
     }
-    fn publish_planet_aabbs(&mut self) {
+    pub(super) fn publish_surface_aabbs(&mut self) {
         let params = IntegrationParameters {
             dt: FIXED_DT,
             ..Default::default()
@@ -289,6 +294,6 @@ impl Simulation {
             }
         }
         self.sync_planet_surfaces();
-        self.publish_planet_aabbs();
+        self.publish_surface_aabbs();
     }
 }

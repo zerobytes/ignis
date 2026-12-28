@@ -11,6 +11,7 @@ use std::sync::Arc;
 mod erosion;
 pub mod hydrography;
 mod materials;
+pub(crate) use materials::material as atlas_material;
 mod reference_walls;
 mod surface_distance;
 mod volume;
