@@ -519,7 +519,7 @@ impl World {
                 * self
                     .environment
                     .as_ref()
-                    .map_or(1., |e| e.grass_coverage(unit))
+                    .map_or(1., |e| e.grass_coverage(unit, self.sampler.hydro.as_ref().is_some_and(|m| m.riparian(unit))))
         };
         let mut heights = vec![0.; side * side];
         let mut mask = vec![0u32; (side * side).div_ceil(32)];

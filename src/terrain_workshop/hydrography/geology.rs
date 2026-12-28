@@ -15,6 +15,8 @@ pub enum Lithology {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Geology {
+    /// Colonization potential on stable emergent blocks.
+    pub moss_cover: f64,
     pub seed: u32,
     pub rock: Lithology,
     /// Fractional variation of the local soil mantle.
@@ -34,6 +36,7 @@ pub struct Geology {
 impl Default for Geology {
     fn default() -> Self {
         Self {
+            moss_cover: 0.,
             seed: 13,
             rock: Lithology::Granite,
             soil_variation: 0.65,
@@ -82,12 +85,13 @@ impl Geology {
                 "River stones require stone_spacing_m 0.75..1000, boulder_diameter_m 0.25..8 and stone_detail 0..3",
             ));
         }
-        if !(0. ..=1.).contains(&self.soil_variation)
+        if !(0. ..=1.).contains(&self.moss_cover)
+            || !(0. ..=1.).contains(&self.soil_variation)
             || !(0. ..=100.).contains(&self.deposit_m)
             || !(0.5..=1000.).contains(&self.outcrop_scale_m)
         {
             return Err(invalid(
-                "Channel geology requires soil_variation 0..1, deposit_m 0..100 and outcrop_scale_m 0.5..1000",
+                "Channel geology requires moss_cover and soil_variation 0..1, deposit_m 0..100 and outcrop_scale_m 0.5..1000",
             ));
         }
         Ok(())

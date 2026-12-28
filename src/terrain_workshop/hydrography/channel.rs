@@ -5,6 +5,8 @@ use super::*;
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ChannelForm {
+    /// Fraction of the broad, rounded alluvial bank profile.
+    pub bank_softness: f64,
     pub width_variation: f64,
     pub soil_depth_m: f64,
     pub bedrock_erodibility: f64,
@@ -15,6 +17,7 @@ pub struct ChannelForm {
 impl Default for ChannelForm {
     fn default() -> Self {
         Self {
+            bank_softness: 0.,
             width_variation: 0.32,
             soil_depth_m: 2.,
             bedrock_erodibility: 0.08,
@@ -34,6 +37,8 @@ pub(super) struct Section {
 
 #[derive(Clone, Copy)]
 struct Span {
+    branch: usize,
+    apron: f64,
     start: DVec2,
     delta: DVec2,
     inv_len_sq: f64,
@@ -82,6 +87,8 @@ impl Channels {
 
     pub(super) fn add(
         &mut self,
+        branch: usize,
+        mouth: bool,
         points: [DVec2; 4],
         ends: [Section; 2],
         speed: f64,
@@ -97,10 +104,22 @@ impl Channels {
         let m = (c - a).normalize_or_zero() * len;
         let n = (d - b).normalize_or_zero() * len;
         let [u, v] = ends;
+        // Only the terminal link may open sideways into a lake. Reserve
+        // this support in the index even on the landward side of the rim.
+        let apron = if mouth {
+            (2. * self.step).min(1.25 * u.radius.max(v.radius)) * self.form.bank_softness
+        } else {
+            0.
+        };
         let mut start = b;
         let mut from = u;
-        for k in 1..=3 {
-            let t = k as f64 / 3.;
+        let parts = if self.form.bank_softness > 0. {
+            (len / 1.5).ceil().clamp(3., 8.) as usize
+        } else {
+            3
+        };
+        for k in 1..=parts {
+            let t = k as f64 / parts as f64;
             let r = 1. - t;
             let end = b + (c - b) * (t * t * (3. - 2. * t)) + (m * r - n * t) * r * t;
             let to = Section {
@@ -111,7 +130,9 @@ impl Channels {
                 competence: u.competence * r + v.competence * t,
             };
             let delta = end - start;
-            let pad = DVec2::splat(from.radius.max(to.radius));
+            let pad = DVec2::splat(
+                (from.radius.max(to.radius) + apron) * (1. + 0.52 * self.form.bank_softness),
+            );
             let lo = (start.min(end) - pad - self.origin) / self.step;
             let hi = (start.max(end) + pad - self.origin) / self.step;
             let id = self.spans.len();
@@ -136,6 +157,8 @@ impl Channels {
             self.width_range[0] = self.width_range[0].min(2. * to.radius);
             self.width_range[1] = self.width_range[1].max(2. * to.radius);
             self.spans.push(Span {
+                branch,
+                apron,
                 start,
                 delta,
                 inv_len_sq: delta.length_squared().max(1e-16).recip(),
@@ -156,7 +179,7 @@ impl Channels {
 
     // The last component is the dry bank's height above the local stage.
     // Keep it separate from the nonnegative hydraulic depth.
-    pub(crate) fn sample(&self, point: DVec2) -> (f64, Water, f64) {
+    pub(crate) fn sample(&self, point: DVec2, shore: f64) -> (f64, Water, f64) {
         let p = (point - self.origin) / self.step;
         let edge = p
             .min_element()
@@ -171,33 +194,58 @@ impl Channels {
         let mut competence = 0.;
         let mut inner = 0.;
         let mut margin = 0.;
+        let soft = self.form.bank_softness;
+        let mut branch = usize::MAX;
+        let mut other = 0_f64;
+        let mut capacity = 0_f64;
         for &id in &self.cells[p.y as usize * self.width + p.x as usize] {
             let span = &self.spans[id as usize];
             let diff = point - span.start;
             let t = (diff.dot(span.delta) * span.inv_len_sq).clamp(0., 1.);
             let offset = diff - span.delta * t;
             let (a, b) = (span.from, span.to);
-            let radius = a.radius + (b.radius - a.radius) * t;
-            let profile = 1. - offset.length_squared() / (radius * radius);
-            if profile <= 0. {
+            let core = a.radius + (b.radius - a.radius) * t;
+            let radius = core + span.apron * shore;
+            let r2 = offset.length_squared() / (radius * radius);
+            if r2 >= (1. + 0.52 * soft).powi(2) {
                 continue;
             }
             let along = span.delta * span.inv_len_sq.sqrt();
             // Move the deepest line towards the outer bank in bends.
             let side = along.perp_dot(offset) / radius;
             let bias = a.bias + (b.bias - a.bias) * t;
+            // A long depositional shelf on the inside, shorter on cut
+            // banks. Ease to zero slope at the join with undisturbed soil.
+            let inner_bank = (-side * bias).clamp(-1., 1.);
+            let reach = 1. + soft * (0.32 + 0.20 * inner_bank);
+            let lip = 1. - r2 / (reach * reach);
+            if lip <= 0. {
+                continue;
+            }
+            let profile = lip * (1. - soft * (1. - lip).powi(2));
             let cut = (a.excavation + (b.excavation - a.excavation) * t)
                 * profile
                 * (1. + side * bias).min(1. / profile);
+            if span.branch != branch {
+                other = other.max(cut.min(best));
+            }
             if cut > best {
+                branch = span.branch;
+                capacity = a.excavation + (b.excavation - a.excavation) * t;
                 best = cut;
                 bank = a.freeboard + (b.freeboard - a.freeboard) * t;
                 competence = a.competence + (b.competence - a.competence) * t;
-                inner = (-side * bias).max(0.);
+                inner = inner_bank.max(0.);
                 margin = 1. - profile;
-                water.velocity_m_s = (along * (span.speed * profile)).to_array();
+                // The shallow lateral fan decelerates as it widens.
+                water.velocity_m_s = (along * (span.speed * profile * (core / radius))).to_array();
                 water.discharge_m3_s = span.q;
             }
+        }
+        // Blend only independent branches. Summing nearby chords would
+        // deepen a single course every time its subdivision changes.
+        if other > 0. && soft > 0. {
+            best += soft * ((best * best + other * other).sqrt().min(capacity) - best).max(0.);
         }
         let soil = self.form.soil_depth_m;
         let fade = (edge / 3.).min(1.);
@@ -230,7 +278,7 @@ impl Channels {
             }
             let point = self.origin
                 + DVec2::new((i % self.width) as f64, (i / self.width) as f64) * self.step;
-            let (cut, river, _) = self.sample(point);
+            let (cut, river, _) = self.sample(point, 0.);
             if cut <= 0. {
                 continue;
             }

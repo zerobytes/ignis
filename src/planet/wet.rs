@@ -305,7 +305,7 @@ impl Patch {
                     * world
                         .environment
                         .as_ref()
-                        .map_or(1., |env| env.grass_coverage(unit));
+                        .map_or(1., |env| env.grass_coverage(unit, world.sampler.hydro.as_ref().is_some_and(|m| m.riparian(unit))));
             }
             for &(center, radius, top, blocking) in &canopy {
                 let r2 = (pos - center).length_squared() / (radius * radius);

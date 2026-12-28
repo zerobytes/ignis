@@ -16,6 +16,9 @@ use serde_json::{Value, json};
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub spring_area_m2: f64,
+    /// Short, isolated shore drains remain diffuse. Lake outlets are exempt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_inlet_length_m: Option<f64>,
     pub recharge_mm_day: f64,
     pub bankfull_width_m: f64,
     pub incision_m: f64,
@@ -38,6 +41,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             spring_area_m2: 100_000.,
+            min_inlet_length_m: None,
             recharge_mm_day: 2.,
             bankfull_width_m: 12.,
             incision_m: 1.2,
@@ -56,14 +60,18 @@ impl Settings {
             g.validate()?;
         }
         if let Some(form) = self.channel_form
-            && (!(0.0..=0.65).contains(&form.width_variation)
+            && (!(0.0..=1.).contains(&form.bank_softness)
+                || !(0.0..=0.65).contains(&form.width_variation)
                 || !(0.0..=1000.).contains(&form.soil_depth_m)
                 || !(0.0..=1.).contains(&form.bedrock_erodibility)
                 || (form.soil_depth_m == 0. && form.bedrock_erodibility == 0.))
         {
             return Err(invalid(
-                "Channel form needs width variation 0..0.65, soil depth 0..1000 m and rock erodibility 0..1 with some erodible material",
+                "Channel form needs bank softness 0..1, width variation 0..0.65, soil depth 0..1000 m and rock erodibility 0..1 with some erodible material",
             ));
+        }
+        if self.min_inlet_length_m.is_some_and(|m| !(0.0..=1e7).contains(&m)) {
+            return Err(invalid("min_inlet_length_m must be in 0..10000000 metres"));
         }
         if self.meander.is_some_and(|x| !(0.0..=2.).contains(&x)) {
             return Err(invalid("meander must be in 0..2 bankfull widths"));
@@ -145,18 +153,18 @@ pub(super) fn generate(
         }
     }
     let mut water = vec![Water::default(); n];
-    let mut visited = vec![false; n];
+    let mut basin_cell = vec![usize::MAX; n];
     let mut lakes = Vec::new();
     let mut lake_count = 0;
     let mut component = Vec::new();
     for &i in &d.order {
         let level = d.filled[i];
-        if visited[i] || level <= h[i] {
+        if basin_cell[i] != usize::MAX || level <= h[i] {
             continue;
         }
         component.clear();
         component.push(i);
-        visited[i] = true;
+        basin_cell[i] = i;
         let mut deepest = i;
         let mut outlet = d.parent[i];
         let mut cursor = 0;
@@ -171,9 +179,9 @@ pub(super) fn generate(
                 outlet = p
             }
             for (j, _) in erosion::neighbors(k, w, n) {
-                if !visited[j] && h[j] < level && d.filled[j] == level {
+                if basin_cell[j] == usize::MAX && h[j] < level && d.filled[j] == level {
                     component.push(j);
-                    visited[j] = true;
+                    basin_cell[j] = i;
                 }
             }
         }
@@ -185,14 +193,55 @@ pub(super) fn generate(
         for &j in &component {
             water[j].depth_m = level - h[j];
         }
-        lakes.push((area, deepest, outlet, level));
+        lakes.push((area, deepest, outlet, level, i));
     }
     lakes.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut hidden = vec![false; n];
+    if let Some(minimum) = s.min_inlet_length_m.filter(|m| *m > 0.) {
+        // Longest continuous path from a spring to each shore crossing.
+        // Propagate the decision back up the entire tributary, stopping
+        // at lake cells. Catchment areas and spill connections stay intact.
+        let mut length = vec![0_f64; n];
+        for &i in d.order.iter().rev() {
+            let p = d.parent[i];
+            if i == p || d.area[i] < s.spring_area_m2 {
+                continue;
+            }
+            if water[i].depth_m > 0. {
+                length[p] = minimum;
+                continue;
+            }
+            let path = length[i] + point(i).distance(point(p));
+            if water[p].depth_m > 0. {
+                hidden[i] = path < minimum;
+            } else {
+                length[p] = length[p].max(path);
+            }
+        }
+        for &i in &d.order {
+            if water[i].depth_m == 0. && hidden[d.parent[i]] {
+                hidden[i] = true;
+            }
+        }
+    }
+    // Count edges entering each connected basin before carving changes dry
+    // cells into channels. Many springs may share a single mouth.
+    let mut mouths = vec![0u32; n];
+    let mut diffuse = vec![0u32; n];
+    for (i, &p) in d.parent.iter().enumerate() {
+        if water[i].depth_m == 0. && d.area[i] >= s.spring_area_m2 && water[p].depth_m > 0. {
+            if hidden[i] {
+                diffuse[basin_cell[p]] += 1;
+            } else {
+                mouths[basin_cell[p]] += 1;
+            }
+        }
+    }
     let lakes: Vec<_> = lakes
         .iter()
         .take(32)
-        .map(|&(area, k, p, level)| {
-            json!({"area_m2":area, "deepest_xz_m":point(k).to_array(),
+        .map(|&(area, k, p, level, id)| {
+            json!({"area_m2":area, "inlet_count":mouths[id], "diffuse_drains":diffuse[id], "deepest_xz_m":point(k).to_array(),
                "spill_xz_m":point(p).to_array(), "level_m":level, "max_depth_m":level-h[k]})
         })
         .collect();
@@ -210,7 +259,7 @@ pub(super) fn generate(
         } else if i != p {
             destination[i] = destination[p];
         }
-        if i != p && d.area[i] >= s.spring_area_m2 {
+        if i != p && !hidden[i] && d.area[i] >= s.spring_area_m2 {
             if closed && destination[i] == usize::MAX {
                 excluded += 1;
             } else {
@@ -219,7 +268,7 @@ pub(super) fn generate(
         }
     }
     let active =
-        |i: usize| d.area[i] >= s.spring_area_m2 && (!closed || destination[i] != usize::MAX);
+        |i: usize| !hidden[i] && d.area[i] >= s.spring_area_m2 && (!closed || destination[i] != usize::MAX);
     let mut upstream = (0..n).collect::<Vec<_>>();
     for &i in &d.order {
         let p = d.parent[i];
@@ -229,6 +278,7 @@ pub(super) fn generate(
     }
     let scale_at = |i: usize| (d.area[i] / s.spring_area_m2).powf(0.24).min(2.5);
     let amplitude = s.meander.unwrap_or(0.);
+    let softness = s.channel_form.map_or(0., |f| f.bank_softness);
     let mut bends = Vec::new();
     if amplitude > 0. {
         // One shared point per node, including junctions. Integrate phase
@@ -242,7 +292,8 @@ pub(super) fn generate(
                 continue;
             }
             let width = (s.bankfull_width_m * scale_at(i)).max(2. * step);
-            let wavelength = 12. * width;
+            let valley = DVec3::new(point(i).x, 0., point(i).y) / (9. * width);
+            let wavelength = (12. + softness * (4. * noise(valley, 812) - 1.5)) * width;
             phase[i] = phase[p] + std::f64::consts::TAU * point(i).distance(point(p)) / wavelength;
             let mut a = i;
             let mut b = i;
@@ -272,7 +323,7 @@ pub(super) fn generate(
             let taper =
                 point(a).distance(point(i)).min(point(b).distance(point(i))) / (1.6 * width);
             let edge = (i % w).min(w - 1 - i % w).min(i / w).min(rows - 1 - i / w) as f64 * step;
-            let limit = (1.6 * width).min(4. * step).min(edge);
+            let limit = (1.6 * width).min((4. + 2. * softness) * step).min(edge);
             let bend = lateral * taper.min(1.) / (1. + grade * 6.);
             bends[i] += normal
                 * if s.channel_form.is_some() {
@@ -282,7 +333,16 @@ pub(super) fn generate(
                         * (0.64 * angle.sin()
                             + 0.28 * (1.91 * angle + 0.8).sin()
                             + 0.08 * (3.28 * angle).sin());
-                    let offset = (bank + excursion) * taper.min(1.) / (1. + grade * 2.5);
+                    // Follow broad bends in open valleys. A steep cross-slope
+                    // on the proposed side constrains the lateral excursion.
+                    let side = normal * excursion.signum() * (width / step);
+                    let x = (i % w) as f64 + side.x;
+                    let z = (i / w) as f64 + side.y;
+                    let j = (z.round() as usize).min(rows - 1) * w + (x.round() as usize).min(w - 1);
+                    let wall = (h[j] - d.filled[i]).max(0.) / width;
+                    let swing = excursion * (1. + softness * (0.34 + 0.36 * noise(valley, 97)))
+                        / (1. + softness * 2. * wall);
+                    let offset = (bank + swing) * taper.min(1.) / (1. + grade * 2.5);
                     limit * (offset / limit.max(1e-6)).tanh()
                 } else {
                     bend.clamp(-limit, limit)
@@ -364,6 +424,7 @@ pub(super) fn generate(
         .channel_form
         .map(|form| Channels::new(w, rows, origin.into(), step, form));
     let mut sections = Vec::new();
+    let mut branch = Vec::new();
     if let Some(form) = s.channel_form {
         // Distances run along the routed channel, independent of grid axes.
         // A lake initiates a fresh longitudinal profile at its spillway.
@@ -379,12 +440,14 @@ pub(super) fn generate(
             }
         }
         sections.resize(n, Section::default());
+        branch.resize(n, usize::MAX);
         for &i in d.order.iter().rev() {
             if !active(i) || destination[i] == i {
                 continue;
             }
             let a = upstream[i];
             let p = d.parent[i];
+            branch[i] = if branch[a] == usize::MAX { i } else { branch[a] };
             let scale = scale_at(i);
             let width = s.bankfull_width_m * scale;
             let len = centre(a).distance(centre(i));
@@ -402,8 +465,8 @@ pub(super) fn generate(
             let shore = (distance[i].min(to_lake[i]) / (3. * width)).min(1.);
             let inland = shore * shore * (3. - 2. * shore);
             let variation = 0.66 * (angle - 0.5).sin() + 0.34 * (0.53 * angle + 1.2).sin();
-            let width_factor =
-                1. + form.width_variation * variation * inland + 0.38 * (1. - inland);
+            let width_factor = 1. + form.width_variation * variation * inland
+                + 0.38 * (1. - inland) + softness * 0.44 * (1. - inland).powi(4);
             let growth = opening[i];
             let radius = (0.5 * width * width_factor * (0.50 + 0.50 * growth)).max(step * 0.86);
             let scour = (0.35 + 0.15 * scale + 0.33 * pool + 0.22 * bend.abs()).min(1.);
@@ -485,7 +548,14 @@ pub(super) fn generate(
             } else {
                 centre(next)
             };
-            field.add([centre(prev), a, b, after], [sections[i], end], speed, q)?;
+            field.add(
+                branch[i],
+                destination[p] == p,
+                [centre(prev), a, b, after],
+                [sections[i], end],
+                speed,
+                q,
+            )?;
             // Continue through the last wet lake node. A round cap at the
             // first dry node otherwise pinches a diagonal spillway shut.
             if destination[prev] == prev {
@@ -494,7 +564,7 @@ pub(super) fn generate(
                     ..sections[i]
                 };
                 let start = centre(prev);
-                field.add([start, start, a, b], [lip, sections[i]], speed, q)?;
+                field.add(branch[i], true, [start, start, a, b], [lip, sections[i]], speed, q)?;
             }
             continue;
         }

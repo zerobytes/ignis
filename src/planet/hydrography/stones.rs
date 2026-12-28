@@ -35,7 +35,7 @@ pub(in crate::planet) fn place(
     let original = mesh.positions.len();
     let mut faces = Vec::new();
     for &tri in &mesh.triangles {
-        // Blank land and lakes carry zero coverage in the low seven bits.
+        // Skip triangles outside the channel and littoral sediments.
         let packed = tri.map(|i| layers[i as usize]);
         if packed.iter().all(|p| (-4. - p[0]) as u32 & 127 == 0) {
             continue;
@@ -196,6 +196,11 @@ pub(in crate::planet) fn place(
         // Seat the base in the bed. Coarse piles stand proud while
         // smaller clasts remain embedded in the sediment.
         let origin = center + up * (thickness * (0.31 * blocks - 0.09 * r(10)));
+        // A static splash-zone estimate. Mobile pebbles and fast, scoured
+        // sites have little attached growth even above the mean stage.
+        let speed = DVec2::from(water.velocity_m_s).length();
+        let moss = g.moss_cover * ((diameter - 0.30) / 0.80).clamp(0., 1.)
+            * (1. - 0.10 * speed.min(5.)) * (0.45 + 0.80 * r(20));
         let mut ns = vec![Vec3::ZERO; rock.positions.len()];
         crate::mesh_normals::accumulate(&rock.triangles, &rock.positions, &mut ns);
         for (pos, n) in rock.positions.into_iter().zip(ns) {
@@ -206,12 +211,22 @@ pub(in crate::planet) fn place(
             coordinates.push((anchor.unproject(local).0 * 4096.).as_vec3().to_array());
             // Distinct from the ground's 23-bit bed mask. The renderer
             // projects the mineral in three planes in immutable tile space.
+            let height = (local - center).dot(up) - water.depth_m;
+            let growth = moss * ((height + 0.025) / 0.12).clamp(0., 1.)
+                * (1. - (height - 0.62).max(0.) / 1.4).max(0.);
+            // Decode the constant tint and varying moss potential in the
+            // vertex stage, before interpolation. Legacy tints stay in 0..1.
+            let tint = if moss > 0. {
+                2. + (255. * r(17)).round() + 0.5 * growth
+            } else {
+                r(17)
+            };
             layers.push([
                 -8_388_616. - g.rock as u8 as f32,
                 // Exactly representable even after conversion to f32. The
                 // shader rounds away interpolation noise before hashing.
                 (r(16) * 65535.).round() as f32,
-                r(17) as f32,
+                tint as f32,
             ]);
         }
         // Cache a hydraulic footprint from the actual tilted, eroded mass.

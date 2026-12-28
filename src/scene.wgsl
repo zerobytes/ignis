@@ -961,11 +961,27 @@ fn gravel_caps(p:vec2<f32>,seed:u32,share:f32,aa:f32)->vec3<f32> {
 
 fn mapped_channel(v:VertexOut,fp:f32)->SurfaceSample { return SurfaceSample(); }
 fn channel_surface(v:VertexOut,fp:f32)->SurfaceSample {
-    if globals.channel_metric.x>0. {return mapped_channel(v,fp);}
     let p=v.material_projection_weights.yz;
     if v.chart0.w>3.5 {
-        return river_stone(v.chart1.xyz,normalize(v.normal),v.chart0.w-4.,p,fp);
+        let n=normalize(v.normal);
+        var rock=SurfaceSample();
+        if globals.channel_metric.x>0. {rock=mapped_channel(v,fp);}
+        else {rock=river_stone(v.chart1.xyz,n,v.chart0.w-4.,p,fp);}
+        let habitat=v.chart1.w*smoothstep(-0.12,0.76,dot(n,ambient_up()));
+        if habitat>0.02 {
+            let q=v.chart1.xz+v.chart1.y*vec2<f32>(0.69,-0.48)+fract(round(p.x)*0.0137);
+            let clump=meadow_wave_noise(q*3.6);
+            let tuft=mix(0.5,meadow_wave_noise(q*19.2),meadow_fade(0.05,fp));
+            let fibre=mix(0.5,meadow_wave_noise(q*94.),meadow_fade(0.01,fp));
+            let fuzz=0.08+min(0.22,fp*1.4);
+            let moss=smoothstep(0.95-fuzz,0.95+fuzz,habitat+0.61*clump+0.25*tuft+0.13*fibre);
+            let green=mix(vec3<f32>(0.025,0.048,0.009),vec3<f32>(0.16,0.225,0.047),tuft*clump);
+            rock.color=mix(rock.color,vec4<f32>(green*(0.48+fibre),0.94),moss);
+            rock.response.y+=moss*(0.005+0.006*tuft+0.003*fibre);
+        }
+        return rock;
     }
+    if globals.channel_metric.x>0. {return mapped_channel(v,fp);}
     let field=meadow_wave_noise(p*0.51);
     let mottling=meadow_wave_noise(p*3.41);
     let grain=mix(0.5,meadow_wave_noise(p*54.1),meadow_fade(0.018,fp));
@@ -1561,7 +1577,21 @@ fn current_ripples(p:vec2<f32>,flow:vec2<f32>,detail:f32)->vec2<f32>{
               smoothstep(0.,0.5,abs(phase-0.5)));
     return a*length(flow)+flow*dot(a,flow)/max(0.001,length(flow));
 }
-fn wind_waves(p:vec2<f32>,world:vec3<f32>,foot:f32)->vec3<f32>{
+// Fixed wave vectors avoid pivoting distant crests when a gust turns.
+// Wind selects travelling packets. Whole cycles close the shared clock.
+fn lake_packet(p:vec2<f32>,w:vec2<f32>,axis:vec2<f32>,k:f32,cycles:f32,foot:f32)->vec2<f32>{
+    let along=dot(w,axis);
+    let gain=pow(abs(along),6.)*(1.-smoothstep(0.8,3.0,k*foot));
+    if gain<0.002 {return vec2<f32>(0.);}
+    let across=dot(p,vec2<f32>(-axis.y,axis.x));
+    let x=dot(p,axis);
+    let time=sign(along)*6.2831853*globals.film_water.y/600.;
+    let phase=k*x-cycles*time;
+    let envelope=0.55+0.27*sin(1.71*across-0.82*x+47.*time)+0.18*sin(2.3*x-129.*time);
+    let bend=1.18*sin(1.35*across+0.51*x-32.*time)+0.62*sin(3.27*across+11.*time);
+    return axis*gain*envelope*(sin(phase+bend)+0.44*sin(k*x*1.37+2.*bend-round(cycles*1.17)*time));
+}
+fn wind_waves(p:vec2<f32>,world:vec3<f32>,foot:f32,lake:f32)->vec3<f32>{
     if globals.wave_light.z==0. {return vec3<f32>(0.);}
     let air=plant_air_at(plant_place(world).xz);
     let pressure=length(air.now);
@@ -1574,7 +1604,17 @@ fn wind_waves(p:vec2<f32>,world:vec3<f32>,foot:f32)->vec3<f32>{
              +0.045*water_band(p,w,vec2<f32>(0.564,-0.826),3.82,18.,391u,foot)
              +0.033*water_band(p,w,vec2<f32>(0.978,-0.209),8.17,26.,911u,foot)
              +0.031*water_band(p,w,vec2<f32>(0.134,0.991),12.41,33.,523u,foot);
-    return bands*globals.wave_light.z*min(1.,length(v)/8.);
+    var slope=bands*min(1.,length(v)/8.);
+    if lake>0. && foot<0.40 && length(v)>0.01 {
+        let dir=v/length(v);
+        let packets=lake_packet(p,dir,vec2<f32>(1.,0.),9.3,912.,foot)
+            +lake_packet(p,dir,vec2<f32>(0.707107,0.707107),13.9,1115.,foot)
+            +lake_packet(p,dir,vec2<f32>(0.,1.),8.1,851.,foot)
+            +lake_packet(p,dir,vec2<f32>(-0.707107,0.707107),11.6,1019.,foot)
+            +0.55*lake_packet(p,dir,vec2<f32>(0.924,-0.382),19.5,1321.,foot);
+        slope+=vec3<f32>(packets*(0.106*lake*sqrt(min(1.,length(v)/5.))),0.);
+    }
+    return slope*globals.wave_light.z;
 }
 fn bed_focus(world:vec3<f32>,p:vec2<f32>,depth:f32,light:vec3<f32>)->f32{
     let distance_m=length(globals.view_position.xyz-world);
@@ -1582,7 +1622,7 @@ fn bed_focus(world:vec3<f32>,p:vec2<f32>,depth:f32,light:vec3<f32>)->f32{
     let sun=vec2<f32>(dot(light,globals.film_x.xyz),dot(light,globals.film_z.xyz));
     let incident=sun*0.75;
     let q=p+incident*depth/sqrt(max(0.1,1.-dot(incident,incident)));
-    let waves=wind_waves(q,world,0.001*distance_m);
+    let waves=wind_waves(q,world,0.001*distance_m,0.);
     let a=q+depth*0.25*waves.xy;
     var curvature=waves.z;
     if globals.wave_map.w>0. {
@@ -2496,8 +2536,9 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     let surface=select(1.,smoothstep(0.,max(0.001,shore_depth),depth),shore_depth>0.);
     let coverage=smoothstep(0.,1.,in.material_projection_weights.x)*smoothstep(0.,0.035,depth);
     let fine=1.-smoothstep(0.025,0.16,foot);
-    var slope=wind_waves(p,in.world,foot).xy+local_slope(p);
     let stream=vec2<f32>(dot(in.color,globals.film_x.xyz),dot(in.color,globals.film_z.xyz));
+    let lake=select(0.,1.-smoothstep(0.03,0.55,length(stream)),in.material_projection_weights.z>1.5);
+    var slope=wind_waves(p,in.world,foot,lake).xy+local_slope(p);
     let power=max(vec2<f32>(0.),in.material_projection_weights.zx-vec2<f32>(2.,1.));
     let entrained=river_air(p,stream,power,foot)*smoothstep(0.005,0.09,depth);
     let foam=entrained.y;
@@ -3106,7 +3147,11 @@ fn channel_layers(packed:f32)->vec4<f32> {
     out.color = color*i.tint.xyz*foliage_light(position,i.material); out.rest = rest; out.material = i.material; out.material_projection_weights = weights;
     if weights.x<=-8388616. {
         out.chart0=vec4<f32>(1.,1.,0.,4.+(-weights.x-8388616.));
-        out.chart1=vec4<f32>(position,1.);
+        out.chart1=vec4<f32>(position,0.);
+        if weights.z>=2. {
+            out.material_projection_weights.z=(floor(weights.z)-2.)/255.;
+            out.chart1.w=fract(weights.z)*2.;
+        }
     } else if weights.x<=-4. {out.chart0=channel_layers(weights.x);}
     return out;
 }
@@ -3136,7 +3181,11 @@ fn shared_shadow(normal:vec3<f32>, position: vec3<f32>, rest: vec3<f32>, materia
     out.color = i.tint*foliage_light(position,i.material); out.rest = rest; out.material = i.material; out.material_projection_weights = weights;
     if weights.x<=-8388616. {
         out.chart0=vec4<f32>(1.,1.,0.,4.+(-weights.x-8388616.));
-        out.chart1=vec4<f32>(position,1.);
+        out.chart1=vec4<f32>(position,0.);
+        if weights.z>=2. {
+            out.material_projection_weights.z=(floor(weights.z)-2.)/255.;
+            out.chart1.w=fract(weights.z)*2.;
+        }
     } else if weights.x<=-4. {out.chart0=channel_layers(weights.x);}
     return out;
 }

@@ -53,6 +53,7 @@ pub(super) struct Map {
     half: f64,
     detail: u8,
     incision: f64,
+    softness: f64,
     cut: Vec<f64>,
     wet_prefix: Vec<u32>,
     bed: Vec<f64>,
@@ -114,6 +115,7 @@ impl Map {
             half,
             detail: r.bank_detail,
             incision: r.settings.incision_m,
+            softness: r.settings.channel_form.map_or(0., |f| f.bank_softness),
             cut,
             data,
         });
@@ -125,6 +127,11 @@ impl Map {
     }
     pub(super) fn geology(&self) -> Option<Geology> {
         self.data.channels.as_ref()?.geology()
+    }
+    /// Coarse search around wet cells. Establishment additionally requires
+    /// dry soil at the actual root in the reconstructed terrain.
+    pub(super) fn riparian(&self, unit: DVec3) -> bool {
+        self.covers(unit, 9.)
     }
     pub fn covers(&self, unit: DVec3, pad: f64) -> bool {
         let p = self.basis.transpose() * unit;
@@ -192,11 +199,6 @@ impl Map {
         let mut cut = 0.;
         let mut above = 0.;
         let channels = self.data.channels.as_ref();
-        if let Some(field) = channels {
-            // Keep the surveyed spill planes from the coarse grid, but sample
-            // the continuous channel directly, even between dry grid vertices.
-            (cut, water, above) = field.sample(warped);
-        }
         let base = uv.round();
         let weights = |f: f64| {
             [
@@ -210,6 +212,7 @@ impl Map {
         let mut river = 0.;
         let mut lake = 0.;
         let mut lake_head = 0.;
+        let mut relief = 0.;
         let mut flow = DVec2::ZERO;
         for (j, b) in wz.into_iter().enumerate() {
             let z = base.y as isize + j as isize - 1;
@@ -224,6 +227,7 @@ impl Map {
                 let k = z as usize * self.w + x as usize;
                 let weight = a * b;
                 let sample = self.data.water[k];
+                relief += (self.bed[k] + self.cut[k]) * weight;
                 if channels.is_none() {
                     cut += self.cut[k] * weight;
                 }
@@ -242,10 +246,34 @@ impl Map {
                 }
             }
         }
+        if let Some(field) = channels {
+            // The spline footprint follows the receiving shoreline. Open
+            // both sides into that contour, even for an oblique approach.
+            // The rising flank of the spline eases into the unflared river.
+            let shore = (lake * 1.65).clamp(0., 1.);
+            (cut, water, above) = field.sample(warped, shore);
+        }
         // Break up the lake contour by varying the supporting bed near its
         // rim. The spill plane stays level, including at stream mouths.
         let rim = 4. * lake * (1. - lake).max(0.);
-        cut += rim * self.incision.min(1.) * 0.095 * noise(point * 1.7, 931);
+        let ease = |x: f64| {
+            let t = x.clamp(0., 1.);
+            t * t * (3. - 2. * t)
+        };
+        let soft = self.softness;
+        let join = ease(lake * 2.5) * soft;
+        let mut shelf = 0.;
+        if soft > 0. && lake > 0. {
+            // Compress the surveyed relief on both sides of the strand.
+            // Keep the underlying river incision separate so the beach
+            // cannot dam an inlet. Let the channel flare into the basin.
+            let stage = relief - lake_head;
+            let width = (0.18 * scale).max(0.15);
+            let blend = soft * rim * (1. - ease(stage.abs() / (2. * width)));
+            let mouth = ease(cut / (0.31 * self.incision));
+            shelf = blend * (0.73 * stage + width * (0.06 + 0.35 * mouth));
+        }
+        cut += shelf + rim * self.incision.min(1.) * 0.095 * noise(point * 1.7, 931);
         let fade = edge.min(1.);
         let cut = cut.min(self.incision) * fade;
         if let Some(h) = bed {
@@ -265,9 +293,33 @@ impl Map {
                 0.
             };
             water.depth_m = channel.max(inundation);
+            if soft > 0. && lake > 1e-6 {
+                let stage = lake_head - h;
+                // A signed dry tip clips at the spill plane. Blend stream
+                // velocity and surface height into the standing water.
+                let delta = channel - stage;
+                if channel > 0. && delta > 0. {
+                    water.depth_m = channel - join * delta.min(channel);
+                }
+                if water.depth_m <= 0. {
+                    above = (-stage).max(0.) / fade;
+                }
+                if self.geology().is_some() {
+                    let patch = noise(point * 0.62, 895);
+                    let high = 0.58 + 0.29 * patch;
+                    let shore = soft * ease(lake * 12.) * ease(1. + stage / high)
+                        * (1. - ease((stage - 0.85) / 1.8));
+                    if shore > 0. {
+                        let bed = water.bed.get_or_insert_default();
+                        let mix = (shore as f32 - bed.cover).max(0.);
+                        bed.gravel += mix * (0.46 + 0.32 * patch as f32 - bed.gravel);
+                        bed.cover += mix;
+                    }
+                }
+            }
             if channel > 0. && river > 0. {
-                water.velocity_m_s = (flow * (channel / water.depth_m)).to_array();
-                water.discharge_m3_s /= river;
+                water.velocity_m_s = (flow * ((1. - join) * channel / water.depth_m.max(channel))).to_array();
+                water.discharge_m3_s *= (1. - join) / river;
             } else {
                 water.discharge_m3_s = 0.;
             }

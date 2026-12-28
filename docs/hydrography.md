@@ -55,6 +55,7 @@ planet player provides the permanent water surface and Earthwork integration.
 | Setting | Effect |
 | --- | --- |
 | `spring_area_m2` | Minimum upstream area for a perennial channel. Increasing this leaves fewer headwaters. |
+| `min_inlet_length_m` | Optional minimum routed length from the farthest spring to a lake (0–10,000,000 metres). Short isolated drains keep their catchment contribution without opening a permanent channel. Spill connections between lakes remain eligible. |
 | `recharge_mm_day` | Effective steady recharge over the contributing area. This controls the estimated discharge and current speed independently of the active rain event. |
 | `current_decay_m` | Optional distance in metres (0.1–1000) over which excess kinetic energy falls to 37% on a flat reach with constant discharge. Omit for discharge-only currents. |
 | `meander` | Lateral displacement in local channel widths, from 0 to 2. Omit or use zero for the original short corner smoothing. |
@@ -113,6 +114,7 @@ Set `channel_form` to an object to enable the following controls.
 | Field | Range | Default | Effect |
 | --- | --- | --- | --- |
 | `width_variation` | 0–0.65 | 0.32 | Fractional strength of two overlapping width cycles along the channel. |
+| `bank_softness` | 0–1 | 0 | Broaden alluvial shoulders, favour shelves inside bends and merge tributary cuts smoothly. Try 0.8 for broad valleys with gravel shores. |
 | `soil_depth_m` | 0–1000 | 2 | Reference thickness of removable soil above the resistant substrate in metres. |
 | `bedrock_erodibility` | 0–1 | 0.08 | Fraction of the remaining cut into rock after soil removal. |
 
@@ -122,13 +124,23 @@ depth also accounts for a bank above the waterline. The estimate is a
 generated equilibrium profile. The base profile leaves the terrain material intact.
 
 The generator joins nodes with cubic Hermite curves, divides each link into
-three spans and indexes those spans by chart cell. Positive planetary
+three spans (up to eight on softened banks) and indexes them by chart cell. Positive planetary
 `bank_detail` samples the sections directly inside each cell. Zero uses
 the baked grid. The minimum bank width is 1.72 grid intervals, so reduce
 sample spacing to resolve narrow streams. The 2.5× cap on catchment scaling
 applies before width modulation. At a lake the bed extends through the
-shoreline. Width flares by up to 38% and fades back over three reference
-widths. This is an authoring choice for this profile.
+shoreline. The base flare of 38% fades over three reference widths.
+Soft banks add a shorter flare near open water and vary bend spacing with
+position. The rise of the proposed valley wall limits each bend. At a
+confluence only distinct branches contribute to rounding the cut.
+
+With positive `bank_detail`, soft banks also compress relief near the lake
+spill plane. A shallow shelf carries the same sand and gravel material
+above and below water when geology is present. This local reconstruction
+leaves the routing grid and the surveyed spill elevation intact. Wind adds
+directional wavelets to reflections and refraction over slow permanent water.
+Their strength follows the existing surface `waves.wind` control. They change
+optical normals only and do not move the shoreline or add water volume.
 
 The deeper channel shifts towards the outside of bends. A modulated
 pool and riffle sequence uses six local widths as a starting interval,
@@ -173,6 +185,18 @@ Both the Terrain Workshop and planetary watershed accept the same settings.
 | `stone_spacing_m` | omitted | Optional spacing of candidate cells in metres, 0.75–1000. Omit for no individual stones. |
 | `boulder_diameter_m` | 2.4 | Upper nominal block size in metres, 0.25–8. Coarse, exposed patches favour larger stones. This setting is independent of spacing. Blocks may overlap in piles. |
 | `stone_detail` | 1 | [Rock generator](rocks.md) fixed subdivisions 0, 1, 2 give 20, 80, 320 triangles. Mode 3 allocates 80–1,280 triangles by nominal diameter and varies weathering and fracture planes. |
+| `moss_cover` | 0 | Colonization potential, 0–1. Larger emergent blocks favour moss near the average splash zone. Fast flow, steep faces and dry tops reduce cover. |
+
+The moss mask uses diameter as a proxy for [stone stability](https://www.journals.uchicago.edu/doi/10.2307/1467574).
+It affects both procedural and mapped stone materials. It has no flood or
+growth history. The permanent stage sets the reference height.
+
+Set `populations[].species[].niche.riparian` to true in a planetary
+environment to restrict a template to dry ground near a permanent channel
+or lake. The search uses a 9 m pad on the regional wet-cell index, so its
+extent depends on chart resolution. Exposed bed cover reduces establishment.
+The existing slope, patch, habitat and competition controls still apply.
+Without a watershed these templates produce no plants.
 
 The generator estimates transport potential from local fall across a channel
 width and any inherited velocity head. A higher value tends to thin the
@@ -274,6 +298,14 @@ springs with outlet coordinates. Use `query.kind=sample` with `directions` to
 read bed altitude and `water` at specific sites. The equivalent Terrain Workshop
 operations are `inspect` and `sample_surface`. The latter reports the nearest
 grid sample for hydrological attributes.
+
+Each reported lake includes `inlet_count` and `diffuse_drains`. They count
+direct dry-to-lake grid crossings that qualify for a channel, respectively
+retained and suppressed by the length setting. Several upstream springs
+can share one crossing. The live water panel lists the retained count
+beside each lake's area and deepest point. A qualifying depression can
+hold water with zero surface inlets. Its equilibrium volume alone cannot
+identify a groundwater source.
 
 The regional report includes `peak_channel_speed_m_s` before lateral taper
 and `flat_reaches_with_inherited_current`. On a planet it also gives

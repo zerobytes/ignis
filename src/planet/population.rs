@@ -86,6 +86,9 @@ fn default_tint() -> [f64; 2] {
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Niche {
+    /// Restrict roots to the dry fringe of a regional watershed.
+    #[serde(default)]
+    pub riparian: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub habitat: Option<super::habitat::Response>,
     #[serde(default = "everywhere")]
@@ -109,6 +112,7 @@ fn flat_to_cliff() -> [f64; 2] {
 impl Default for Niche {
     fn default() -> Self {
         Self {
+            riparian: false,
             habitat: None,
             altitude_meters: EVERYWHERE,
             slope_degrees: flat_to_cliff(),
@@ -270,7 +274,7 @@ pub(super) fn cover_at(p: &Population, x: f64, z: f64) -> f64 {
     fbm(q + warp * (2. * p.cover.warp), p.cover.octaves, p.seed, 5)
 }
 /// Share of grass that survives under this population's canopy at `unit`.
-pub(super) fn grass_light(p: &Population, anchor: Anchor, unit: DVec3) -> f64 {
+pub(super) fn grass_light(p: &Population, anchor: Anchor, unit: DVec3, riparian: bool) -> f64 {
     if p.grass_shade == 0. {
         return 1.;
     }
@@ -283,6 +287,7 @@ pub(super) fn grass_light(p: &Population, anchor: Anchor, unit: DVec3) -> f64 {
     let here: f64 = p
         .species
         .iter()
+        .filter(|s| !s.niche.riparian || riparian)
         .map(|s| s.occupancy * band(s.niche.cover, cover))
         .sum::<f64>()
         .min(1.);
@@ -363,8 +368,15 @@ pub(super) fn grow(
                             if roll >= bound.min(1.) {
                                 continue;
                             }
-                            let (u, h) = site.at(x, z);
-                            if site.sampler.hydro.as_ref().is_some_and(|m| m.water(u, h).depth_m > 0.08) {
+                            let u = site.anchor.unproject(DVec3::new(x, 0., z)).0;
+                            let map = site.sampler.hydro.as_ref();
+                            let riparian = map.is_some_and(|m| m.riparian(u));
+                            if !riparian && p.species.iter().all(|s| s.niche.riparian) {
+                                continue;
+                            }
+                            let h = site.sampler.height(u);
+                            let water = map.map(|m| m.water(u, h)).unwrap_or_default();
+                            if water.depth_m > 0.08 {
                                 continue;
                             }
                             let d = (p.spacing_meters * 0.5).clamp(1., 8.);
@@ -392,6 +404,13 @@ pub(super) fn grow(
                                     * band(ni.altitude_meters, h)
                                     * band(ni.relief_meters, relief)
                                     * slope_fit;
+                                if ni.riparian {
+                                    if !riparian || water.depth_m > 0. {
+                                        v = 0.;
+                                    } else if let Some(bed) = water.bed {
+                                        v *= 1. - smooth(f64::from(bed.cover));
+                                    }
+                                }
                                 if let (Some(profile), Some(sample)) = (&ni.habitat, &sample) {
                                     v *= profile.fit(sample);
                                 }

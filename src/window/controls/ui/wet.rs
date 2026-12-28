@@ -138,6 +138,15 @@ pub(super) fn show(
                 if r["outlets"] == "receiving_lakes" {
                     hint(ui, "Somente cursos que chegam a lagos da região");
                 }
+                if let Some(lakes) = r["lakes"].as_array() {
+                    for lake in lakes {
+                        let xz = &lake["deepest_xz_m"];
+                        hint(ui, format!("Lago · {:.2} ha · X {:.0} Z {:.0} · entradas de rio {}",
+                            lake["area_m2"].as_f64().unwrap_or_default() / 10000.,
+                            xz[0].as_f64().unwrap_or_default(), xz[1].as_f64().unwrap_or_default(),
+                            lake["inlet_count"]));
+                    }
+                }
                 if let Some(bend) = r["meander"].as_f64().filter(|x| *x > 0.) {
                     hint(ui, format!("Meandros · amplitude de referência {bend:.2} × largura do canal"));
                 }
