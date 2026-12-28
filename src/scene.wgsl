@@ -1532,7 +1532,7 @@ fn pond_swells(p:vec2<f32>,t:f32)->vec3<f32>{
     let kz=vec3<f32>(4.7,-3.9,15.3);
     let amplitude=vec3<f32>(0.0074,0.0041,0.00162);
     // Integer cycles in the 600 s weather clock to avoid a phase jump.
-    let a=kx*p.x+kz*p.y+t*round(vec3<f32>(-3.05,-3.9,5.74)*95.492966)/95.492966;
+    let a=kx*p.x+kz*p.y+t*round(vec3<f32>(-3.05,-4.08,5.74)*95.492966)/95.492966;
     let d=amplitude*cos(a);
     return vec3<f32>(dot(sin(a),amplitude),dot(d,kx),dot(d,kz));
 }
