@@ -210,6 +210,7 @@ fn scene_bindings(
         layout,
         entries: &[
             volume, linear, joints,
+            wgpu::BindGroupEntry { binding: 22, resource: wgpu::BindingResource::TextureView(&channel.print_view) },
             wgpu::BindGroupEntry { binding: 21, resource: wgpu::BindingResource::TextureView(&channel.wave_view) },
             wgpu::BindGroupEntry { binding: 20, resource: wgpu::BindingResource::TextureView(&channel.view) },
             wgpu::BindGroupEntry {
@@ -924,6 +925,7 @@ impl Renderer {
                     count: None,
                 },
                 fixed_texture_layout(20),
+                fixed_texture_layout(22),
                 wgpu::BindGroupLayoutEntry {
                     binding: 21,
                     visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
@@ -2289,6 +2291,7 @@ impl Renderer {
                 ],
             }),
         );
+        self.channel.upload_tracks(&self.queue, &scene.meshes.snow_tracks);
         if let Some(samples) = &scene.meshes.contact_waves {
             let n = samples.len().isqrt() as u32;
             self.queue.write_texture(

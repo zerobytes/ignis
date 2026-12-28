@@ -11,6 +11,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Vec2, Vec3};
 use serde::Serialize;
 mod flow;
+pub(crate) mod tracks;
 
 const SIDE: usize = water::regional::SIDE;
 const N: usize = SIDE * SIDE;
@@ -120,6 +121,7 @@ pub(crate) struct Gpu {
     pub wave_map: [f32; 4],
     pub wave_light: [f32; 4],
     pub wave_body: [f32; 4],
+    pub snow_tracks: [[f32; 4]; tracks::COUNT],
     pub water_color: [f32; 4],
     pub water_lens: [f32; 4],
 }
@@ -176,6 +178,7 @@ pub(super) enum Exposure {
 }
 
 pub(super) struct Patch {
+    tracks: tracks::Tracks,
     anchor: Anchor,
     origin: Vec2,
     sky_cover: SkyCover,
@@ -254,6 +257,7 @@ impl Patch {
             sky_cover: [[0; 4]; N / 16],
             cells: Vec::new(),
             open: Default::default(),
+            tracks: Default::default(),
             reference: Default::default(),
             added_precipitation_s: 0.,
             balance: Default::default(),
@@ -469,6 +473,7 @@ impl Patch {
             if let Some(f) = &mut self.flow {
                 f.shift(Vec2::new(current.x as f32, current.z as f32));
             }
+            self.tracks = Default::default();
             self.anchor = world.anchor;
             self.cells.clear();
             centre = Vec2::ZERO;
@@ -503,6 +508,10 @@ impl Patch {
         let melt = self
             .reference
             .step(solid, budget, settings.interception.into(), capacity);
+        self.tracks.bury(
+            deposit::depth(solid, snow.density_kg_m3) as f32,
+            deposit::depth(self.reference.total(), snow.density_kg_m3) as f32,
+        );
         let drying_factor = (0.2 + 1.6 * (1. - e.humidity as f32))
             * (1. + 0.024 * wind.min(50.))
             * (1. + (air as f32 - 15.) * 0.022).clamp(0.2, 3.);
@@ -563,6 +572,22 @@ impl Patch {
             );
         }
     }
+    pub(super) fn step_tracks(&mut self, current: Anchor, grounded: bool, s: &Surfaces) {
+        if self.reference.total() == 0. {
+            return;
+        }
+        let p = current.origin_in(self.anchor).as_vec3();
+        let pos = Vec2::new(p.x, p.z);
+        let depth = self.site(pos).map_or(0., |site| {
+            deposit::depth(site.snow.ground, s.snow.density_kg_m3) as f32
+        });
+        self.tracks.step(pos, depth, grounded);
+    }
+
+    pub(super) fn track_samples(&self) -> Vec<std::sync::Arc<Vec<[u16; 4]>>> {
+        self.tracks.samples()
+    }
+
     // The moving contact is sampled on the physics clock. Rain and
     // regional transfers can stay on their slower weather clock.
     pub(super) fn step_waves(&mut self, current: Anchor, radius: Option<f32>, settings: &Surfaces) {
@@ -749,6 +774,7 @@ impl Patch {
     pub(super) fn gpu(&self, current: Anchor, s: &Surfaces, tick: u64) -> Gpu {
         let mut gpu = Gpu::zeroed();
         gpu.optics(s);
+        gpu.snow_tracks = self.tracks.mapping();
         let q = self.anchor.rotation_to(current).as_quat();
         let p = current.origin_in(self.anchor).as_vec3();
         gpu.axis_x = (q * Vec3::X).extend(p.x - self.origin.x).to_array();

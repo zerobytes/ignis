@@ -530,6 +530,28 @@ them from the precipitation history and projected cover.
 `prime_surface_wetness` replaces both snow and water history with an
 exposure at current conditions. Zero seconds clears both.
 
+### Boot tracks and crystal highlights
+
+The [Wobble FX snow algorithms](https://github.com/dxu/wobble-fx/tree/d5b1d662859a0cbd421bcb8e885ae4158655eb4d/snow/docs/snow)
+run on deposited ground snow. A grounded planetary character with contact
+enabled leaves alternating prints every 61 cm after the layer exceeds 2 mm.
+Each sole presses the tread and pushes up an irregular rim. Three passes
+per tick move loose snow between eight neighbours for 1.1 seconds.
+Compacted areas can support a steeper face. Fresh snowfall fades the prints
+over 85 mm. A thaw below 2 mm of open cover or a new local anchor clears them.
+
+Each of the 24 latest steps owns a 96 × 96 tile at 14/2048 m spacing.
+Tiles store relief, gradients and compaction. Only changed layers upload.
+Overlapping marks use the most recent nonzero sample. The material traces
+sunlight through the local height profile and attenuates it by the length
+of snow crossed. Five candidate crystal faces per site scatter highlights
+at two adjacent scales. Shadow visibility and compaction temper the result.
+
+These are transient surface details. The terrain silhouette, collision,
+water inventory and saved project are unchanged. The snow uses existing
+planetary deposits and lighting. It does not simulate wind redistribution
+of a full drift field or a ball sweeping out a trench.
+
 ### Shadows on weather surfaces
 
 With planetary surface reception and directional shadows enabled, soil

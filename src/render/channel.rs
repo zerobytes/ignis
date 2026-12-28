@@ -1,4 +1,5 @@
 //! Optional local, tileable river materials. The source files belong to the project.
+use crate::planet::wet::tracks;
 use crate::{
     model::{Result, invalid},
     service::Service,
@@ -97,6 +98,9 @@ impl Settings {
 }
 
 pub(crate) struct Gpu {
+    prints: wgpu::Texture,
+    pub print_view: wgpu::TextureView,
+    uploaded: [std::sync::Weak<Vec<[u16; 4]>>; tracks::COUNT],
     pub waves: wgpu::Texture,
     pub wave_view: wgpu::TextureView,
     pub view: wgpu::TextureView,
@@ -136,7 +140,24 @@ impl Gpu {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
+        let prints = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Snow contact relief and compaction"),
+            size: wgpu::Extent3d {
+                width: tracks::SIDE as u32,
+                height: tracks::SIDE as u32,
+                depth_or_array_layers: tracks::COUNT as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
         Self {
+            print_view: prints.create_view(&Default::default()),
+            prints,
+            uploaded: Default::default(),
             wave_view: waves.create_view(&Default::default()),
             waves,
             view: Self::texture(device, 1).create_view(&Default::default()),
@@ -144,6 +165,33 @@ impl Gpu {
             source: None,
         }
     }
+    pub fn upload_tracks(&mut self, queue: &wgpu::Queue, tiles: &[Arc<Vec<[u16; 4]>>]) {
+        let n = tracks::SIDE as u32;
+        for (i, tile) in tiles.iter().enumerate() {
+            let key = Arc::downgrade(tile);
+            if self.uploaded[i].ptr_eq(&key) {
+                continue;
+            }
+            self.uploaded[i] = key;
+            let mut target = self.prints.as_image_copy();
+            target.origin.z = i as u32;
+            queue.write_texture(
+                target,
+                bytemuck::cast_slice(tile.as_slice()),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(n * 8),
+                    rows_per_image: None,
+                },
+                wgpu::Extent3d {
+                    width: n,
+                    height: n,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+    }
+
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,

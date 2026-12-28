@@ -44,6 +44,7 @@ struct Globals {
     wave_map:vec4<f32>,
     wave_light:vec4<f32>,
     wave_body:vec4<f32>,
+    snow_tracks:array<vec4<f32>,24>,
     water_color:vec4<f32>,
     water_lens:vec4<f32>,
     water_projection:vec4<f32>,
@@ -1750,6 +1751,95 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
 // use the same material with optional transmission. Specialize those two
 // entry points without fetching the full detail, hair and skin tables.
 // Sheets also use the same filtered sun lookup for lighting and transmission.
+@group(0) @binding(22) var boot_prints:texture_2d_array<f32>;
+struct SnowHit {
+    relief:vec4<f32>,
+    uv:vec2<f32>,
+    layer:i32,
+}
+fn snow_print(p:vec2<f32>)->SnowHit{
+    for(var i=23; i>=0; i--){
+        let mark=globals.snow_tracks[i];
+        if mark.w<=0. {continue;}
+        let uv=(p-mark.xy)*mark.z+0.5;
+        if all(uv>vec2<f32>(0.)) && all(uv<vec2<f32>(1.)) {
+            let relief=textureSampleLevel(boot_prints,contact_filter,uv,i,0.);
+            if abs(relief.x)>0.00001 {return SnowHit(relief*mark.w,uv,i);}
+        }
+    }
+    return SnowHit();
+}
+// light.mjs. Measure the snow between the sample and the sun until
+// the ray leaves the impression. A gap of air breaks the scattering path.
+fn snow_transmission(hit:SnowHit,sun:vec3<f32>,past:f32)->vec4<f32>{
+    let mark=globals.snow_tracks[hit.layer];
+    let cell=1./(mark.z*f32(textureDimensions(boot_prints).x));
+    let planar=vec2<f32>(dot(globals.film_x.xyz,sun),dot(globals.film_z.xyz,sun));
+    let reach=max(0.0001,length(planar));
+    let toward=planar/reach;
+    let climb=dot(sun,ambient_up())/reach;
+    var t=cell*1.2;
+    var open=1.;
+    var path=0.;
+    var last=0.;
+    var last_at=0.;
+    var squarely=1.;
+    var outside=false;
+    for(var i=0;i<44;i++){
+        let stride=max(cell*0.8,t*0.115);
+        let uv=hit.uv+toward*t*mark.z;
+        if any(abs(uv-0.5)>vec2<f32>(0.5)) {break;}
+        let h=textureSampleLevel(boot_prints,contact_filter,uv,hit.layer,0.).x*mark.w;
+        let over=h-(hit.relief.x+t*climb);
+        open=min(open,1.-smoothstep(-t*0.005-0.001,t*0.005+0.002,over));
+        if over < -0.001 && !outside {
+            let falls=(last-over)/(t-last_at);
+            squarely=falls/sqrt(1.+falls*falls);
+            outside=true;
+        }
+        last=over;
+        last_at=t;
+        path+=stride*smoothstep(0.,0.006,over)*select(1.,40.,outside);
+        if path>0.6 || t*climb+hit.relief.x>0.085 {break;}
+        t+=stride;
+    }
+    let thickness=(path+0.0028)/clamp(squarely*past,0.004,1.)-0.0028;
+    let through=0.0056/(thickness+0.0028)*exp(-thickness*vec3<f32>(9.,4.,0.))*smoothstep(0.,0.010,thickness);
+    return vec4<f32>(through,open);
+}
+// dxu/wobble-fx sparkle.mjs. Evaluate the five crystal facets at a
+// world-locked site in the material pass, behind the scene depth test.
+fn crystal_flash(p:vec2<f32>,n:vec3<f32>,sun:vec3<f32>,eye:vec3<f32>,fp:f32,level:f32)->vec3<f32>{
+    let d=max(0.01,length(eye));
+
+    let size=0.0024*exp2(level);
+    let cell=vec2<i32>(floor(p/size));
+    let seed=bitcast<u32>(i32(level)*7919);
+    let spot=vec2<f32>(meadow_corner(cell,seed+1u),meadow_corner(cell,seed+2u));
+    let radius=clamp(fp/size,0.025,0.42);
+    let offset=length(fract(p/size)-spot);
+    if offset>=radius {return vec3<f32>(0.);}
+    let aim=normalize(sun+eye/d);
+    var lined=0.;
+    for(var i=0u;i<5u;i++){
+        let around=6.2831853*meadow_corner(cell,seed+3u+i*2u);
+        let upward=2.*meadow_corner(cell,seed+4u+i*2u)-1.;
+        let side=sqrt(max(0.,1.-upward*upward))*vec2<f32>(cos(around),sin(around));
+        let face=normalize(1.35*n+globals.film_x.xyz*side.x+globals.film_z.xyz*side.y+ambient_up()*upward);
+        lined=max(lined,dot(face,aim));
+    }
+    let flash=smoothstep(0.990,1.,lined);
+    let luck=meadow_corner(cell,seed+13u);
+    let strength=(0.030+0.10*luck+0.9*pow(luck,6.)+5.*pow(luck,18.))*clamp(3.2/d,0.25,1.);
+    var tint=vec3<f32>(0.215,0.275,0.36);
+    if meadow_corner(cell,seed+14u)<0.28 {
+        let hue=fract(meadow_corner(cell,seed+15u)+(1.-lined)*100.);
+        let prism=clamp(1.5-abs(4.*hue-vec3<f32>(1.,2.,3.)),vec3<f32>(0.),vec3<f32>(1.));
+        tint*=mix(vec3<f32>(1.),2.1*prism,0.62);
+    }
+    return tint*95.*strength*flash*(1.-smoothstep(0.,radius,offset));
+}
+
 fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffuse: bool, blade:bool) -> ShadedSurface {
     var material:SurfaceMaterial;
     if plain_diffuse {
@@ -1973,12 +2063,24 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
         material.response.w=mix(material.response.w,0.023,film.weight);
         normal=film.normal;
     }
+    var hit_snow=SnowHit();
+    var imprint=vec4<f32>(0.);
+    var snow_p=vec2<f32>(0.);
     if snow>0. {
-        material.low.w=mix(material.low.w,0.88,snow);
+        if receiver==1u {
+            snow_p=vec2<f32>(dot(globals.film_x.xyz,in.world)+globals.film_x.w,
+                            dot(globals.film_z.xyz,in.world)+globals.film_z.w)+globals.film_origin.xy;
+            if globals.snow_tracks[0].w>0. && distance(in.world,globals.view_position.xyz)<32. {
+                hit_snow=snow_print(snow_p);
+                imprint=hit_snow.relief;
+            }
+        }
+        material.low.w=mix(material.low.w,0.88-0.21*imprint.w,snow);
         material.high.w*=1.-snow;
         material.response.x*=1.-snow;
         material.response.w=mix(material.response.w,0.018,snow);
         normal=normalize(mix(normal,normalize(in.normal),snow*0.28));
+        normal=normalize(normal-snow*(globals.film_x.xyz*imprint.y+globals.film_z.xyz*imprint.z));
         if receiver==2u {normal=normalize(mix(normal,globals.crown.xyz,0.68*snow));}
     }
     let light = -normalize(globals.light.xyz);
@@ -2016,6 +2118,12 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
         visible = (visibility(o)*2.0+visibility(o+t*r)+visibility(o-t*r)+visibility(o+b*r)+visibility(o-b*r)
             +visibility(o+(t+b)*r*1.6)+visibility(o-(t+b)*r*1.6)+visibility(o+(t-b)*r*1.6)+visibility(o-(t-b)*r*1.6))/10.0;
     } else { visible = visibility(in.world)*recipe_shadow; }
+    var scattered_snow=vec3<f32>(0.);
+    if abs(imprint.x)>0.00001 && visible>0. && dot(light,ambient_up())>0. {
+        let lit=snow_transmission(hit_snow,light,visible);
+        scattered_snow=lit.xyz*snow;
+        visible*=mix(1.,lit.w,snow);
+    }
     var base = in.color * tint;
     // Skin: red light scatters furthest, so it sees a softer normal and wraps
     // past the terminator; the albedo comes from pigment, not the instance.
@@ -2117,7 +2225,11 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
         soil_exposure=mix(soil_exposure,1.,channel.response.x);
     }
     base*=film.dark;
-    if snow>0. {base=mix(base,globals.snow_color.xyz*vec3<f32>(0.83,0.87,0.91),snow);}
+    if snow>0. {
+        let cavity=smoothstep(0.,0.082,-imprint.x);
+        let shade=vec3<f32>(0.83,0.87,0.91)-vec3<f32>(0.34,0.26,0.17)*cavity;
+        base=mix(base,globals.snow_color.xyz*shade,snow);
+    }
     let occlusion=world_ambient_visibility(in.world,normalize(in.normal));
     let ambient_visibility=occlusion*outdoor_ambient(in.world,normal,receiver==1u || receiver==4u);
     var color = base * (globals.light.w * ambient_visibility + (1.0 - globals.light.w) * diffuse_rgb * visible);
@@ -2190,6 +2302,16 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
         if globals.environment.x > 0.0 {
             color += globals.environment.x * environment_light(vec3<f32>(0.0), normal, in.world, material);
         }
+    }
+    color+=base*globals.direct_light.xyz*(1.-globals.light.w)*scattered_snow;
+    if receiver==1u && snow>0. && visible>0. && film.water_depth<0.002 && diffuse>0. {
+        let eye=globals.view_position.xyz-in.world;
+        let scale=log2(max(0.01,length(eye))/0.22);
+        let lod=floor(scale);
+        let fp=max(length(px),length(py));
+        let flash=mix(crystal_flash(snow_p,normal,light,eye,fp,lod),
+                      crystal_flash(snow_p,normal,light,eye,fp,lod+1.),smoothstep(0.,1.,fract(scale)));
+        color+=flash*globals.direct_light.xyz*visible*diffuse*snow*(1.-globals.light.w)*(1.-imprint.w);
     }
     if receiver==1u && film.water_depth>0.025 && visible>0. && globals.wave_light.w>0. {
         let q=vec2<f32>(dot(globals.film_x.xyz,in.world)+globals.film_x.w,

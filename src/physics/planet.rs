@@ -267,7 +267,9 @@ impl Simulation {
         let emitter = crate::contact_force::Emitter::read(&self.components, entity);
         let size = entity.transform.size;
         let footprint = emitter.collides().then_some(0.5 * size[0].min(size[2]));
-        world.advance_precipitation(previous, self.tick, &self.wind.field, footprint);
+        let grounded = self.character_controllers.get(id)
+            .is_some_and(|state| state.grounded && !state.airborne);
+        world.advance_precipitation(previous, self.tick, &self.wind.field, footprint, grounded);
 
         let velocity = (q * glam::DVec3::new(
             f64::from(body.linvel().x),

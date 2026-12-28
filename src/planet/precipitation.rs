@@ -91,6 +91,7 @@ impl World {
         tick: u64,
         field: &CompiledField,
         body_radius: Option<f32>,
+        grounded: bool,
     ) {
         let Some(state) = &mut self.precipitation else {
             return;
@@ -130,6 +131,11 @@ impl World {
             && state.settings.event.surfaces.enabled
             && let Some(patch) = &mut state.patch
         {
+            patch.step_tracks(
+                self.anchor,
+                grounded && body_radius.is_some(),
+                &state.settings.event.surfaces,
+            );
             patch.step_waves(self.anchor, body_radius, &state.settings.event.surfaces);
         }
     }
@@ -234,6 +240,13 @@ impl World {
         {
             patch.draw_water(self.anchor, out);
         }
+    }
+
+    pub(crate) fn snow_tracks(&self) -> Vec<std::sync::Arc<Vec<[u16; 4]>>> {
+        self.precipitation.as_ref()
+            .filter(|s| s.settings.event.surfaces.enabled)
+            .and_then(|s| s.patch.as_ref())
+            .map_or_else(Vec::new, |patch| patch.track_samples())
     }
 
     pub(crate) fn contact_waves(&self, particles: &mut particles::Frame) -> Option<std::sync::Arc<Vec<[u16; 4]>>> {
