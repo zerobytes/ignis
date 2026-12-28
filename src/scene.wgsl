@@ -2424,13 +2424,23 @@ fn hair_coverage(rest: vec3<f32>, footprint: f32) -> f32 {
     let root = smoothstep(0.0, 0.05, rest.x);
     return clamp(stripe * tip * root * 0.97, 0.0, 1.0);
 }
-// Interleaved gradient noise on integer pixel centres. Both draws use
-// exactly the same threshold, including in the light's raster. No frame
-// jitter, blended depth or additional texture. Non-plant vertices default
-// to zero image share.
+// Both representations use the same threshold at each raster pixel.
+// Give each 2x2 block one sample per coverage quartile, then scramble its
+// order independently. This keeps small areas balanced without the
+// diagonal bands of a screen-wide linear gradient. The light raster uses
+// the same mask, with no frame-dependent state or extra texture.
 fn plant_image_pixel(pixel:vec2<f32>,share:f32)->bool {
-    let noise=fract(52.9829189*fract(dot(floor(pixel),vec2<f32>(0.06711056,0.00583715))));
-    return noise<share;
+    let p = vec2<u32>(pixel);
+    let block = p / 2u;
+    let seed = meadow_hash(block.x * 0x9e3779b9u ^ block.y * 0x85ebca6bu ^ 0x68bc21ebu);
+    let axes = (seed >> 2u) % 6u;
+    let across = 1u + axes / 2u;
+    // Pick two distinct nonzero two-bit codes so the four corners get
+    // four distinct ranks under XOR. The translation scrambles the origin.
+    let down = 1u + (across + (axes & 1u)) % 3u;
+    let rank = (seed & 3u) ^ ((p.x & 1u) * across) ^ ((p.y & 1u) * down);
+    let jitter = f32(seed >> 16u) / 65536.0;
+    return (f32(rank) + jitter) * 0.25 < share;
 }
 @fragment fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let shaded = shade_surface(in, front);
