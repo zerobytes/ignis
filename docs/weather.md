@@ -251,6 +251,7 @@ control the same regional material. Changes preserve stored water and waves.
 | `shore_depth_m` | 0–2 m | 0.35 | Depth where the full grazing reflection returns. Zero disables this taper. |
 | `refraction` | 0–2 | 1 | Scales distortion of the visible bed. Zero skips the displaced sample. |
 | `reflection_steps` | 0–24 | 10 | Ray steps for bank reflections. Zero keeps sky and environment reflections only. |
+| `mixing_strength` | 0–1 | 1 | Scales the height, slope and crest contribution of mixing rolls. Zero skips the roll kernel while preserving current, wind and contact waves. |
 
 The water shader reads opaque colour and depth during the transparency pass.
 It projects the distance to the visible bed onto the local surface normal

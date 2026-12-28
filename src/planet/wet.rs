@@ -136,7 +136,7 @@ impl Gpu {
             optics.refraction,
             optics.reflection_steps as f32,
             optics.shore_depth_m,
-            0.,
+            optics.mixing_strength,
         ];
     }
 

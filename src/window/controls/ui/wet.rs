@@ -352,6 +352,7 @@ pub(super) fn show(
                     number(ui, "Transição da margem", &mut optics.shore_depth_m, 0. ..=2., " m", 2);
                     hint(ui, "Na água rasa, o reflexo cresce até esta profundidade. Zero desativa a transição. Diminua a clareza para simular água turva.");
                     number(ui, "Refração", &mut optics.refraction, 0. ..=2., "×", 2);
+                    number(ui, "Ondulações da mistura", &mut optics.mixing_strength, 0. ..=1., "×", 2);
                     let mut steps = f64::from(optics.reflection_steps);
                     if row(ui, "Passos do reflexo", &mut steps, 0. ..=24., "", 0) {
                         optics.reflection_steps = steps.round() as u32;

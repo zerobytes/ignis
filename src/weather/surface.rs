@@ -22,6 +22,8 @@ pub struct WaterOptics {
     pub shore_depth_m: f32,
     pub refraction: f32,
     pub reflection_steps: u32,
+    /// Visual height and slope of advected rolls, independent of hydraulic velocity.
+    pub mixing_strength: f32,
 }
 impl Default for WaterOptics {
     fn default() -> Self {
@@ -31,6 +33,7 @@ impl Default for WaterOptics {
             shore_depth_m: 0.35,
             refraction: 1.,
             reflection_steps: 10,
+            mixing_strength: 1.,
         }
     }
 }
@@ -41,6 +44,7 @@ impl WaterOptics {
             && (0. ..=2.).contains(&self.shore_depth_m)
             && (0. ..=2.).contains(&self.refraction)
             && self.reflection_steps <= 24
+            && (0. ..=1.).contains(&self.mixing_strength)
     }
 }
 

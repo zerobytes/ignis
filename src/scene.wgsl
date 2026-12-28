@@ -1599,11 +1599,11 @@ fn mixing_roll(p:vec2<f32>,flow:vec2<f32>,amount:f32,depth:f32)->vec3<f32>{
         let wake=local_wave(p);
         let lake=select(0.,1.-smoothstep(0.03,0.55,length(color)),weights.z>1.5);
         var lift=wake.x;
-        if lake>0. {
+        if lake>0. && globals.wave_light.z>0. {
             lift+=lake*globals.wave_light.z*pond_swells(p,globals.film_water.y,0.).x;
         }
         let flow=select(rest.xz,vec2<f32>(dot(color,globals.film_x.xyz),dot(color,globals.film_z.xyz)),weights.z>1.5);
-        lift+=mixing_roll(p,flow,rest.y,weights.y).x;
+        lift+=mixing_roll(p,flow,rest.y*globals.water_lens.w,weights.y).x;
         world+=ambient_up()*lift*smoothstep(0.,0.12,weights.y);
     } else if weights.z==0. && weights.y>0. {
         world.y+=mixing_roll(position.xz,rest.xz,rest.y,weights.y).x;
@@ -2721,15 +2721,19 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     let wake=local_wave(p);
     let t=globals.film_water.y;
     let motion=select(in.rest.xz,stream,in.material_projection_weights.z>1.5);
-    let rolls=mixing_roll(p,motion,in.rest.y,column);
-    var slope=wind_waves(p,in.world,foot).xy+wake.yz+rolls.yz*meadow_fade(0.8,foot);
+    let resolved=meadow_fade(0.8,foot);
+    var rolls=vec3<f32>(0.);
+    if resolved>0. {
+        rolls=mixing_roll(p,motion,in.rest.y*globals.water_lens.w,column);
+    }
+    var slope=wind_waves(p,in.world,foot).xy+wake.yz+rolls.yz*resolved;
     let power=max(vec2<f32>(0.),in.material_projection_weights.zx-vec2<f32>(2.,1.));
     let entrained=river_air(p,stream,power,foot)*smoothstep(0.005,0.09,depth);
     // Surface air gathers on positive rolls, leaving the troughs clear.
     let crest=smoothstep(0.004,0.048,rolls.x);
-    var foam=max(entrained.y,crest*min(0.65,2.8*power.y)*meadow_fade(0.8,foot));
+    var foam=max(entrained.y,crest*min(0.65,2.8*power.y)*resolved);
     let bubbles=wake.w*smoothstep(0.005,0.08,depth);
-    if lake>0. {
+    if lake>0. && globals.wave_light.z>0. && foot<2.65/3.1 {
         // The regional wind field already supplies short capillary ripples.
         slope+=lake*globals.wave_light.z*pond_swells(p,t,foot).yz;
     }
@@ -2756,19 +2760,26 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
         slope-=0.30*meniscus*delta/max(0.015,globals.wave_body.z);
     }
     if fine>0. {
-        var flow=(runoff_at(p).field.yz*255.-128.)/31.;
+        var flow=stream;
         if in.material_projection_weights.z>1.5 {
             // Permanent streams carry their own world velocity in the colour
             // attribute, preserving slow currents below the rain atlas quantum.
-            flow=stream;
             // Render shear in reflected and transmitted light, without an
             // opaque white layer. The larger pressure gradient is geometric.
             if in.rest.y>0. {
                 slope+=fine*in.rest.y*0.083*current_ripples(p,flow,1.7)/max(0.7,length(flow));
             }
+        } else {
+            flow=(runoff_at(p).field.yz*255.-128.)/31.;
         }
-        slope+=fine*(current_ripples(p,flow,meadow_wave_noise(p)*4.)*min(0.025/max(0.001,length(flow)),0.034)
-            +0.105*globals.film_water.z*rain_rings(p,globals.film_water.y));
+        // Still water has no advected slope. Skip both noise phases.
+        let speed=length(flow);
+        if speed>0. {
+            slope+=fine*current_ripples(p,flow,meadow_wave_noise(p)*4.)*min(0.025/max(0.001,speed),0.034);
+        }
+        if globals.film_water.z>0. {
+            slope+=fine*0.105*globals.film_water.z*rain_rings(p,globals.film_water.y);
+        }
     }
     // Turbulent surface detail follows shear. Air below the interface
     // cannot change the gloss or tilt a mirror on a calm patch.
