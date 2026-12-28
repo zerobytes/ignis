@@ -79,6 +79,9 @@ impl Field {
 
     pub(super) fn impact(&mut self, point: Vec2, power: f32, phase: f32, entry: bool) {
         let p = power.clamp(0.16, 1.25);
+        if entry {
+            self.entry_spray(point, phase, p);
+        }
         if self.impacts.len() == 10 {
             self.impacts.remove(0);
         }

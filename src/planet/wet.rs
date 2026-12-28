@@ -759,12 +759,12 @@ impl Patch {
         for d in flow.waves.drops() {
             let position = self.anchor.point_in(current, (d.position-offset).as_dvec3()).as_vec3();
             let stretch = 1. + 0.15*d.velocity.length() + 1.48*(-32.*d.age).exp()
-                + 0.08*(64.*d.age + 0.83*56.).sin();
+                + 0.08*(64.*d.age + d.light*56.).sin();
             let material = frame.start_weather();
             frame.channel_drops += 1;
             frame.samples.push(crate::particles::Sample {
                 position: position.to_array(), velocity: (rotation*d.velocity).to_array(),
-                color: [0.79, 0.90, 0.95, 0.83], size: 2.*d.radius*stretch,
+                color: [0.79, 0.90, 0.95, d.light], size: 2.*d.radius*stretch,
                 aspect: stretch.powf(-1.5), angle: 0., softness: 0.4, align_velocity: true,
                 rain_streak: false, snowflake: false, age: d.age, material,
             });
