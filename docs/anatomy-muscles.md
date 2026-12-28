@@ -970,3 +970,31 @@ The spatial regions are soft estimates. Overlapping arms and trunk, very
 different source proportions or extreme controls can distort structures.
 These commands do not enforce rigid bone shape, solve collisions or
 produce a playable rig. Inspect silhouettes and contacts before binding.
+
+For a heavy fantasy build the frame also accepts four optional controls.
+They default to zero so existing recipes retain their proportions.
+
+- `head_drop` (0–0.065) lowers the head relative to the torso. Subtract
+  this fraction of source stature when estimating the resulting height.
+- `shoulder_lift` (0–0.05) raises the medial shoulder line into the neck.
+- `arm_bulk` (0–0.65) adds a fraction of limb width around the A-stance
+  arm axes without enlarging the legs.
+- `stance` (0–0.09) moves each foot out by up to this fraction of the
+  source stature, fading toward the hips. It shapes the rest mesh and
+  does not solve a bent-knee pose.
+
+All controls act before uniform scale. A large forward shift combined
+with head drop compresses the cervical region. Inspect the jaw and
+shoulder line separately from the arm silhouette.
+
+Optional `anatomy.growth` controls for broad bellies default to zero.
+`fullness` (0–1) extends peak growth over more of the path while leaving
+the attachment zones unchanged. `projection` is a local XYZ vector of
+length at most 0.25, measured in fractions of chord length per unit change
+in scale. Its transverse component adds an outward displacement after
+the radial or sheet term, under the same mobility and longitudinal masks.
+For example a 200 mm horizontal pectoral path with projection [0,0,-0.1]
+and scale 1.5 adds 10 mm forward at a fully mobile peak. Mirror the lateral
+component for the opposite side. Author the vector in the mesh frame.
+This bias is independent of the optional thickness axis and reverses below
+scale one. It does not compute bone contact.

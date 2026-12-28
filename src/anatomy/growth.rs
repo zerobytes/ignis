@@ -23,6 +23,12 @@ pub struct MuscleGrowth {
     pub mobility: Vec<f32>,
     /// For sheet muscles restrict growth to this transverse direction.
     pub thickness_axis: Option<[f32; 3]>,
+    /// Extra transverse projection as a fraction of chord length per unit scale change.
+    #[serde(default)]
+    pub projection: [f32; 3],
+    /// Broaden the belly around its peak without moving protected attachments.
+    #[serde(default)]
+    pub fullness: f32,
 }
 
 impl MuscleGrowth {
@@ -32,6 +38,8 @@ impl MuscleGrowth {
         if !(1..=131072).contains(&n)
             || !(2..=64).contains(&self.path.len())
             || !(0.5..=2.).contains(&self.scale)
+            || !(0.0..=1.).contains(&self.fullness)
+            || !(0.0..=0.25).contains(&Vec3::from(self.projection).length())
             || !(0.1..=0.9).contains(&self.peak)
             || !(0.0..=0.25).contains(&self.attachment)
             || (!self.mobility.is_empty() && self.mobility.len() != n)
@@ -79,6 +87,10 @@ impl MuscleGrowth {
         if stations.windows(2).any(|w| w[1].0 - w[0].0 < 1e-6) {
             return Err(invalid("Muscle path must advance along its chord"));
         }
+        // A broad muscle can expand away from its support rather than
+        // equally into and out of the rib cage. Keep its axial extent fixed.
+        let bias = Vec3::from(self.projection);
+        let projection = (bias - tangent * bias.dot(tangent)) * length;
         let mut out = self.positions.clone();
         for (i, p) in out.iter_mut().enumerate() {
             let weight = self.mobility.get(i).copied().unwrap_or(1.);
@@ -106,7 +118,9 @@ impl MuscleGrowth {
             } else {
                 (1. - a - t) / (1. - a - peak)
             };
-            let offset = direction * (x * x * (3. - 2. * x));
+            let falloff = x * x * (3. - 2. * x);
+            let profile = falloff + self.fullness * falloff * (1. - falloff);
+            let offset = (direction + projection) * profile;
             *p = (v + offset * (weight * (self.scale - 1.))).into();
         }
         Ok(out)

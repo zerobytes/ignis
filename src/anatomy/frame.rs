@@ -19,6 +19,17 @@ pub struct RestFrame {
     pub neck: f32,
     pub head_forward: f32,
     pub jaw: f32,
+    /// Vertical drop of the head and rise of the shoulder girdle in stature units.
+    #[serde(default)]
+    pub head_drop: f32,
+    #[serde(default)]
+    pub shoulder_lift: f32,
+    /// Additional arm cross-section relative to limb width, strongest below the shoulder.
+    #[serde(default)]
+    pub arm_bulk: f32,
+    /// Outward offset of each ankle as a fraction of source stature.
+    #[serde(default)]
+    pub stance: f32,
 }
 fn blend(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
@@ -32,6 +43,10 @@ impl RestFrame {
     pub fn reshape(&self, positions: &mut [[f32; 3]], height: f32) -> Result<()> {
         let f = *self;
         if !(0.001..=1e5).contains(&height)
+            || !(0.0..=0.065).contains(&f.head_drop)
+            || !(0.0..=0.05).contains(&f.shoulder_lift)
+            || !(0.0..=0.65).contains(&f.arm_bulk)
+            || !(0.0..=0.09).contains(&f.stance)
             || !(-0.08..=0.1).contains(&f.head_forward)
             || [
                 f.shoulders,
@@ -62,7 +77,7 @@ impl RestFrame {
             let arm = smooth(0.100, 0.121, r + 0.020 * high) * smooth(0.23, 0.32, y);
             let leg = smooth(0.49, 0.34, y);
             let neck = smooth(0.79, 0.87, y);
-            let face = smooth(0.865, 0.91, y);
+            let face = smooth(0.85, 0.90, y);
             let jaw = face * smooth(0.95, 0.90, y);
             let rib = smooth(0.585, 0.75, y);
             let belly = blend(f.hips, f.waist, smooth(0.49, 0.59, y));
@@ -73,13 +88,22 @@ impl RestFrame {
             );
             let depth = blend(blend(belly, f.chest, rib), blend(f.neck, 1., face), neck);
             let ax = 0.108 + 0.165 * (0.79 - y).max(0.);
-            let arm_x = ax * f.shoulders + (r - ax) * f.limb_width;
+            let bulk = f.arm_bulk * smooth(0.83, 0.73, y);
+            let arm_x = ax * f.shoulders + (r - ax) * f.limb_width * (1. + bulk);
             // Widen the stance along with the leg when the inner thighs meet.
             let leg_x = r * blend(f.hips, f.limb_width, smooth(0.035, 0.10, r));
-            let lateral = blend(blend(r * width, leg_x, leg), arm_x, arm);
-            let new_y = y + (f.leg_length - 1.) * y.min(0.50)
+            let spread = f.stance * smooth(0.52, 0.065, y) * smooth(0., 0.034, r);
+            let lateral = blend(blend(r * width, leg_x, leg) + spread, arm_x, arm);
+            // Lift the shoulder into the neck, fading before the mandible.
+            let girdle = smooth(0.60, 0.83, y)
+                * (1. - smooth(0.80, 0.875, y))
+                * (0.35 + 0.65 * smooth(0.013, 0.046, r) - 0.8 * smooth(0.046, 0.108, r));
+            let drop = smooth(0.72, 0.875, y) * f.head_drop * (1. - smooth(0.045, 0.090, r));
+            let new_y = y - drop + girdle * f.shoulder_lift + (f.leg_length - 1.) * y.min(0.50)
                 - arm * (f.arm_length - 1.) * (0.79 - y).max(0.);
+            let arm_center = blend(-0.024, 0.023, smooth(0.45, 0.72, y));
             let new_z = z * blend(depth, f.limb_width, arm.max(leg))
+                + arm * bulk * (z - arm_center) * f.limb_width
                 - neck * f.head_forward
                 - jaw * (f.jaw - 1.) * 0.035;
             *p = [
