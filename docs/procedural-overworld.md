@@ -31,6 +31,28 @@ MCP can load the document with `load_overworld { path }`, read the active
 coordinates and tile set with `inspect_overworld`, and query the generator
 with `sample_overworld { points }` for up to 4,096 canonical positions.
 Queries use the horizontal coordinates and leave the tile set unchanged.
-This release supports one local
-player. Persistent world edits, saved progression, multiplayer, and
+This release supports one local player. Persistent world edits, saved progression, multiplayer, and
 transitions to a dungeon are separate runtime contracts.
+
+## Vegetation
+
+The optional `vegetation` field refers to a root-relative ecology document.
+It lists native `.ignis-species` files and seeds for shared templates. The
+templates can feed the same projected botanical representations as a planet
+population. Derived templates are cached below `artifacts/overworld-vegetation`
+and regenerated after a change to the profile, seed or engine build.
+`impostor_pixels` selects 128 or 256 pixels per view for this ecology.
+Both sizes keep the same 64 views and the same projected selection rules.
+
+Each layer defines metres per resident cell, candidates per axis, a resident
+radius and a continuous patch field. Its rules multiply the biome weights by
+elevation, slope, patch cover and water-depth bands. Dry terrain can use a
+different set of plants from shallow water within the same biome. Plant roots
+land on the rendered terrain triangles. Placement is deterministic by global
+cell and seed. Incoming cells are independent, and neighboring cells keep their
+existing plants when the residency window moves.
+
+The renderer shares template geometry. Projected detail selection and wind use
+the existing botanical paths. The planting layers are presentation instances
+with independent residency budgets. The overworld terrain and rock colliders
+continue to be owned by the surface runtime.

@@ -1974,7 +1974,13 @@ impl Service {
                     return Err(invalid("Overworld path requires a .ignis-world file"));
                 }
                 let config: crate::overworld::Config = self.read(path)?;
-                let mut candidate = Engine::new_overworld(config)?;
+                let vegetation = config.vegetation.as_deref().map(|path| {
+                    let settings = self.read(path)?;
+                    let cache = self.resolve("artifacts/overworld-vegetation/templates").ok()
+                        .filter(|path| std::fs::create_dir_all(path).is_ok());
+                    crate::overworld::vegetation::Prepared::load(settings, &config, cache.as_deref(), |path| self.read(path))
+                }).transpose()?;
+                let mut candidate = Engine::new_overworld_prepared(config, vegetation)?;
                 candidate.revision = self.engine.revision.checked_add(1)
                     .ok_or_else(|| invalid("Revision exhausted"))?;
                 self.engine = candidate;

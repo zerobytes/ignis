@@ -6,6 +6,7 @@ impl Simulation {
     pub(crate) fn install_overworld(&mut self, mut world: crate::overworld::World) -> Result<()> {
         let surfaces = world.move_to(world.center)?;
         let spawn = world.spawn_local(0.8)?;
+        world.refresh_vegetation(spawn)?;
         self.place_overworld_player(spawn);
         self.sync_surfaces(Some(&surfaces));
         self.publish_surface_aabbs();
@@ -20,7 +21,7 @@ impl Simulation {
         let local: [f32; 3] = (*self.bodies[self.handles["player"]].translation()).into();
         let extent = crate::world_space::CELL_METERS as f32;
         if (0. ..extent).contains(&local[0]) && (0. ..extent).contains(&local[2]) {
-            return Ok(());
+            return world.refresh_vegetation(local);
         }
         let point: Coordinates = world.point(local)?.into();
         let center = [point.cell[0], point.cell[2]];
@@ -28,7 +29,9 @@ impl Simulation {
             return Ok(());
         }
         let surfaces = world.move_to(center)?;
-        self.place_overworld_player([point.offset[0] as f32, local[1], point.offset[2] as f32]);
+        let position = [point.offset[0] as f32, local[1], point.offset[2] as f32];
+        world.refresh_vegetation(position)?;
+        self.place_overworld_player(position);
         self.sync_surfaces(Some(&surfaces));
         self.publish_surface_aabbs();
         Ok(())

@@ -121,7 +121,7 @@ impl Default for Niche {
         }
     }
 }
-pub(super) fn band(b: Band, v: f64) -> f64 {
+pub(crate) fn band(b: Band, v: f64) -> f64 {
     if v < b[0] || v > b[3] {
         0.
     } else if v < b[1] {
@@ -136,7 +136,7 @@ fn smooth(t: f64) -> f64 {
     let t = t.clamp(0., 1.);
     t * t * (3. - 2. * t)
 }
-pub(super) fn valid_band(b: Band) -> bool {
+pub(crate) fn valid_band(b: Band) -> bool {
     b.iter().all(|v| !v.is_nan()) && b[0] <= b[1] && b[1] <= b[2] && b[2] <= b[3]
 }
 

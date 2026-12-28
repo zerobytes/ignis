@@ -14,6 +14,8 @@ const TEXTURE: u16 = 128;
 const MAX_BIOMES: usize = 8;
 type TileKey = [i64; 2];
 
+pub(crate) mod vegetation;
+
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -27,6 +29,8 @@ pub struct Config {
     pub moisture: Draft,
     pub biomes: Vec<Biome>,
     pub light: Light,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vegetation: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
@@ -376,7 +380,7 @@ impl RockAsset {
     }
 }
 
-fn surface_height(geometry: &Geometry, x: f32, z: f32) -> (f32, f32) {
+fn surface_frame(geometry: &Geometry, x: f32, z: f32) -> (f32, glam::Vec3) {
     let step = CELL_METERS as f32 / CELLS as f32;
     let (u, v) = (x / step, z / step);
     let (ix, iz) = (
@@ -387,15 +391,20 @@ fn surface_height(geometry: &Geometry, x: f32, z: f32) -> (f32, f32) {
     let k = iz * (CELLS + 1) + ix;
     let [a, b, c, d] =
         [k, k + 1, k + CELLS + 1, k + CELLS + 2].map(|i| geometry.positions[i as usize][1]);
-    let (height, gradient) = if fx + fz <= 1. {
-        (a + (b - a) * fx + (c - a) * fz, (b - a).hypot(c - a))
+    let (height, dx, dz) = if fx + fz <= 1. {
+        (a + (b - a) * fx + (c - a) * fz, b - a, c - a)
     } else {
-        (
-            d + (c - d) * (1. - fx) + (b - d) * (1. - fz),
-            (d - c).hypot(d - b),
-        )
+        (d + (c - d) * (1. - fx) + (b - d) * (1. - fz), d - c, d - b)
     };
-    (height, gradient / step)
+    (
+        height,
+        glam::Vec3::new(-dx / step, 1., -dz / step).normalize(),
+    )
+}
+
+fn surface_height(geometry: &Geometry, x: f32, z: f32) -> (f32, f32) {
+    let (height, normal) = surface_frame(geometry, x, z);
+    (height, normal.x.hypot(normal.z) / normal.y)
 }
 
 impl Tile {
@@ -541,10 +550,12 @@ pub(crate) struct World {
     pub meshes: Document,
     pub center: TileKey,
     tiles: BTreeMap<TileKey, Tile>,
+    vegetation: Option<vegetation::State>,
+    terrain_meshes: Option<Document>,
 }
 
 impl World {
-    pub fn new(config: Arc<Config>) -> Result<Self> {
+    pub fn new(config: Arc<Config>, vegetation: Option<Arc<vegetation::Prepared>>) -> Result<Self> {
         let source = Source::new(config.clone())?;
         let start: Coordinates = config.start.into();
         let center = [start.cell[0], start.cell[2]];
@@ -554,6 +565,8 @@ impl World {
             meshes: Document::default(),
             center,
             tiles: BTreeMap::new(),
+            vegetation: vegetation.map(vegetation::State::new),
+            terrain_meshes: None,
         };
         world.move_to(center)?;
         Ok(world)
@@ -651,8 +664,41 @@ impl World {
                 });
             }
         }
+        if self.vegetation.is_some() {
+            self.terrain_meshes = Some(meshes.clone());
+        }
         self.meshes = meshes;
         Ok(surfaces)
+    }
+
+    fn refresh_vegetation_at(&mut self, point: Position) -> Result<()> {
+        let Some(state) = self.vegetation.as_mut() else {
+            return Ok(());
+        };
+        if state.refresh(&self.source, &self.tiles, self.center, point)? {
+            self.meshes.clone_from(
+                self.terrain_meshes
+                    .as_ref()
+                    .expect("vegetated terrain base"),
+            );
+            state.append(&mut self.meshes, self.center);
+        }
+        Ok(())
+    }
+
+    pub fn refresh_vegetation(&mut self, local: [f32; 3]) -> Result<()> {
+        if self.vegetation.is_none() {
+            return Ok(());
+        }
+        self.refresh_vegetation_at(self.point(local)?)
+    }
+
+    pub fn vegetation(&self) -> Option<&Arc<vegetation::Prepared>> {
+        self.vegetation.as_ref().map(|state| &state.prepared)
+    }
+
+    pub fn vegetation_info(&self) -> Option<serde_json::Value> {
+        self.vegetation.as_ref().map(vegetation::State::inspect)
     }
 
     pub fn keys(&self) -> impl Iterator<Item = [i64; 2]> + '_ {

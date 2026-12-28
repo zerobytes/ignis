@@ -2,13 +2,28 @@ use super::*;
 
 impl Engine {
     pub fn new_overworld(config: crate::overworld::Config) -> Result<Self> {
+        if config.vegetation.is_some() {
+            return Err(invalid(
+                "Open the overworld through its file loader to resolve botanical recipes",
+            ));
+        }
+        Self::new_overworld_prepared(config, None)
+    }
+
+    pub(crate) fn new_overworld_prepared(
+        config: crate::overworld::Config,
+        vegetation: Option<std::sync::Arc<crate::overworld::vegetation::Prepared>>,
+    ) -> Result<Self> {
         let mut scene = crate::project::initial_scene(&config.name)?;
         scene.entities.retain(|entity| entity.id == "player");
         let player = &mut scene.entities[0];
         player.transform.size = [0.7, 1.6, 0.7];
         player.character_controller = Some(Default::default());
         scene.light = config.light.clone();
-        let world = crate::overworld::World::new(std::sync::Arc::new(config))?;
+        if let Some(plants) = &vegetation {
+            scene.wind = std::sync::Arc::new(plants.wind.clone());
+        }
+        let world = crate::overworld::World::new(std::sync::Arc::new(config), vegetation)?;
         let [x, y, z] = world.spawn_local(0.8)?;
         scene.camera.position = [x, y + 3., z + 8.];
         scene.camera.target = [x, y + 0.5, z - 16.];
@@ -52,7 +67,7 @@ impl Engine {
             "resident_tiles": resident, "tile_meters": crate::world_space::CELL_METERS,
             "mesh_instances": world.meshes.instances.len(),
             "controller": self.simulation.character_controllers.get("player"), "tick": self.simulation.tick,
-            "uses_scene_file": false,
+            "uses_scene_file": false, "vegetation": world.vegetation_info(),
         }))
     }
 }

@@ -1794,7 +1794,7 @@ impl Engine {
         self.inspection_flight = None;
         self.particle_preview = None;
         self.planet_view = None;
-        let overworld = self.simulation.overworld.as_ref().map(|w| w.config.clone());
+        let overworld = self.simulation.overworld.as_ref().map(|w| (w.config.clone(), w.vegetation().cloned()));
         let overworld_view = overworld.as_ref().and_then(|_| self.player_view_config());
         let planet = self.simulation.planet.as_ref().map(|w| w.config.clone());
         let contact = self.simulation.planet.as_ref().and_then(|w| w.contact.as_ref().map(|c| c.settings));
@@ -1856,8 +1856,8 @@ impl Engine {
         self.input = Input::default();
         self.input_revision += 1;
         self.playing = false;
-        if let Some(config) = overworld {
-            self.simulation.install_overworld(crate::overworld::World::new(config)
+        if let Some((config, vegetation)) = overworld {
+            self.simulation.install_overworld(crate::overworld::World::new(config, vegetation)
                 .expect("validated overworld configuration")).expect("validated overworld spawn");
             if let Some(view) = overworld_view {
                 self.execute(Command::SetPlayerView { view: Some(view) }.into())
@@ -2305,7 +2305,8 @@ impl Engine {
         if let Some(world) = &self.simulation.planet {
             frame.distant_meshes = world.packs.clone();
         }
-        frame.mesh_lods = self.mesh_lods.clone();
+        frame.mesh_lods = self.simulation.overworld.as_ref().and_then(|w| w.vegetation())
+            .map_or_else(|| self.mesh_lods.clone(), |p| p.lods.clone());
         frame.mesh_lod_settings = self.mesh_lod_settings;
         frame.camera = lod_camera.clone();
         frame.light = light;

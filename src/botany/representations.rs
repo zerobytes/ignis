@@ -604,6 +604,15 @@ fn normals(g: &meshes::Geometry) -> Vec<[f32; 3]> {
 pub fn compile(recipe: &Recipe, doc: &meshes::Document, full: &bake::Compiled) -> Result<Pack> {
     compile_placed(recipe, doc, full, &|_| Ok(()), world_moss(recipe, doc))
 }
+/// Use a project-selected image size while a shared worker pool prepares templates.
+pub(crate) fn compile_with_images(
+    recipe: &Recipe, doc: &meshes::Document, full: &bake::Compiled, frame_pixels: usize,
+) -> Result<Pack> {
+    compile_placed_with(
+        recipe, doc, full, &|_| Ok(()), world_moss(recipe, doc),
+        crate::horizon_lod::compiler::PlantImageOptions { frame_pixels, workers: 1 },
+    )
+}
 /// The plant's levels for a placed copy whose parts `doc` holds under other
 /// identities or a deformed base (a planet landmark). `full` is already placed;
 /// `place` applies the same placement to each regrown level before use.
@@ -613,6 +622,17 @@ pub(crate) fn compile_placed(
     full: &bake::Compiled,
     place: &dyn Fn(&mut meshes::Document) -> Result<()>,
     moss: Result<Option<(meshes::Asset, super::moss_layer::Layer, f32)>>,
+) -> Result<Pack> {
+    compile_placed_with(recipe, doc, full, place, moss, Default::default())
+}
+
+fn compile_placed_with(
+    recipe: &Recipe,
+    doc: &meshes::Document,
+    full: &bake::Compiled,
+    place: &dyn Fn(&mut meshes::Document) -> Result<()>,
+    moss: Result<Option<(meshes::Asset, super::moss_layer::Layer, f32)>>,
+    image_options: crate::horizon_lod::compiler::PlantImageOptions,
 ) -> Result<Pack> {
     let source = full
         .document
@@ -979,10 +999,11 @@ pub(crate) fn compile_placed(
                 p.assets[p.levels[image_level(&p)][part]].geometry.clone()
             };
         }
-        p.impostor = Some(crate::horizon_lod::compiler::plant_octahedral(
+        p.impostor = Some(crate::horizon_lod::compiler::plant_octahedral_with(
             &level,
             Vec3::from(p.center),
             p.radius,
+            image_options,
         )?);
     } else {
         p.warnings.push(
@@ -1020,7 +1041,7 @@ pub(crate) fn compile_placed(
                     layer.instances[0].asset = layer.assets[0].id.clone();
                     layer.assets[0].geometry = Arc::new(geometry);
                     image.snow = crate::horizon_lod::compiler::canopy_atlas(
-                        &layer, Vec3::from(p.center), p.radius, &image.rects,
+                        &layer, Vec3::from(p.center), p.radius, &image.rects, image_options,
                     )?;
                 }
             }
