@@ -786,7 +786,16 @@ pub(crate) fn visible_chunks(
                         aeration: p.aeration,
                     }
                 });
-                wakes.emit(face, 5, *optics, &mut vertices);
+                // A 48 m batch can straddle the camera. All descendants
+                // interpolate this face before at most 36 cm of displacement.
+                let mut area = crate::render_visibility::Bounds::points(
+                    face.iter().map(|p| p.pos.to_array()),
+                );
+                area.expand(0.4);
+                if !area.visible(vp, glam::Mat4::IDENTITY) {
+                    continue;
+                }
+                wakes.emit(face, *optics, &mut vertices);
                 if vertices.len() >= 393216 { flush(&mut vertices); }
             }
             continue;

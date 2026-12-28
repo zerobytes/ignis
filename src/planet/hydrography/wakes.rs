@@ -9,9 +9,24 @@ const MAX_CELL: usize = 24;
 const CELL: f32 = 6.;
 const REACH: f32 = 6.5;
 
+// Only the undeformed point may guide a split. The evaluated vertex is
+// shared by all incident children, including the travelling wave phase.
+struct Corner {
+    point: Point,
+    vertex: Vertex,
+}
+
+#[derive(Clone, Copy)]
+struct Influence {
+    body: Obstacle,
+    axis: Vec2,
+    breaking: f32,
+    phase: Vec2,
+}
+
 #[derive(Default)]
 pub(crate) struct Wakes {
-    cells: Vec<Vec<Obstacle>>,
+    cells: Vec<Vec<Influence>>,
     active: bool,
     seconds: f32,
 }
@@ -43,11 +58,22 @@ impl Wakes {
             self.active = true;
             let p = b.center;
             let reach = b.radius * REACH + 0.6;
+            let seed = crate::procedural_fields::random(b.seed) as f32;
+            let clock = seconds * (std::f32::consts::TAU / 600.);
+            let influence = Influence {
+                body: b,
+                axis: b.current.xz().normalize_or_zero(),
+                breaking: b.breaking(),
+                phase: Vec2::new(
+                    19. * seed - clock * (804. + (seed * 319.).round()),
+                    43. * seed - clock * (1387. - (seed * 241.).round()),
+                ),
+            };
             for z in cell(p.z - reach)..=cell(p.z + reach) {
                 for x in cell(p.x - reach)..=cell(p.x + reach) {
                     let list = &mut self.cells[z * SIDE + x];
                     if list.len() < MAX_CELL {
-                        list.push(b);
+                        list.push(influence);
                     }
                 }
             }
@@ -58,7 +84,7 @@ impl Wakes {
         self.active
     }
 
-    fn nearby(&self, p: Vec2) -> &[Obstacle] {
+    fn nearby(&self, p: Vec2) -> &[Influence] {
         &self.cells[cell(p.y) * SIDE + cell(p.x)]
     }
 
@@ -71,16 +97,17 @@ impl Wakes {
             return false;
         }
         let len2 = a.pos.xz().distance_squared(b.pos.xz());
-        let floor = 0.034 + dist2 * 0.00053;
+        let floor = 0.05 + dist2 * 0.00125;
         if len2 <= floor * floor {
             return false;
         }
-        self.nearby(mid).iter().any(|o| {
+        self.nearby(mid).iter().any(|influence| {
+            let o = &influence.body;
             let r = o.radius;
             let d2 = mid.distance_squared(o.center.xz());
             // Resolve the crests near the body, then relax spacing across
             // the broad lee. Identical world edges use identical thresholds.
-            let target = floor.max(0.085 * r + 0.017 * d2 / r);
+            let target = floor.max((0.23 - 0.11 * influence.breaking) * r + 0.03 * d2 / r);
             d2 < (4.4 * r).powi(2) + 0.5 * len2 && len2 > target * target
         })
     }
@@ -94,7 +121,8 @@ impl Wakes {
         let mut whitewater = 0.;
         let mut weight = 0.;
         if x.length_squared() < 94. * 94. && p.depth > 0.001 {
-            for b in self.nearby(x) {
+            for influence in self.nearby(x) {
+                let b = &influence.body;
                 let r = b.radius;
                 let d = (x - b.center.xz()) / r;
                 let d2 = d.length_squared();
@@ -102,7 +130,7 @@ impl Wakes {
                     continue;
                 }
                 let current = b.current.xz();
-                let axis = current.normalize_or_zero();
+                let axis = influence.axis;
                 let across = axis.perp();
                 let u = axis.dot(d);
                 let v = across.dot(d);
@@ -149,7 +177,7 @@ impl Wakes {
                         );
                     shear = gain * arm.x;
                 }
-                let breaking = b.breaking();
+                let breaking = influence.breaking;
                 let mut crest = 0.;
                 if breaking > 0. && distance < 28. && u > -1.5 {
                     // Crossing packets on each shoulder and in the separated jet.
@@ -158,12 +186,8 @@ impl Wakes {
                     let gain = breaking * fade((28. - distance) / 12.)
                         * fade((u + 1.5) / 0.95);
                     if envelope.x * gain > 0.001 {
-                        let seed = crate::procedural_fields::random(b.seed) as f32;
-                        let clock = self.seconds * (std::f32::consts::TAU / 600.);
-                        let (a, ca) = (4.9 * u + 2.3 * v + 19. * seed
-                            - clock * (804. + (seed * 319.).round())).sin_cos();
-                        let (b, cb) = (7.1 * u - 3.9 * v + 43. * seed
-                            - clock * (1387. - (seed * 241.).round())).sin_cos();
+                        let (a, ca) = (4.9 * u + 2.3 * v + influence.phase.x).sin_cos();
+                        let (b, cb) = (7.1 * u - 3.9 * v + influence.phase.y).sin_cos();
                         let wave = 0.64 * a + 0.36 * b;
                         let lift = 0.42 * wave + 0.18 * (wave * wave - 0.27);
                         let tangent = (0.42 + 0.36 * wave) * envelope.x;
@@ -208,9 +232,14 @@ impl Wakes {
         vertex
     }
 
-    pub(super) fn emit(&self, tri: [Point; 3], levels: u8, optics: Whitewater, out: &mut Vec<Vertex>) {
+    pub(super) fn emit(&self, tri: [Point; 3], optics: Whitewater, out: &mut Vec<Vertex>) {
+        let corners = tri.map(|point| Corner { point, vertex: self.vertex(point, optics) });
+        self.refine(corners.each_ref(), 4, optics, out);
+    }
+
+    fn refine(&self, tri: [&Corner; 3], levels: u8, optics: Whitewater, out: &mut Vec<Vertex>) {
         if levels > 0 {
-            let marked = [0, 1, 2].map(|i| self.split(tri[i], tri[(i + 1) % 3]));
+            let marked = [0, 1, 2].map(|i| self.split(tri[i].point, tri[(i + 1) % 3].point));
             let count = marked.iter().filter(|&&v| v).count();
             if count > 0 {
                 let start = match count {
@@ -219,26 +248,30 @@ impl Wakes {
                     _ => 0,
                 };
                 let [a, b, c] = [0, 1, 2].map(|i| tri[(start + i) % 3]);
-                let mid = |a: Point, b: Point| Point {
-                    pos: (a.pos + b.pos) * 0.5,
-                    normal: (a.normal + b.normal) * 0.5,
-                    depth: (a.depth + b.depth) * 0.5,
-                    current: (a.current + b.current) * 0.5,
-                    aeration: (a.aeration + b.aeration) * 0.5,
+                let mid = |a: &Corner, b: &Corner| {
+                    let (a, b) = (a.point, b.point);
+                    let point = Point {
+                        pos: (a.pos + b.pos) * 0.5,
+                        normal: (a.normal + b.normal) * 0.5,
+                        depth: (a.depth + b.depth) * 0.5,
+                        current: (a.current + b.current) * 0.5,
+                        aeration: (a.aeration + b.aeration) * 0.5,
+                    };
+                    Corner { point, vertex: self.vertex(point, optics) }
                 };
-                let ab = mid(a, b);
-                let mut emit = |f| self.emit(f, levels - 1, optics, out);
+                let ab = &mid(a, b);
+                let mut emit = |f: [&Corner; 3]| self.refine(f, levels - 1, optics, out);
                 if count == 1 {
                     emit([a, ab, c]);
                     emit([ab, b, c]);
                 } else {
-                    let bc = mid(b, c);
+                    let bc = &mid(b, c);
                     emit([ab, b, bc]);
                     if count == 2 {
                         emit([a, ab, c]);
                         emit([ab, bc, c]);
                     } else {
-                        let ca = mid(c, a);
+                        let ca = &mid(c, a);
                         emit([a, ab, ca]);
                         emit([ca, bc, c]);
                         emit([ab, bc, ca]);
@@ -247,6 +280,6 @@ impl Wakes {
                 return;
             }
         }
-        out.extend(tri.map(|p| self.vertex(p, optics)));
+        out.extend(tri.map(|p| p.vertex));
     }
 }

@@ -380,7 +380,10 @@ forces and water inventory stay unchanged. No trail persists after removal.
   and [free-surface profiles around cylinders](https://pdfs.semanticscholar.org/ddfe/92e40ad5906badbc626d35690da1d13ae06c.pdf#page=12).
 - A 32 by 32 index of 6 m cells limits the search to 24 influences per
   cell, prioritizing live bodies. Within 32 m, shared edges near obstacles
-  can split up to five times. Beyond that the existing mesh carries the
+  can split up to four times, with the finest spacing reserved for breaking
+  waves. Local faces outside the view including displacement are skipped.
+  Child triangles share the wave evaluation at each parent corner and midpoint.
+  Beyond 32 m the existing mesh carries the
   disturbance, fading over 60–94 m. Dry points retain their original
   elevation. Rock footprints use the permanent water level.
 - The project field `channel_wake_strength` defaults to 1. Set 0 to skip
