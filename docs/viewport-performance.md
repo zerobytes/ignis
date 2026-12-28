@@ -16,6 +16,12 @@ localizar custos e compare a passagem inteira em `gpu` para avaliar uma
 mudança. Somar os dois desenhos contaria o mesmo trabalho duas vezes.
 Para medir FPS de apresentação, use `inspect_viewport_performance`.
 
+Quando o sistema informa que a janela de jogo está totalmente oculta, a
+Ignis suspende os desenhos dessa janela, inclusive pedidos já enfileirados.
+A simulação em PLAY, a rede e os comandos MCP continuam ativos. A janela
+refaz o quadro ao reaparecer, mesmo em pausa. O painel tem visibilidade
+própria. Uma janela apenas sem foco pode continuar visível e renderizando.
+
 ## Atualização de06/11/2026
 
 FPS e telemetrias permanecem visíveis no editor, mesmo com medição contínua

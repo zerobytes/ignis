@@ -1075,7 +1075,9 @@ impl ApplicationHandler for App {
                     }
                 }
             }
-            WindowEvent::RedrawRequested => {
+            // A redraw queued before occlusion can still arrive on macOS.
+            // The simulation keeps advancing in about_to_wait.
+            WindowEvent::RedrawRequested if !self.occluded => {
                 if let Err(e) = self.redraw() {
                     self.error = Some(e.to_string());
                     event_loop.exit();
@@ -1085,6 +1087,10 @@ impl ApplicationHandler for App {
                 self.occluded = value;
                 self.service.lock().unwrap().viewport_performance.pause();
                 self.title_state = None;
+                if !value {
+                    // Repaint even if the paused world has the same revision.
+                    self.presented_state = None;
+                }
             }
             _ => (),
         }
@@ -1157,7 +1163,8 @@ impl ApplicationHandler for App {
         } else {
             ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(16))
         });
-        if (measuring || remote.is_none() && state.0 || self.presented_state != Some(state))
+        if !self.occluded
+            && (measuring || remote.is_none() && state.0 || self.presented_state != Some(state))
             && let Some(window) = &self.window
         {
             window.request_redraw();
