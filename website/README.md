@@ -1,6 +1,63 @@
-# Ignis — immersive web experience
+# Ignis Engine website
 
-Bilingual, scroll-directed 3D presentation for Ignis Engine. The website is independent from the Rust engine. Its interactive composition is explicitly identified as a brand experiment; the perception-laboratory section uses a real engine capture.
+The bilingual homepage opens on Aurora dos Pinheiros. Three muted, six-second
+clips show the same camera under different weather in a development build.
+These are native offline captures encoded at 24 fps. Playback rate is independent
+of gameplay performance. The site loads the selected clip on demand, with a
+static poster by default for reduced motion or data saving. The showcase also
+includes the vertical film with an original score and a silent contact comparison.
+Only optimized web exports belong in `dist/assets/aurora/`. Keep the project,
+source captures and production files outside Git.
+
+The earlier scroll-directed 3D experience and technical atlas live at `lab.html`.
+The homepage forwards links to the original chapters. The website is independent from the Rust engine. Its interactive composition is explicitly identified as a brand experiment; the perception-laboratory section uses a real engine capture.
+
+## Inside Aurora
+
+`?lang=pt&study=thaw#engine` opens a specific study. Other keys are `rain`,
+`crown`, `gust`, `fog`, `gas` and `horizon`. The seven H.264 clips under
+`dist/assets/aurora/systems/` play at 12 fps except for fog, which plays at 30 fps.
+Each row in `readings.js`
+contains the number of 60 Hz simulation ticks since the first capture and
+the three displayed measurements in the order given by `studies.js`.
+Simulation steps per frame vary. Keep posters, phase markers and readings
+aligned if a clip is recut. Preview with a server that supports byte ranges
+to seek before a clip finishes downloading.
+
+- Rain and thaw use separate dry starts with the experimental Earthwork
+  puddle model. The wetness probe is at the player's horizontal origin.
+  Litres cover the entire 24 m square water patch. The thaw shot receives
+  only solid precipitation, then warms with precipitation off.
+- For visible changes within a short shot, the rain rate reaches 700 mm/h,
+  the snow rate reaches 950 mm/h liquid equivalent and snow density is
+  45 kg/m³. The melt coefficient is 100 mm/h per °C. The drying shot uses
+  a reference evaporation rate of 480 mm/h after rain. These are staged
+  parameters for demonstrating behaviour.
+- Crown readings use local material saturation and the patch's canopy
+  inventory in water equivalent. They do not measure an individual twig.
+- The wind grid records 9 × 8 samples of the wind field at 2 m with 3 m
+  spacing. The marked sample is at (3, 2, −9) in the wind frame. Horizontal
+  components are stored in tenths of m/s. Speed includes vertical velocity.
+- The atmospheric sources are session edits on Aurora's entry scene, applied
+  before loading its planetary environment. The dense pulse and the sunlit orbit
+  use separate sessions. Dense layer data come from inspect_fluids.
+- The fog camera circles a single pine in 16 seconds at two ticks per frame.
+  The native third-person camera has a 9.8 m boom and zero shoulder offset.
+  Pitch varies with the slope while the camera looks at the same point.
+  It slows down facing the sun. Markers are the frames nearest each quarter
+  turn from the opening view. The last value of each fog row records
+  the camera angle relative to that view, rounded to the nearest degree.
+- A 188 × 170 m bank surrounds five smaller banks with footprints from
+  9 × 11 to 15 × 17 m. The mean wind vector is (2.0, 0, 0.77) m/s with
+  a six-second gust cycle and 0.38 m/s RMS turbulence. The broad bank
+  uses a wind multiplier of 0.84 and turbulence of 0.28. The smaller banks
+  use 1.14 and 0.36 respectively, so wisps move across a steadier background.
+  Readings sample the air at the player. Fog has its own transport and decay.
+- Horizon values use the camera visibility counters and selected grass organ
+  triangles in the native frame. These are per-frame counts, not benchmarks.
+
+Only web exports and compact display measurements belong in the site.
+The original scene, offscreen frames and complete engine reports stay local.
 
 ## Local preview
 
@@ -14,7 +71,7 @@ Open `http://127.0.0.1:4173/?lang=pt` or `http://127.0.0.1:4173/?lang=en`.
 
 No package installation or build step. Three.js 0.180.0 is vendored in `dist/assets/vendor` with its MIT license. Font, images and modules are all local; no runtime CDN, analytics, forms or account integration.
 
-## Experience
+## 3D experience (lab.html)
 
 - A rotating sculptural ember with a procedural emissive material and instanced fragments.
 - Scroll interpolates camera position, fragmentation, lighting and terrain growth.
@@ -29,7 +86,8 @@ Language follows explicit query, saved preference, then browser language. EN/PT 
 
 ## Files
 
-- `dist/index.html`, `dist/experience.css`, `dist/experience.js`: main experience.
+- `dist/index.html`, `dist/home.css`, `dist/home.js` comprise the homepage.
+- `dist/lab.html`, `dist/experience.css`, `dist/experience.js` comprise the WebGL experience.
 - `dist/brand.html`, `dist/style.css`, `dist/app.js`: existing identity sheet.
 - `dist/assets/symbol.png`: standalone transparent symbol proposal.
 - `dist/assets/lockup.png`: full signature proposal on dark background.
@@ -50,21 +108,17 @@ The capability atlas uses a joined rectangular tab strip for Rendering, Botany, 
 
 The capability rows use layered 3D surfaces, bounded decorative wireframe SVGs, cursor-position lighting and independent glyph/title depth. Native details unfold a second content layer. Finite entrance animations are gated by intersection; cached pointer bounds avoid repeated layout reads. Motion respects global pause, hidden documents and reduced preferences; no additional render loop or runtime dependency is introduced.
 
-## Public Firebase Hosting
+## Initial Firebase Hosting release
 
-Published with explicit authorization on 3 November 2026: **https://ignis.web.app**. Firebase project `ignisengine` (Ignis Engine), Hosting site `ignis`, deployment target `website`, account `zerobyte30k@gmail.com`. Project ID `ignis-engine` was occupied; the requested short Hosting name `ignis` was available and reserved successfully. Only the 21 static files under `website/dist` are deployed. No engine binaries, source, local artifacts, credentials, backend services or billing setup were added.
-
-From `website/`, publish authorized future updates with:
-
-```sh
-python3 deploy.py
-```
+The first release on 3 November 2026 used the Firebase project `ignisengine`,
+Hosting site `ignis` and target `website`. Use the paired publication procedure
+below for current releases.
 
 `firebase.json` keeps existing `.html` links and missing-asset 404s intact. Non-fingerprinted content revalidates through Cache-Control. The first release is `1793716375631000`, version `57fb38fd345f6841`. The native deploy connector reported success without creating a release; explicit CLI deployment uploaded 21 files and produced the verified live release. Browser EN/PT, WebGL and pulse interactions passed, with no console errors. Key served assets matched local SHA-256 using system curl TLS validation; Python's independent certificate store could not validate this environment's certificate chain and was not weakened.
 
 The first public release used the 24 October snapshot. The 3 November catalog below supersedes it. Website publication does not distribute the engine or implement a WASM runtime. Custom domain and downloads remain separate work.
 
-## Current native engine catalog (3 November 2026)
+## Technical atlas snapshot (3 November 2026)
 
 The current engine chapter replaces the earlier20-system snapshot with65 source-backed entries across Rendering, Botany, World, Characters, Modeling, NPCs, Combat, Multiplayer and Tools. It includes235 top-level commands and an updated16-domain roadmap. Counts describe editorial entries and first-level operations, not complete production systems or every nested suboperation.
 
