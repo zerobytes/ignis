@@ -600,6 +600,9 @@ const SCENE_ATMOSPHERE: u16 = 32;
 const SCENE_IMPOSTORS: u16 = 64;
 const SCENE_GUIDES: u16 = 128;
 const SCENE_PLANT_IMAGES: u16 = 256;
+const SCENE_FOLIAGE: u16 = 512;
+const SCENE_WOOD: u16 = 1024;
+const SCENE_STATIC: u16 = 2048;
 const SCENE_ALL: u16 = u16::MAX;
 /// Timestamp label of one part of the split scene pass.
 fn scene_part_label(part: u16) -> &'static str {
@@ -607,6 +610,9 @@ fn scene_part_label(part: u16) -> &'static str {
         SCENE_BOXES => "scene_boxes",
         SCENE_EARTHWORK => "scene_earthwork",
         SCENE_INSTANCES => "scene_instances",
+        SCENE_FOLIAGE => "scene_foliage",
+        SCENE_WOOD => "scene_wood",
+        SCENE_STATIC => "scene_static_clusters",
         SCENE_SURFACES => "scene_surface_fields",
         SCENE_PLANT_IMAGES => "scene_plant_images",
         SCENE_COLLECTIVE => "scene_collective_lod",
@@ -2766,6 +2772,9 @@ impl Renderer {
                 (SCENE_BOXES, !self.visibility.box_camera.is_empty()),
                 (SCENE_EARTHWORK, self.earthwork.drawn()),
                 (SCENE_INSTANCES, true),
+                (SCENE_FOLIAGE, self.plant_foliage.as_ref().is_some_and(|f| f.active())),
+                (SCENE_WOOD, self.plant_clusters.as_ref().is_some_and(|c| c.active())),
+                (SCENE_STATIC, self.static_clusters.is_some()),
                 (
                     SCENE_SURFACES,
                     self.surface_field.is_some() || self.planet_grass.is_some(),
@@ -2857,15 +2866,15 @@ impl Renderer {
                     &self.distant_buffer,
                     &self.distant_index_buffer,
                 );
-                if let Some(leaves) = &self.plant_foliage {
-                    leaves.draw(&mut pass, &self.bind_group, reverse);
-                }
-                if let Some(wood) = &self.plant_clusters {
-                    wood.draw(&mut pass, &self.bind_group, reverse);
-                }
-                if let Some(clusters) = &self.static_clusters {
-                    clusters.draw(&mut pass, &self.bind_group, reverse);
-                }
+            }
+            if parts & SCENE_FOLIAGE != 0 && let Some(leaves) = &self.plant_foliage {
+                leaves.draw(&mut pass, &self.bind_group, reverse);
+            }
+            if parts & SCENE_WOOD != 0 && let Some(wood) = &self.plant_clusters {
+                wood.draw(&mut pass, &self.bind_group, reverse);
+            }
+            if parts & SCENE_STATIC != 0 && let Some(clusters) = &self.static_clusters {
+                clusters.draw(&mut pass, &self.bind_group, reverse);
             }
             if parts & SCENE_SURFACES != 0 {
                 if let Some(field) = &self.surface_field {
