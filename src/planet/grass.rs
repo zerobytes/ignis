@@ -396,6 +396,7 @@ pub(crate) struct Frame {
     pub exclusion: Option<Arc<super::groundcover::Baked>>,
     pub pack: Arc<Pack>,
     pub planar_origin: Option<[u32; 2]>,
+    pub block_styles: Option<Arc<[BlockStyle]>>,
     pub source_hash: [u8; 32],
     pub transform: Mat4,
     pub radius: f32,
@@ -404,6 +405,8 @@ pub(crate) struct Frame {
     /// Grass bend response to the world wind grid; None keeps it still.
     pub wind_response: Option<f32>,
 }
+/// Height, width and seedhead multipliers, then RGB tint in the second vec4.
+pub(crate) type BlockStyle = [f32; 8];
 impl State {
     pub fn desired_origin(config: Config, region: Anchor, current: Anchor) -> [i32; 2] {
         let p = current.origin_in(region);
@@ -434,6 +437,7 @@ impl State {
             exclusion: self.exclusion.clone(),
             pack: self.pack.clone(),
             planar_origin: None,
+            block_styles: None,
             transform: Mat4::from_rotation_translation(q, self.anchor.origin_in(current).as_vec3()),
             radius: self.anchor.radius as f32,
             terrain_materials: materials as u32,

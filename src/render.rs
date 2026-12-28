@@ -2587,7 +2587,9 @@ impl Renderer {
             if self
                 .planet_grass
                 .as_ref()
-                .is_none_or(|(hash, c, _)| *hash != grass.source_hash || *c != grass.config)
+                .is_none_or(|(hash, c, field)| *hash != grass.source_hash
+                    || *c != grass.config
+                    || field.has_block_styles() != grass.block_styles.is_some())
             {
                 self.planet_grass = Some((
                     grass.source_hash,

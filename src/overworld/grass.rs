@@ -23,12 +23,26 @@ pub(super) struct Settings {
     foliage: String,
     plume: Option<String>,
     biomes: BTreeMap<String, f32>,
+    #[serde(default)]
+    biome_styles: BTreeMap<String, BiomeStyle>,
     wind_response: f32,
 }
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BiomeStyle {
+    height_scale: f32,
+    width_scale: f32,
+    seedhead_scale: f32,
+    tint: [f32; 3],
+}
+
+const NEUTRAL_STYLE: grass::BlockStyle = [1., 1., 1., 0., 1., 1., 1., 0.];
 
 pub(super) struct Prepared {
     config: grass::Config,
     occupancy: [f32; MAX_BIOMES],
+    styles: Option<[grass::BlockStyle; MAX_BIOMES]>,
     contact: grass::Contact,
     templates: grass::Templates,
     casts_shadows: bool,
@@ -65,6 +79,34 @@ impl Prepared {
             }
             occupancy[id] = value;
         }
+        let mut styles = [NEUTRAL_STYLE; MAX_BIOMES];
+        let have_styles = !settings.biome_styles.is_empty();
+        for (name, style) in settings.biome_styles {
+            let id = biomes
+                .iter()
+                .position(|b| b.id == name)
+                .ok_or_else(|| invalid(format!("Unknown grass style biome {name}")))?;
+            if !(0.1..=2.).contains(&style.height_scale)
+                || !(0.1..=2.).contains(&style.width_scale)
+                || !(0. ..=1.).contains(&style.seedhead_scale)
+                || !style.tint.iter().all(|value| (0. ..=2.).contains(value))
+            {
+                return Err(invalid(
+                    "Invalid biome grass height, width, seedhead scale or tint",
+                ));
+            }
+            let [r, g, b] = style.tint;
+            styles[id] = [
+                style.height_scale,
+                style.width_scale,
+                style.seedhead_scale,
+                0.,
+                r,
+                g,
+                b,
+                0.,
+            ];
+        }
         let mut sources = Vec::new();
         for (path, role) in [
             (Some(settings.foliage), grass::Role::Foliage),
@@ -85,6 +127,7 @@ impl Prepared {
         Ok(Self {
             config,
             occupancy,
+            styles: have_styles.then_some(styles),
             contact,
             templates,
             casts_shadows: sources.iter().any(|s| s.recipe.settings.shadows.cast),
@@ -97,6 +140,7 @@ impl Prepared {
 struct Block {
     heights: [f32; SITES],
     mask: [u32; SITES / 32],
+    style: grass::BlockStyle,
 }
 
 #[derive(Default)]
@@ -104,6 +148,7 @@ pub(super) struct State {
     blocks: BTreeMap<Key, Block>,
     start: Key,
     pack: Option<Arc<Pack>>,
+    block_styles: Option<Arc<[grass::BlockStyle]>>,
     prepared_blocks: usize,
     planted_sites: usize,
 }
@@ -152,16 +197,23 @@ impl State {
         self.blocks.extend(incoming);
         let mut heights = Vec::with_capacity(self.blocks.len() * SITES);
         let mut mask = Vec::with_capacity(heights.capacity() / 32);
+        let mut styles = prepared
+            .styles
+            .map(|_| Vec::with_capacity(self.blocks.len()));
         for z in start[1]..start[1] + side {
             for x in start[0]..start[0] + side {
                 let block = &self.blocks[&[x, z]];
                 heights.extend(block.heights);
                 mask.extend(block.mask);
+                if let Some(styles) = &mut styles {
+                    styles.push(block.style);
+                }
             }
         }
         self.start = start;
         self.prepared_blocks = missing.len();
         self.planted_sites = mask.iter().map(|word| word.count_ones() as usize).sum();
+        self.block_styles = styles.map(Arc::from);
         // Keep shader coordinates near zero. Stable root IDs use the separate
         // integer lattice address, including when this local chart wraps.
         let origin = start
@@ -185,6 +237,7 @@ impl State {
         let mut block = Block {
             heights: [0.; SITES],
             mask: [0; SITES / 32],
+            style: NEUTRAL_STYLE,
         };
         let first = key.map(|v| v * i128::from(SIDE));
         let middle = |i| coordinates((first[i] + i128::from(SIDE / 2)) * prepared.pitch);
@@ -196,6 +249,19 @@ impl State {
         })
         .map_err(|error| invalid(error.to_string()))?;
         let (_, weights) = source.weights(point)?;
+        if let Some(styles) = &prepared.styles {
+            // Favor the prevailing habitat while blending across its edges.
+            let contributions = weights.map(|weight| (weight * weight) as f32);
+            let total = contributions.iter().sum::<f32>();
+            block.style = std::array::from_fn(|axis| {
+                styles
+                    .iter()
+                    .zip(contributions)
+                    .map(|(style, weight)| style[axis] * weight)
+                    .sum::<f32>()
+                    / total
+            });
+        }
         let habitat = weights
             .iter()
             .zip(prepared.occupancy)
@@ -252,6 +318,7 @@ impl State {
             config: prepared.config,
             pack: pack.clone(),
             planar_origin: Some(roots.map(|v| v as u32)),
+            block_styles: self.block_styles.clone(),
             source_hash: prepared.templates.source_hash,
             transform: Mat4::from_translation(Vec3::new(offset[0], 0., offset[1])),
             radius: 0.,
@@ -262,7 +329,12 @@ impl State {
     }
 
     pub fn inspect(&self) -> serde_json::Value {
+        let style = self.pack.as_ref().zip(self.block_styles.as_deref()).map(|(pack, styles)| {
+            let row = pack.tiles[0] as usize;
+            let [height, width, seedheads, _, r, g, b, _] = styles[styles.len() / 2 + row / 2];
+            serde_json::json!({"height_scale": height, "width_scale": width, "seedhead_scale": seedheads, "tint": [r, g, b]})
+        });
         serde_json::json!({"blocks": self.blocks.len(), "prepared_blocks": self.prepared_blocks,
-            "planted_sites": self.planted_sites, "window_origin": self.start.map(|v| v.to_string())})
+            "planted_sites": self.planted_sites, "window_origin": self.start.map(|v| v.to_string()), "window_center_style": style})
     }
 }

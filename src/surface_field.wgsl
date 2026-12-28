@@ -10,6 +10,19 @@ struct BladeVertex {root:vec4<f32>,center:vec4<f32>};
 @group(1) @binding(3) var<storage,read> blade_vertices:array<BladeVertex>;
 @group(1) @binding(4) var<storage,read> planting_mask:array<u32>;
 @group(1) @binding(5) var<storage,read> field_commands:array<vec4<u32>>;
+// Biome controls follow the planting bit mask in the same resident buffer.
+fn block_style_offset(block:u32)->u32 {
+    return field.grid.x*field.grid.y*field.grid.z*field.grid.z/32u+block*8u;
+}
+fn block_style_shape(block:u32)->vec3<f32> {
+    if (field.grid.w&4u)==0u { return vec3<f32>(1.); }
+    let i=block_style_offset(block);
+    return bitcast<vec3<f32>>(vec3<u32>(planting_mask[i],planting_mask[i+1u],planting_mask[i+2u]));
+}
+fn block_style_tint(block:u32)->vec3<f32> {
+    let i=block_style_offset(block)+4u;
+    return bitcast<vec3<f32>>(vec3<u32>(planting_mask[i],planting_mask[i+1u],planting_mask[i+2u]));
+}
 fn field_hash(value:u32)->u32{var x=value;x^=x>>16u;x*=0x7feb352du;x^=x>>15u;x*=0x846ca68bu;return x^(x>>16u);}
 fn field_cell(offset:vec2<u32>)->vec2<i32>{
     if field.domain.y==2u {return bitcast<vec2<i32>>(field.exclusion.zw+offset);}
@@ -192,11 +205,12 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
         hidden=!shadow && selected!=block.w;
         let ideal=field.color.w*f32(level.z*level.z)/f32(max(level.w,1u));
         var width=min(8.0,min(ideal,max(1.0,0.8*metric/field.profile[1].z)));
+        let style=block_style_shape(block.x);
         if field.domain.y>0u {width=1.0;}
         var p=(aux.center.xyz-aux.root.xyz)+(v.p.xyz-aux.center.xyz)*width;
         if field.domain.y>0u {
             let stalk=u32(aux.root.w)==field.domain.z;
-            let organ_height=field_organ_height(h2,stalk,tuft_id);
+            let organ_height=field_organ_height(h2,stalk,tuft_id)*style.x;
             free_height=organ_height;
             if field.snow.metric.x>0. {
                 burial=field_snow_depth(world_base);
@@ -211,7 +225,8 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
                 }
             }
             p.y*=organ_height/aux.center.w;
-            if stalk && f32(field_hash(h2^0xc8013ea4u)&65535u)/65536.0>=field.shape[1].z {excluded=true;}
+            if (field.grid.w&4u)!=0u {p=vec3<f32>(p.x*style.y,p.y,p.z*style.y);}
+            if stalk && f32(field_hash(h2^0xc8013ea4u)&65535u)/65536.0>=field.shape[1].z*style.z {excluded=true;}
             let fade=smoothstep(field.shape[1].x,field.shape[1].y,distance(world_base,globals.view_position.xyz));
             if f32(field_hash(h2^0xad90777du)&65535u)/65536.0<fade {hidden=true;}
             // Whole plants past the horizon limit, so the planet fragment
@@ -223,7 +238,9 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
         if tufted {angle2=f32(tuft_id>>16u)/65536.0*6.2831853+(angle2-3.14159265)*0.3;}
         let c2=cos(angle2);let s2=sin(angle2);
         position=base+vec3<f32>(c2*p.x-s2*p.z,p.y,s2*p.x+c2*p.z);
-        normal=normalize(vec3<f32>(c2*v.n.x-s2*v.n.z,v.n.y,s2*v.n.x+c2*v.n.z));
+        var n=v.n.xyz;
+        if (field.grid.w&4u)!=0u {n/=vec3<f32>(style.y,style.x,style.y);}
+        normal=normalize(vec3<f32>(c2*n.x-s2*n.z,n.y,s2*n.x+c2*n.z));
         if tufted && !hidden && !excluded {
             // Tips fan out from the tuft centre.
             var out_dir=xz-tuft.xy;let r=length(out_dir);
@@ -333,6 +350,7 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
         let lift=clamp((position.y-base.y-burial)/max(field.shape[0].y,0.05),0.0,1.0);
         color*=1.0+field.waves[1].w*wave_crest*(0.4+0.6*lift);
         color=mix(color,vec3<f32>(dot(color,vec3<f32>(0.3,0.5,0.2))),field.waves[1].w*wave_crest*0.25);
+        if (field.grid.w&4u)!=0u {color*=block_style_tint(block.x);}
     }
     if excluded {position.y=-1000000.0;hidden=true;}
     if field.domain.y>0u {

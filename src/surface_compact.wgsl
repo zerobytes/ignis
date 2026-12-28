@@ -59,7 +59,7 @@ fn possibly_visible(block:vec4<u32>,plant:u32,organ:u32)->bool {
     }
     var hidden=selected!=block.w;
     if field.domain.y>0u {
-        if organ==field.domain.z && f32(field_hash(h2^0xc8013ea4u)&65535u)/65536.0>=field.shape[1].z {excluded=true;}
+        if organ==field.domain.z && f32(field_hash(h2^0xc8013ea4u)&65535u)/65536.0>=field.shape[1].z*block_style_shape(block.x).z {excluded=true;}
         let fade=smoothstep(field.shape[1].x,field.shape[1].y,d);
         let sample=f32(field_hash(h2^0xad90777du)&65535u)/65536.0;
         if abs(sample-fade)<0.002 {return true;}

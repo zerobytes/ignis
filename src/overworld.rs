@@ -59,8 +59,17 @@ pub struct Biome {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface: Option<BiomeSurface>,
     pub water_level_meters: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water_appearance: Option<BiomeWater>,
     #[serde(default)]
     pub rocks: Vec<RockRule>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BiomeWater {
+    pub color: [f32; 3],
+    pub material: Material,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, JsonSchema)]
@@ -196,6 +205,16 @@ impl Source {
                     "Invalid overworld biome name, climate, colors or water level",
                 ));
             }
+            if let Some(water) = &biome.water_appearance {
+                if biome.water_level_meters.is_none()
+                    || !water.color.iter().all(|value| (0. ..=1.).contains(value))
+                {
+                    return Err(invalid(
+                        "Biome water appearance requires a level and valid RGB",
+                    ));
+                }
+                water.material.validate()?;
+            }
             if let Some(surface) = biome.surface {
                 let [first, full] = surface.exposed_slope_degrees;
                 if !(0. ..full).contains(&first)
@@ -317,14 +336,18 @@ impl Source {
     }
 
     fn water(&self, weights: [f64; MAX_BIOMES]) -> Option<f32> {
+        self.water_biome(weights).map(|(_, level)| level)
+    }
+
+    fn water_biome(&self, weights: [f64; MAX_BIOMES]) -> Option<(usize, f32)> {
         self.config
             .biomes
             .iter()
             .zip(weights)
-            .find_map(|(biome, weight)| {
-                (weight > 0.65)
-                    .then_some(biome.water_level_meters)
-                    .flatten()
+            .enumerate()
+            .find_map(|(index, (biome, weight))| {
+                let level = biome.water_level_meters?;
+                (weight > 0.65).then_some((index, level))
             })
     }
 
@@ -361,7 +384,7 @@ impl Source {
 struct Tile {
     ground: Asset,
     shape: SharedShape,
-    water: Option<Asset>,
+    water: Vec<(Asset, [f32; 3])>,
     props: Vec<Prop>,
 }
 
@@ -540,7 +563,13 @@ impl Tile {
                 let (x, z) = (u * CELL_METERS, v * CELL_METERS);
                 let sample = source.sample(translated(origin, [x, 0., z])?)?;
                 vertices.push([x as f32, sample.height as f32, z as f32]);
-                water.push(sample.water);
+                water.push(source.water_biome(sample.weights).map(|(biome, level)| {
+                    let material = source.config.biomes[biome]
+                        .water_appearance
+                        .as_ref()
+                        .map(|_| biome);
+                    (material, level)
+                }));
                 uv.push(
                     [u, v, 0.].map(|c| ((c * f64::from(tex - 3) + 1.5) / f64::from(tex)) as f32),
                 );
@@ -593,31 +622,33 @@ impl Tile {
         ground_material.detail = appearance.and_then(|a| a.terrain_detail.clone());
         let ground = mesh(id, vertices, faces, Some(uv), ground_material);
         let geometry = &ground.geometry;
-        let mut water_positions = Vec::new();
-        let mut water_faces = Vec::new();
+        let mut water_meshes = BTreeMap::<Option<usize>, (Vec<[f32; 3]>, Vec<[u32; 3]>)>::new();
         for face in &geometry.triangles {
             let ids = face.map(|i| i as usize);
             if let [Some(a), Some(b), Some(c)] = ids.map(|i| water[i])
                 && a == b
                 && a == c
-                && ids.iter().any(|&i| geometry.positions[i][1] < a)
+                && ids.iter().any(|&i| geometry.positions[i][1] < a.1)
             {
+                let (water_positions, water_faces) = water_meshes.entry(a.0).or_default();
                 let start = water_positions.len() as u32;
                 water_positions.extend(ids.map(|i| {
                     let [x, _, z] = geometry.positions[i];
-                    [x, a, z]
+                    [x, a.1, z]
                 }));
                 water_faces.push([start, start + 1, start + 2]);
             }
         }
-        let water = (!water_faces.is_empty()).then(|| {
-            mesh(
-                format!("water_{}_{}", key[0], key[1]),
-                water_positions,
-                water_faces,
-                None,
-                appearance
-                    .and_then(|a| a.water_material.clone())
+        let multiple_water_materials = water_meshes.len() > 1;
+        let water = water_meshes
+            .into_iter()
+            .map(|(biome, (positions, faces))| {
+                let appearance_override =
+                    biome.and_then(|index| source.config.biomes[index].water_appearance.as_ref());
+                let color = appearance_override.map_or([0.061, 0.137, 0.122], |a| a.color);
+                let material = appearance_override
+                    .map(|a| a.material.clone())
+                    .or_else(|| appearance?.water_material.clone())
                     .unwrap_or_else(|| Material {
                         reflectance: Some(crate::materials::Reflectance {
                             roughness: 0.38,
@@ -625,9 +656,14 @@ impl Tile {
                             metallic: 0.,
                         }),
                         ..Default::default()
-                    }),
-            )
-        });
+                    });
+                let mut id = format!("water_{}_{}", key[0], key[1]);
+                if multiple_water_materials && let Some(biome) = biome {
+                    id.push_str(&format!("_{biome}"));
+                }
+                (mesh(id, positions, faces, None, material), color)
+            })
+            .collect();
         let mut props = Vec::new();
         let seed = source.config.seed
             ^ crate::procedural_fields::random(key[0] as u64)
@@ -813,8 +849,8 @@ impl World {
                 });
             };
             add(&tile.ground, [1.; 3]);
-            if let Some(water) = &tile.water {
-                add(water, [0.061, 0.137, 0.122]);
+            for (water, color) in &tile.water {
+                add(water, *color);
             }
             for (index, prop) in tile.props.iter().enumerate() {
                 let rock = &self.source.rocks[prop.asset];

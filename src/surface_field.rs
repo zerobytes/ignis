@@ -719,7 +719,10 @@ fn visible(lo: Vec3, hi: Vec3, vp: Mat4) -> bool {
     .iter()
     .all(|p| p.dot(c) + p.truncate().abs().dot(e) >= 0.)
 }
-fn field_bounds(pack: &Pack) -> Vec<Option<(Vec3, Vec3)>> {
+fn field_bounds(
+    pack: &Pack,
+    styles: Option<&[crate::planet::grass::BlockStyle]>,
+) -> Vec<Option<(Vec3, Vec3)>> {
     let width = pack.spacing * SIDE as f32;
     let radius = if let Some(c) = &pack.continuous {
         pack.levels
@@ -831,9 +834,14 @@ fn field_bounds(pack: &Pack) -> Vec<Option<(Vec3, Vec3)>> {
             }
             let x = pack.origin[0] + (i as u32 % pack.tiles[0]) as f32 * width;
             let z = pack.origin[1] + (i as u32 / pack.tiles[0]) as f32 * width;
+            let (height_scale, width_scale) = styles.map_or((1., 1.), |styles| {
+                let style = styles[i];
+                (style[0].max(1.), style[1].max(1.))
+            });
+            let radius = radius * width_scale;
             Some((
-                Vec3::new(x - radius, lo + min_y, z - radius),
-                Vec3::new(x + width + radius, hi + max_y, z + width + radius),
+                Vec3::new(x - radius, lo + min_y * height_scale, z - radius),
+                Vec3::new(x + width + radius, hi + max_y * height_scale, z + width + radius),
             ))
         })
         .collect()
@@ -1123,7 +1131,7 @@ impl Gpu {
         format: wgpu::TextureFormat,
         pack: Arc<Pack>,
     ) -> Result<Self> {
-        Self::new_with_exclusion(device, queue, scene, depth, format, pack, None, Faces::Any)
+        Self::new_with_exclusion(device, queue, scene, depth, format, pack, None, None, Faces::Any)
     }
     pub fn new_planet(
         device: &wgpu::Device,
@@ -1147,6 +1155,7 @@ impl Gpu {
             format,
             frame.pack.clone(),
             frame.exclusion.as_deref(),
+            frame.block_styles.as_deref(),
             faces,
         )
     }
@@ -1159,6 +1168,7 @@ impl Gpu {
         format: wgpu::TextureFormat,
         pack: Arc<Pack>,
         exclusion: Option<&crate::planet::groundcover::Baked>,
+        block_styles: Option<&[crate::planet::grass::BlockStyle]>,
         faces: Faces,
     ) -> Result<Self> {
         use wgpu::util::DeviceExt;
@@ -1274,6 +1284,17 @@ impl Gpu {
         if let Some(exclusion) = exclusion {
             params.exclusion = [mask_data.len() as u32, exclusion.patches, 0, 0];
             mask_data.extend(exclusion.data.iter().copied());
+        }
+        if let Some(styles) = block_styles {
+            ensure!(
+                exclusion.is_none()
+                    && params.grid[3] & 2 != 0
+                    && styles.len() == (pack.tiles[0] * pack.tiles[1]) as usize,
+                "Grass biome styles require one entry per planar planting block"
+            );
+            params.grid[3] |= 4;
+            params.shape[1][3] = styles.iter().map(|style| style[0]).fold(1., f32::max);
+            mask_data.extend_from_slice(bytemuck::cast_slice(styles));
         }
         ensure!(
             mask_data.len() as u64 * 4
@@ -1409,7 +1430,7 @@ impl Gpu {
         };
         let bind = make_bind(&blocks);
         let shadow_bind = make_bind(&shadow_blocks);
-        let bounds = field_bounds(&pack);
+        let bounds = field_bounds(&pack, block_styles);
         let population = pack
             .continuous
             .as_ref()
@@ -1465,6 +1486,10 @@ impl Gpu {
             mask_buffer: occupancy,
         })
     }
+    pub fn has_block_styles(&self) -> bool {
+        self.params.grid[3] & 4 != 0
+    }
+
     pub fn update_planet(
         &mut self,
         queue: &wgpu::Queue,
@@ -1511,7 +1536,19 @@ impl Gpu {
                 .and_then(|c| c.plant_mask.as_ref())
                 .ok_or_else(|| anyhow::anyhow!("Grass mask missing"))?;
             queue.write_buffer(&self.mask_buffer, 0, bytemuck::cast_slice(mask));
-            self.bounds = field_bounds(&frame.pack);
+            if let Some(styles) = frame.block_styles.as_deref() {
+                ensure!(
+                    styles.len() == (frame.pack.tiles[0] * frame.pack.tiles[1]) as usize,
+                    "Grass biome styles changed grid size"
+                );
+                queue.write_buffer(
+                    &self.mask_buffer,
+                    std::mem::size_of_val(mask.as_slice()) as u64,
+                    bytemuck::cast_slice(styles),
+                );
+                self.params.shape[1][3] = styles.iter().map(|style| style[0]).fold(1., f32::max);
+            }
+            self.bounds = field_bounds(&frame.pack, frame.block_styles.as_deref());
             self.stats.population = mask.iter().map(|m| m.count_ones() as usize).sum();
             self.pack = frame.pack.clone();
             self.params.metric[0] = self.pack.origin[0];
@@ -1541,7 +1578,7 @@ impl Gpu {
                 frame.config.fade()[0],
                 frame.config.fade()[1],
                 frame.config.stalk_fraction(),
-                0.,
+                self.params.shape[1][3],
             ],
         ];
         self.params.gradient = frame
@@ -1595,7 +1632,8 @@ impl Gpu {
             .flatten()
             .map(|m| m * transform);
         let player = transform.inverse().transform_point3(Vec3::ZERO);
-        let tallest = self.params.shape[0].into_iter().fold(0., f32::max);
+        let tallest = self.params.shape[0].into_iter().fold(0., f32::max)
+            * self.params.shape[1][3].max(1.);
         let wind_margin = if self.params.wind[2] > 0 || self.stats.hydraulic_bend {
             tallest * self.params.clumps[0][2].max(1.)
         } else {

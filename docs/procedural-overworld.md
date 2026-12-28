@@ -51,8 +51,11 @@ An optional `appearance.terrain_variation` Surface draft in the range −1 to 1
 controls the blend between each biome's two ground colors. A biome's `surface`
 can add exposed colors on steeper faces and set roughness. Slopes at tile edges
 use the same neighboring heights on both sides. `appearance.terrain_detail`
-adds a standard Ignis detail layer in padded atlas UV coordinates, and
-`appearance.water_material` sets the visual material of shallow water surfaces.
+adds a standard Ignis detail layer in padded atlas UV coordinates.
+`appearance.water_material` sets the default material for shallow water.
+A biome with `water_level_meters` can set `water_appearance` to supply its own
+linear RGB `color` and Ignis `material`. Water is emitted where a biome
+dominates and the terrain falls below its water level.
 
 ## Vegetation
 
@@ -83,4 +86,9 @@ response. Its six generated blade levels use the same renderer as planetary
 grass. The planar adapter samples the resident terrain triangles, excludes
 submerged locations and keeps blade addresses stable as the physics origin
 moves. The profile's spherical center has no effect on planar placement.
-`inspect_overworld` reports the grass residency window and planted sites.
+An optional `grass.biome_styles` map adjusts the shared blades by biome. Each
+entry sets `height_scale`, `width_scale`, `seedhead_scale` and a linear RGB
+`tint` multiplier. Biomes without an entry use the shared recipe as authored.
+Ignis blends the adjustments per planting block using the local biome weights.
+`inspect_overworld` reports the residency window, planted sites and the grass
+style at the center of that window.
