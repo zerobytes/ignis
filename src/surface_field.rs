@@ -1596,7 +1596,11 @@ impl Gpu {
             .map(|m| m * transform);
         let player = transform.inverse().transform_point3(Vec3::ZERO);
         let tallest = self.params.shape[0].into_iter().fold(0., f32::max);
-        let wind_margin = if self.params.wind[2] > 0 || self.stats.hydraulic_bend { tallest * 0.5 } else { 0. };
+        let wind_margin = if self.params.wind[2] > 0 || self.stats.hydraulic_bend {
+            tallest * self.params.clumps[0][2].max(1.)
+        } else {
+            0.
+        };
         let contact_margin = tallest * self.params.clumps[0][2].max(1.) * 1.12;
         let bounds = if self.stats.buried_by_snow { &[][..] } else { self.bounds.as_slice() };
         for (i, b) in bounds.iter().enumerate() {

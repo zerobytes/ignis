@@ -129,6 +129,12 @@ fn field_organ_height(h2:u32,stalk:bool,tuft_id:u32)->f32 {
 fn field_buried(depth:f32,h:f32,stalk:bool)->bool {
     return depth>=h*select(field.peak.x,field.peak.y,stalk)+0.0001;
 }
+// Quaternion rotation with tangent of the half-angle encoded in axis.
+// One rotation per rooted organ, including every branch of a seed head.
+fn field_rotate(v:vec3<f32>,axis:vec3<f32>,scale:f32)->vec3<f32>{
+    let t=cross(axis,v);
+    return v+scale*(t+cross(axis,t));
+}
 fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
     let level=field.levels[block.w];let side=field.grid.z;let count=side/level.z;
     let plant=vertex/level.y;let lx=plant%count*level.z;let lz=plant/count*level.z;
@@ -191,6 +197,7 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
         if field.domain.y>0u {
             let stalk=u32(aux.root.w)==field.domain.z;
             let organ_height=field_organ_height(h2,stalk,tuft_id);
+            free_height=organ_height;
             if field.snow.metric.x>0. {
                 burial=field_snow_depth(world_base);
                 free_height=max(organ_height-burial,0.);
@@ -228,22 +235,21 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
         let touch=globals.contact[1].x>0.0 && field.domain.y>0u && all(abs(world_base)<vec3<f32>(2.5));
         // The static tuft shape crosses the snow at its undisturbed position.
         // Only the length above this support contributes to wind or contact.
-        let h=max(position.y-base.y-burial,0.0);
+        let exposed=max(position.y-base.y-burial,0.0);
+        // Wind, flutter and immersion must agree across all floral vertices.
+        let h=select(exposed,free_height,field.domain.y>0u);
         let hydraulic=field.domain.y>0u && field.peak.z>0. && globals.runoff_levels[0].w>0.;
-        if (field.wind.z>0u || touch || hydraulic) && !hidden && !excluded && (burial==0. || h>0.) {
+        if (field.wind.z>0u || touch || hydraulic) && !hidden && !excluded && (burial==0. || exposed>0.) {
             var bend=vec2<f32>(0.0);
             var current=vec2<f32>(0.);
             var air=1.;
-            var submerged=0.;
+
             if hydraulic && h>0. {
                 let root=vec4<f32>(world_base,1.);
                 let coord=vec2<f32>(dot(root,globals.film_x),dot(root,globals.film_z))+globals.film_origin.xy;
                 let water=blade_water(coord);
                 if water.z>0.001 {
-                    // Integrate curvature from the snow line to this vertex.
-                    // A submerged segment carries its slope into the free tip.
-                    submerged=min(1.,water.z/h);
-                    air=1.-submerged;
+                    air=1.-min(1.,water.z/h);
                     let impulse=water.xy-1.6*local_slope(coord);
                     let flow=globals.film_x.xyz*impulse.x+globals.film_z.xyz*impulse.y;
                     let v=vec2<f32>(dot(field.transform[0].xyz,flow),dot(field.transform[2].xyz,flow));
@@ -290,16 +296,14 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
                 }
                 bend=mix(bend,direction*amplitude,pressed);
             }
-            // Keep the same stiffness scale as snow rises. Both h²/H and
-            // its slope 2h/H vanish where the blade emerges.
             let ratio=h/max(field.shape[0].y,0.05);
             let compliance=mix(ratio,min(ratio,0.94),pressed);
-            position+=vec3<f32>(bend.x*h*compliance,-0.5*dot(bend,bend)*h*compliance*compliance,bend.y*h*compliance);
-            // Slope uses the first power of exposed length. Preserve the
-            // existing body-contact correction on top of the fluid response.
-            let slope=bend+(wind_bend-current)*(air*submerged*(1.-pressed));
-            normal.y-=dot(normal.xz,slope)*2.0*compliance;
-            normal=normalize(normal);
+            let lean=bend*compliance;
+            let axis=0.5*vec3<f32>(lean.y,0.,-lean.x);
+            let scale=2./(1.+dot(axis,axis));
+            let pivot=base+vec3<f32>(0.,burial,0.);
+            position=pivot+field_rotate(position-pivot,axis,scale);
+            normal=field_rotate(normal,axis,scale);
         }
         let height=clamp((v.p.y-aux.root.y)/field.profile[1].w,0.0,1.0);
         color=field.color.xyz*aux.center.w*(0.94+f32(seed&255u)/255.0*0.12)*mix(0.68,1.06,sqrt(height));

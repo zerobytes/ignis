@@ -98,11 +98,17 @@ Inner cells are averaged into the next layer for filtering at grid seams.
 The capture field `planet_grass.hydraulic_bend` indicates that a water
 field is available. Individual roots can still be dry.
 
-For a vertex at height h above the snow support, the wind contribution
-scales with the square of the fraction of h above water. This follows
-from integrating the blade's existing quadratic bend over the exposed
-length. The submerged length contributes the complementary displacement
-and carries its slope into the tip. Full immersion suppresses gusts,
+Planet grass uses one rotation per rooted blade or flowering stalk. The
+stem and the entire panicle share a planting identity. Their wind, gust
+flutter and hydraulic load use the same exposed organ height throughout.
+The rotation uses the horizontal lean as twice the tangent of its half
+angle. It rotates normals and positions together around the root or snow
+support, preserving pairwise distances on the exposed geometry before
+the final contact projection. This approximates bending as a pivot with
+the authored curvature preserved. Buried vertices remain fixed.
+
+Wind contribution scales with the square of the above-water fraction
+of the exposed organ. Current supplies the remaining weight. Full immersion suppresses gusts,
 flutter and their highlight. Standing water alone adds no movement.
 The current is projected into the grass frame and combined with the
 downhill slope of local contact waves as a visual impulse. Water bend
