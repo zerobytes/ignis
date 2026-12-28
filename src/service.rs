@@ -1978,7 +1978,7 @@ impl Service {
                     let settings = self.read(path)?;
                     let cache = self.resolve("artifacts/overworld-vegetation/templates").ok()
                         .filter(|path| std::fs::create_dir_all(path).is_ok());
-                    crate::overworld::vegetation::Prepared::load(settings, &config, cache.as_deref(), |path| self.read(path))
+                    crate::overworld::vegetation::Prepared::load(settings, &config, cache.as_deref(), |path| self.read(path), |path| self.read(path))
                 }).transpose()?;
                 let mut candidate = Engine::new_overworld_prepared(config, vegetation)?;
                 candidate.revision = self.engine.revision.checked_add(1)

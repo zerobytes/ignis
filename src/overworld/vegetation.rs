@@ -26,6 +26,7 @@ pub(crate) struct Config {
     impostor_pixels: usize,
     profiles: Vec<Template>,
     layers: Vec<Layer>,
+    grass: Option<grass::Settings>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -104,6 +105,7 @@ pub(crate) struct Prepared {
     biomes: Vec<String>,
     cached_templates: usize,
     pub lods: Arc<crate::mesh_lods::Document>,
+    grass: Option<grass::Prepared>,
 }
 
 const CACHE_LIMIT: u64 = 96 * 1024 * 1024;
@@ -153,12 +155,14 @@ impl Prepared {
         world: &super::Config,
         cache: Option<&Path>,
         read: impl Fn(&str) -> Result<Profile>,
+        read_botany: impl Fn(&str) -> Result<crate::botany::Recipe>,
     ) -> Result<Arc<Self>> {
         if config.version != 1
             || config.profiles.is_empty()
             || config.profiles.len() > 32
             || config.layers.is_empty()
             || config.layers.len() > 4
+            || world.biomes.len() > MAX_BIOMES
             || !config.wind.bodies.is_empty()
             || !matches!(config.impostor_pixels, 128 | 256)
         {
@@ -166,6 +170,10 @@ impl Prepared {
                 "Invalid overworld vegetation version, count or wind bodies",
             ));
         }
+        let grass = config
+            .grass
+            .map(|settings| grass::Prepared::load(settings, &world.biomes, read_botany))
+            .transpose()?;
         let profiles: Vec<_> = config
             .profiles
             .iter()
@@ -365,6 +373,7 @@ impl Prepared {
             biomes: world.biomes.iter().map(|biome| biome.id.clone()).collect(),
             cached_templates,
             lods: Arc::new(lods),
+            grass,
         }))
     }
 }
@@ -390,6 +399,7 @@ pub(super) struct State {
     pub prepared: Arc<Prepared>,
     terrain_center: Option<TileKey>,
     layers: Vec<Resident>,
+    grass: grass::State,
 }
 
 fn cell(point: Position, size: u16) -> Key {
@@ -422,6 +432,7 @@ impl State {
                 .collect(),
             terrain_center: None,
             prepared,
+            grass: grass::State::default(),
         }
     }
 
@@ -432,6 +443,9 @@ impl State {
         center: TileKey,
         position: Position,
     ) -> Result<bool> {
+        if let Some(prepared) = &self.prepared.grass {
+            self.grass.refresh(prepared, source, terrain, position)?;
+        }
         let mut changed = self.terrain_center != Some(center);
         for (index, (resident, layer)) in self
             .layers
@@ -518,7 +532,12 @@ impl State {
             })).collect::<Vec<_>>(),
             "projected_packages":self.prepared.lods.botanical.len(),
             "cached_templates":self.prepared.cached_templates,
+            "grass":self.prepared.grass.as_ref().map(|_| self.grass.inspect()),
         })
+    }
+
+    pub fn grass_frame(&self, center: TileKey) -> Option<crate::planet::grass::Frame> {
+        self.grass.frame(self.prepared.grass.as_ref()?, center)
     }
 }
 

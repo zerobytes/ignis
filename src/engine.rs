@@ -2313,6 +2313,9 @@ impl Engine {
         if lighting.settings.colors.is_some() || lighting.cloud_cover * lighting.cloud_opacity > 0. {
             frame.meshes.weather_sky = Some(lighting.effective.sky);
         }
+        if let Some(world) = &self.simulation.overworld {
+            frame.meshes.planet_grass = world.grass_frame();
+        }
         if let Some(world) = &self.simulation.planet {
             frame.meshes.channel_materials.clone_from(&world.channel_materials);
             self.simulation.current_obstacles(&mut frame.meshes.current_obstacles);

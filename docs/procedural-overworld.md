@@ -56,3 +56,11 @@ The renderer shares template geometry. Projected detail selection and wind use
 the existing botanical paths. The planting layers are presentation instances
 with independent residency budgets. The overworld terrain and rock colliders
 continue to be owned by the surface runtime.
+
+An ecology can also include a `grass` field with a regional grass `profile`,
+native foliage and optional plume recipes, biome occupancy weights and a wind
+response. Its six generated blade levels use the same renderer as planetary
+grass. The planar adapter samples the resident terrain triangles, excludes
+submerged locations and keeps blade addresses stable as the physics origin
+moves. The profile's spherical center has no effect on planar placement.
+`inspect_overworld` reports the grass residency window and planted sites.

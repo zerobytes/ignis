@@ -13,7 +13,7 @@ fn possibly_visible(block:vec4<u32>,plant:u32,organ:u32)->bool {
     let side=field.grid.z;
     let lx=plant%side;let lz=plant/side;
     var root_id=block.x*side*side+plant;
-    let cell=vec2<i32>(round(field.metric.xy/field.metric.z))+vec2<i32>(i32(block.y*side+lx),i32(block.z*side+lz));
+    let cell=field_cell(vec2<u32>(block.y*side+lx,block.z*side+lz));
     if field.domain.y>0u {root_id=field_hash(bitcast<u32>(cell.x)^(bitcast<u32>(cell.y)*0x9e3779b9u)^field.domain.x);}
     let seed=field_hash(root_id^(organ*0x9e3779b9u));let h2=field_hash(seed^0x85ebca6bu);
     let uv=vec2<f32>(f32(seed&65535u),f32(seed>>16u))/65536.0;

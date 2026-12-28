@@ -2106,7 +2106,7 @@ impl Renderer {
                 forward,
             )
         };
-        let grass = scene.meshes.planet_grass.as_ref();
+        let grass = scene.meshes.planet_grass.as_ref().filter(|g| g.planar_origin.is_none());
         // Local ground cover shares one wind sample per view. The sky only uses xyz.
         let mut breeze = Vec3::ZERO;
         if (!scene.earthwork.is_empty() || !scene.meshes.perennial.is_empty()) && let Some(source) = &scene.meshes.wind {

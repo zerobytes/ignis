@@ -1523,10 +1523,13 @@ impl Gpu {
         self.params.transform = frame.transform.to_cols_array_2d();
         self.params.domain = [
             frame.config.seed,
-            1,
+            if frame.planar_origin.is_some() { 2 } else { 1 },
             crate::planet::grass::STEM_ID as u32,
             u32::from(frame.casts_shadows),
         ];
+        let [x, z] = frame.planar_origin.unwrap_or_default();
+        self.params.exclusion[2] = x;
+        self.params.exclusion[3] = z;
         self.params.shape = [
             [
                 frame.config.blade_height_meters[0],

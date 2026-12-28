@@ -11,6 +11,10 @@ struct BladeVertex {root:vec4<f32>,center:vec4<f32>};
 @group(1) @binding(4) var<storage,read> planting_mask:array<u32>;
 @group(1) @binding(5) var<storage,read> field_commands:array<vec4<u32>>;
 fn field_hash(value:u32)->u32{var x=value;x^=x>>16u;x*=0x7feb352du;x^=x>>15u;x*=0x846ca68bu;return x^(x>>16u);}
+fn field_cell(offset:vec2<u32>)->vec2<i32>{
+    if field.domain.y==2u {return bitcast<vec2<i32>>(field.exclusion.zw+offset);}
+    return vec2<i32>(round(field.metric.xy/field.metric.z))+vec2<i32>(offset);
+}
 fn terrain_at(p:vec2<u32>)->f32{
     let side=field.grid.z;
     return field_heights[((p.y/side)*field.grid.x+p.x/side)*side*side+(p.y%side)*side+p.x%side];
@@ -147,7 +151,7 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
         let aux=blade_vertices[level.x+vertex%level.y];
         var root_id=source;
         if field.domain.y>0u {
-            let cell=vec2<i32>(round(field.metric.xy/field.metric.z))+vec2<i32>(i32(block.y*side+lx),i32(block.z*side+lz));
+            let cell=field_cell(vec2<u32>(block.y*side+lx,block.z*side+lz));
             root_id=field_hash(bitcast<u32>(cell.x)^(bitcast<u32>(cell.y)*0x9e3779b9u)^field.domain.x);
         }
         let seed=field_hash(root_id^(u32(aux.root.w)*0x9e3779b9u));
@@ -167,7 +171,7 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
             excluded=(planting_mask[k/32u]&(1u<<(k%32u)))==0u;
         }
         if field.exclusion.y>0u {
-            let cell=vec2<i32>(round(field.metric.xy/field.metric.z))+vec2<i32>(i32(block.y*side+lx),i32(block.z*side+lz));
+            let cell=field_cell(vec2<u32>(block.y*side+lx,block.z*side+lz));
             excluded=excluded || excluded_organ(cell,u32(aux.root.w));
         }
         var world_base=base;

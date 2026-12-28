@@ -348,7 +348,7 @@ impl Config {
 /// Continuous templates retain one identity per foliage organ and share
 /// the last slot for the stem/plume assembly, even in prepared field packs.
 pub(crate) type Contact = [[f32; 4]; LEAVES + 1];
-pub(super) fn contact_response(sources: &[Source]) -> Result<Contact> {
+pub(crate) fn contact_response(sources: &[Source]) -> Result<Contact> {
     let mut response = [[0.; 4]; LEAVES + 1];
     let mut first = 0;
     let mut stalk_count = 0;
@@ -395,6 +395,7 @@ pub(crate) struct Frame {
     pub config: Config,
     pub exclusion: Option<Arc<super::groundcover::Baked>>,
     pub pack: Arc<Pack>,
+    pub planar_origin: Option<[u32; 2]>,
     pub source_hash: [u8; 32],
     pub transform: Mat4,
     pub radius: f32,
@@ -432,6 +433,7 @@ impl State {
                 }),
             exclusion: self.exclusion.clone(),
             pack: self.pack.clone(),
+            planar_origin: None,
             transform: Mat4::from_rotation_translation(q, self.anchor.origin_in(current).as_vec3()),
             radius: self.anchor.radius as f32,
             terrain_materials: materials as u32,
@@ -806,6 +808,16 @@ pub(crate) fn pack(
     mask: Vec<u32>,
     templates: &Templates,
 ) -> Arc<Pack> {
+    pack_at(config, origin_cells.map(|v| v as f32 * config.spacing()), heights, mask, templates)
+}
+
+pub(crate) fn pack_at(
+    config: Config,
+    origin: [f32; 2],
+    heights: Vec<f32>,
+    mask: Vec<u32>,
+    templates: &Templates,
+) -> Arc<Pack> {
     let side = config.half_cells() * 2;
     let levels = std::array::from_fn(|i| Level {
         vertices: templates.levels[i].vertices.clone(),
@@ -813,7 +825,7 @@ pub(crate) fn pack(
     });
     let metadata = templates.metadata.clone();
     Arc::new(Pack {
-        origin: origin_cells.map(|v| v as f32 * config.spacing()),
+        origin,
         spacing: config.spacing(),
         tiles: [side / 16; 2],
         heights,

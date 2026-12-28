@@ -14,6 +14,7 @@ const TEXTURE: u16 = 128;
 const MAX_BIOMES: usize = 8;
 type TileKey = [i64; 2];
 
+mod grass;
 pub(crate) mod vegetation;
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
@@ -699,6 +700,10 @@ impl World {
 
     pub fn vegetation_info(&self) -> Option<serde_json::Value> {
         self.vegetation.as_ref().map(vegetation::State::inspect)
+    }
+
+    pub fn grass_frame(&self) -> Option<crate::planet::grass::Frame> {
+        self.vegetation.as_ref()?.grass_frame(self.center)
     }
 
     pub fn keys(&self) -> impl Iterator<Item = [i64; 2]> + '_ {
