@@ -239,7 +239,7 @@ impl Wakes {
             (p.current + Vec3::new(change.x, 0., change.y) * scale).to_array(),
         );
         let grad = (slope * scale).clamp_length_max(1.45);
-        vertex.rest_position = [grad.x, agitation.min(1.), grad.y];
+        vertex.rest_position = [grad.x, agitation.min(1.).max(p.mixing), grad.y];
         let air = p.aeration + (1. - p.aeration) * (bubbles * scale).min(1.);
         let foam = p.aeration + (1. - p.aeration) * (caps * scale).min(1.);
         vertex.material_projection_weights = optics.weights(p.depth + dy, air, foam);
@@ -271,6 +271,7 @@ impl Wakes {
                         depth: (a.depth + b.depth) * 0.5,
                         current: (a.current + b.current) * 0.5,
                         aeration: (a.aeration + b.aeration) * 0.5,
+                        mixing: (a.mixing + b.mixing) * 0.5,
                     };
                     Corner { point, vertex: self.vertex(point, optics) }
                 };

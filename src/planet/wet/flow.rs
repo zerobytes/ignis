@@ -446,7 +446,7 @@ impl Flow {
             let mut p = DVec3::from(v.position.map(f64::from));
             p.y -= anchor.pose.altitude_meters;
             v.position = (q * p + offset).as_vec3().to_array();
-            v.rest_position = v.position;
+            // Motion stays in the hydraulic chart used by the water shader.
             v.normal = (q * DVec3::from(v.normal.map(f64::from)))
                 .as_vec3()
                 .to_array();

@@ -6,6 +6,7 @@ use super::{
 };
 mod channel;
 mod geology;
+mod inflow;
 pub use channel::ChannelForm;
 pub use geology::{Bed, Geology, Lithology};
 use channel::{Channels, Section};
@@ -490,6 +491,7 @@ pub(super) fn generate(
             };
         }
     }
+    let mut inlets = Vec::new();
     // Carve a continuous cross-section around each reach, taking the deepest
     // cut at junctions instead of summing overlapping incisions.
     for &i in &d.order {
@@ -531,6 +533,18 @@ pub(super) fn generate(
             .map_or(base, |v2| (base * base + v2).sqrt())
             .min(5.);
         peak_speed = peak_speed.max(speed);
+        if destination[p] == p && speed > 0. && q > 0. {
+            // Average the approach over the last bend, rather than aiming
+            // an entire plume along the final raster edge.
+            let approach = centre(p) - centre(upstream[i]);
+            inlets.push(inflow::Inlet {
+                cell: p,
+                axis: (ab + 0.5 * approach).normalize_or(ab.normalize()),
+                radius: sections.get(i).map_or(r, |section| section.radius),
+                speed,
+                discharge: q,
+            });
+        }
         if let Some(field) = channels.as_mut() {
             let prev = upstream[i];
             let next = d.parent[p];
@@ -644,6 +658,7 @@ pub(super) fn generate(
         field.bake(h, &mut water);
         length = field.length;
     }
+    inflow::spread(&mut water, &basin_cell, w, step, s.current_decay_m, &inlets)?;
     let volume = water.iter().map(|v| v.depth_m).sum::<f64>() * step * step;
     let mut report = json!({
         "spring_count":spring_count,"springs":springs,"confluences":confluences,

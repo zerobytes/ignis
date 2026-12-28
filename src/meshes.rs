@@ -1687,6 +1687,7 @@ pub struct Frame {
     pub(crate) snow_tracks: Vec<Arc<Vec<[u16; 4]>>>,
     pub(crate) contact_waves: Option<Arc<Vec<[u16; 4]>>>,
     pub(crate) water_film: Option<Arc<crate::planet::wet::Gpu>>,
+    pub(crate) water_seconds: f32,
     pub(crate) channel_materials: Option<Arc<crate::render::channel::Images>>,
     pub(crate) current_obstacles: Vec<crate::planet::hydrography::Obstacle>,
     pub(crate) perennial: Vec<crate::planet::hydrography::Draw>,
@@ -2201,6 +2202,7 @@ impl Frame {
         self.snow_tracks.clear();
         self.contact_waves = None;
         self.water_film = None;
+        self.water_seconds = (tick % 36000) as f32 / 60.;
         self.perennial.clear();
         self.current_obstacles.clear();
         self.channel_materials = None;

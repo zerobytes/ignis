@@ -137,6 +137,7 @@ const CORNERS: [IVec2; 4] = [IVec2::ZERO, IVec2::X, IVec2::ONE, IVec2::Y];
 struct Surface {
     height: f32,
     normal: Vec3,
+    motion: Vec3,
     depth: f32,
     coverage: f32,
 }
@@ -146,6 +147,7 @@ impl Surface {
         Self {
             height: self.height * (1. - t) + other.height * t,
             normal: self.normal.lerp(other.normal, t),
+            motion: self.motion.lerp(other.motion, t),
             depth: self.depth * (1. - t) + other.depth * t,
             coverage: self.coverage * (1. - t) + other.coverage * t,
         }
@@ -180,11 +182,13 @@ pub(crate) fn draw(views: &mut [View], centre: Vec2, out: &mut Vec<Vertex>) {
             for x in 0..=SIDE {
                 let p = view.start + IVec2::new(x as i32, z as i32);
                 let weight = detail(p.as_vec2() - centre / view.cell);
-                let (y, normal, depth, split) =
-                    super::super::surface_corner([x, z], [SIDE, SIDE], view.cell, threshold, at);
+                let (y, normal, depth, split, motion) = super::super::surface_corner(
+                    [x, z], [SIDE, SIDE], view.cell, threshold, at, |i| view.at(i).velocity,
+                );
                 let surface = Surface {
                     height: y,
                     normal,
+                    motion,
                     depth,
                     coverage: ((depth - threshold) / threshold).clamp(0., 1.),
                 };
@@ -238,6 +242,7 @@ pub(crate) fn draw(views: &mut [View], centre: Vec2, out: &mut Vec<Vertex>) {
                     own.height = head;
                     own.depth = 0.;
                     own.normal = Vec3::Y;
+                    own.motion = Vec3::ZERO;
                     own.coverage = 0.;
                 }
                 let Some(coarse) = parent.map(|v| v[k]) else {
@@ -264,6 +269,7 @@ pub(crate) fn draw(views: &mut [View], centre: Vec2, out: &mut Vec<Vertex>) {
                 let s = quad[k];
                 let mut v =
                     super::super::super::vertex([q.x, s.height, q.y], s.normal.to_array(), [1.; 3]);
+                v.rest_position = s.motion.to_array();
                 v.material_projection_weights = [s.coverage, s.depth, 1.];
                 out.push(v);
             }

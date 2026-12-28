@@ -262,6 +262,31 @@ combined flow on the physics clock, without transferring extra water volume.
 The shader advects small ripples in the local direction with two overlapping
 phases to avoid stretching at bends.
 
+### Current entering a basin
+
+Each active channel ending in a lake supplies its terminal speed, direction,
+half-width and discharge. A steady surface current spreads through wet face
+neighbours of that basin. Its half-width grows by 0.25 m per metre downstream.
+Squared speed decays exponentially over `current_decay_m` (two initial radii
+when omitted) and in proportion to the initial width divided by the local
+width. The current tapers to zero across the sides and before the shorter of
+six decay lengths and twelve radii. Overlapping currents mix as vectors
+weighted by local flow contributions. The bake allows 32 million cell visits
+across all inlets.
+
+Lake samples can therefore report nonzero `velocity_m_s` with zero
+`discharge_m3_s`. The inlet does not add a second source of water, change the
+spill elevation or pass its excess energy through to the lake outlet. The
+current is a depth-averaged approximation, without vertical stratification
+or return circulation.
+
+Surface rolls travel with that current. Their height is limited by the wet
+column. Fast, shallow entries can also entrain air. Local rainfall contributes
+the drift of the excess layer. Earthwork sites use the velocity difference
+between adjacent wet columns to drive the same rolls, including for liquid
+mixtures that share a velocity field. The visual displacement does not change
+the hydraulic inventory or the sampled water level.
+
 ## Bank geometry
 
 The planetary `region.bank_detail` setting accepts integers 0–4. Zero or
@@ -317,7 +342,7 @@ In play, `inspect_planet_runtime` includes the regional summary, the player's
 The window title and `chart_xyz_m` use chart X and Z in metres and the
 player centre's radial altitude for Y. These values survive local origin
 changes. The label describes the perennial column below the actor. **Rio**
-has positive discharge, **Lago** has standing water and **Solo** has no
+has positive discharge, **Lago** has water with zero channel discharge and **Solo** has no
 perennial surface. Rain can still produce a puddle on **Solo**.
 Before upload the renderer checks groups of water triangles against the
 current camera frustum, including any local rain rise. Rust callers can

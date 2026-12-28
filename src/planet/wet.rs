@@ -732,12 +732,19 @@ impl Patch {
         }
         Some(field)
     }
-    pub(super) fn rain_rise(&self, current: Anchor, point: Vec3) -> f32 {
-        let Some(flow) = self.flow.as_ref() else { return 0. };
+    // Only the excess layer is dynamic. Adding base_velocity here would
+    // count the river or receiving jet twice.
+    pub(super) fn rain_layer(&self, current: Anchor, point: Vec3) -> Option<(f32, Vec3)> {
+        let flow = self.flow.as_ref()?;
         let p = current.point_in(self.anchor, point.as_dvec3()).as_vec3();
-        flow.sample(Vec2::new(p.x, p.z)).map_or(0., |(l, i)| {
-            if l.base_depth[i] > water::WET { l.grid.water.depth[i] } else { 0. }
-        })
+        let (level, i) = flow.sample(Vec2::new(p.x, p.z))?;
+        let depth = level.grid.water.depth[i];
+        if level.base_depth[i] <= water::WET || depth <= 0. {
+            return None;
+        }
+        let v = level.velocity(i).clamp_length_max(5.) * (depth / 0.04).min(1.);
+        let drift = self.anchor.rotation_to(current) * DVec3::new(v.x.into(), 0., v.y.into());
+        Some((depth, drift.as_vec3()))
     }
     pub(super) fn draw_water(
         &self,

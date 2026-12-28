@@ -2277,7 +2277,12 @@ impl Renderer {
                     [a, b * metric, 0., 0.]
                 },
                 channel_metric: scene.meshes.channel_materials.as_ref().map_or([0.;4], |m|m.metric),
-                water_film: scene.meshes.water_film.as_deref().copied().unwrap_or_else(crate::planet::wet::Gpu::zeroed),
+                water_film: scene.meshes.water_film.as_deref().copied().unwrap_or_else(|| {
+                    let mut film = crate::planet::wet::Gpu::zeroed();
+                    // Authored liquid sites can flow even without weather or wind.
+                    film.water[1] = scene.meshes.water_seconds;
+                    film
+                }),
                 weather_sky: scene.meshes.weather_sky.map_or([0.; 4], |[r,g,b]| [r,g,b,1.]),
                 plant_wind: scene.meshes.plant_wind.as_ref().map_or([[0.; 4]; 4], |a| a.head),
                 plant_air: scene.meshes.plant_wind.as_ref().map_or([[0.; 4]; PLANT_AIR_VEC4S], |a| {

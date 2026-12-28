@@ -1570,6 +1570,24 @@ fn pond_swells(p:vec2<f32>,t:f32,foot:f32)->vec3<f32>{
     waves+=pond_band(p,t,foot,wind,44.);
     return waves;
 }
+// Advect short-lived packets of surface relief rather than translating a
+// fixed patch forever. A shared birth seed keeps the two samples continuous
+// at each handoff. The fourth kernel component is the height whose gradient
+// is stored in xy. Use the same field for geometry and specular response.
+fn mixing_roll(p:vec2<f32>,flow:vec2<f32>,amount:f32,depth:f32)->vec3<f32>{
+    if amount<=0.001 || depth<=0.001 {return vec3<f32>(0.);}
+    let clock=globals.film_water.y*1.5;
+    let birth=u32(floor(clock));
+    let f=fract(clock);
+    let shift=flow*(0.55*min(1.,4./max(0.001,length(flow))));
+    let scale=0.84;
+    let a=water_noise((p-shift*f)*scale,5101u+birth%900u);
+    let b=water_noise((p+shift*(1.-f))*scale,5101u+(birth+1u)%900u);
+    let w=smoothstep(0.,1.,f);
+    let packet=mix(a,b,w)*inverseSqrt(1.-2.*w*(1.-w));
+    let lift=min(0.28,depth*0.65)*amount;
+    return lift*vec3<f32>(packet.w,scale*packet.xy);
+}
 @vertex fn vs_water(@location(0) position: vec3<f32>, @location(1) normal:vec3<f32>,
                     @location(2) color:vec3<f32>, @location(3) rest:vec3<f32>,
                     @location(4) material:u32, @location(5) weights:vec3<f32>)->VertexOut{
@@ -1584,7 +1602,11 @@ fn pond_swells(p:vec2<f32>,t:f32,foot:f32)->vec3<f32>{
         if lake>0. {
             lift+=lake*globals.wave_light.z*pond_swells(p,globals.film_water.y,0.).x;
         }
+        let flow=select(rest.xz,vec2<f32>(dot(color,globals.film_x.xyz),dot(color,globals.film_z.xyz)),weights.z>1.5);
+        lift+=mixing_roll(p,flow,rest.y,weights.y).x;
         world+=ambient_up()*lift*smoothstep(0.,0.12,weights.y);
+    } else if weights.z==0. && weights.y>0. {
+        world.y+=mixing_roll(position.xz,rest.xz,rest.y,weights.y).x;
     }
     out.world=world;
     out.clip=globals.view_projection*vec4<f32>(world,1.);
@@ -1597,14 +1619,14 @@ fn pond_swells(p:vec2<f32>,t:f32,foot:f32)->vec3<f32>{
 }
 // Compact radial height kernels at the corners of an equilateral
 // triangle. At its opposite edge the kernel and its derivatives vanish.
-// Return the analytic slope and Laplacian for refraction and bed lighting.
-fn water_kernel(p:vec2<f32>,cell:vec2<i32>,seed:u32)->vec3<f32>{
+// Return slope, Laplacian and height for optics and surface displacement.
+fn water_kernel(p:vec2<f32>,cell:vec2<i32>,seed:u32)->vec4<f32>{
     let r2=dot(p,p);
     let u=max(0.,0.75-r2);
     let h=2.*meadow_corner(vec2<i32>(cell.x&63,cell.y),seed)-1.;
-    return h*u*u*vec3<f32>(-8.*u*p,48.*r2-16.*u);
+    return h*u*u*vec4<f32>(-8.*u*p,48.*r2-16.*u,u*u);
 }
-fn water_noise(q:vec2<f32>,seed:u32)->vec3<f32>{
+fn water_noise(q:vec2<f32>,seed:u32)->vec4<f32>{
     let v=vec2<f32>(q.x-q.y*0.57735027,q.y*1.15470054);
     let cell=vec2<i32>(floor(v));
     let f=fract(v);
@@ -2698,10 +2720,14 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     let lake=select(0.,1.-smoothstep(0.03,0.55,length(stream)),in.material_projection_weights.z>1.5);
     let wake=local_wave(p);
     let t=globals.film_water.y;
-    var slope=wind_waves(p,in.world,foot).xy+wake.yz;
+    let motion=select(in.rest.xz,stream,in.material_projection_weights.z>1.5);
+    let rolls=mixing_roll(p,motion,in.rest.y,column);
+    var slope=wind_waves(p,in.world,foot).xy+wake.yz+rolls.yz*meadow_fade(0.8,foot);
     let power=max(vec2<f32>(0.),in.material_projection_weights.zx-vec2<f32>(2.,1.));
     let entrained=river_air(p,stream,power,foot)*smoothstep(0.005,0.09,depth);
-    var foam=entrained.y;
+    // Surface air gathers on positive rolls, leaving the troughs clear.
+    let crest=smoothstep(0.004,0.048,rolls.x);
+    var foam=max(entrained.y,crest*min(0.65,2.8*power.y)*meadow_fade(0.8,foot));
     let bubbles=wake.w*smoothstep(0.005,0.08,depth);
     if lake>0. {
         // The regional wind field already supplies short capillary ripples.
@@ -2836,6 +2862,14 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
         let p=in.world.xz;
         let ripple=sin(9.*p.y-4.*t+2.5*sin(p.x*3.7+t))*cos(4.*p.x+11.*p.y-2.5*t);
         water.normal=normalize(in.normal+vec3<f32>(0.13,0.,0.17)*ripple);
+    }
+    // A liquid mixture shares the carrier's velocity. Its authored tint
+    // stays in color, independently of the movement on its surface.
+    if in.material_projection_weights.y>0. {
+        let roll=mixing_roll(in.world.xz,in.rest.xz,in.rest.y,in.material_projection_weights.y);
+        let tilt=roll.yz*meadow_fade(0.8,max(length(dx),length(dy)));
+        water.normal=normalize(water.normal-vec3<f32>(tilt.x,0.,tilt.y));
+        water.rest=in.world;
     }
     let shaded=shade_surface(water,front);
     let coverage=clamp(in.material_projection_weights.x,0.,1.);
