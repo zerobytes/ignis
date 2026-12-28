@@ -15,6 +15,7 @@ const MAX_BIOMES: usize = 8;
 type TileKey = [i64; 2];
 
 mod grass;
+pub(crate) mod ground_cover;
 pub(crate) mod vegetation;
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
@@ -44,6 +45,8 @@ pub struct Appearance {
     pub weather_lighting: Option<crate::weather::Lighting>,
     pub terrain_variation: Option<Draft>,
     pub terrain_detail: Option<Arc<crate::materials::Detail>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ground_cover: Option<ground_cover::Settings>,
     pub water_material: Option<Material>,
 }
 
@@ -112,6 +115,7 @@ pub(crate) struct Source {
     detail: Compiled,
     relief: Vec<Compiled>,
     rocks: Vec<RockAsset>,
+    ground_cover: Option<ground_cover::Prepared>,
     config: Arc<Config>,
 }
 
@@ -137,7 +141,10 @@ fn translated(point: Position, offset: [f64; 3]) -> Result<Position> {
 }
 
 impl Source {
-    pub(crate) fn new(config: Arc<Config>) -> Result<Self> {
+    pub(crate) fn new(
+        config: Arc<Config>,
+        ground_cover: Option<ground_cover::Prepared>,
+    ) -> Result<Self> {
         let start: Coordinates = config.start.into();
         if config.version != 1
             || !(1..=2).contains(&config.tile_radius)
@@ -275,6 +282,7 @@ impl Source {
             detail,
             relief,
             rocks,
+            ground_cover,
             config,
         })
     }
@@ -372,11 +380,17 @@ impl Source {
         let origin = datum([coordinates.cell[0], coordinates.cell[2]])?;
         let horizontal = translated(origin, [coordinates.offset[0], 0., coordinates.offset[2]])?;
         let sample = self.sample(horizontal)?;
+        let ground_cover = self
+            .ground_cover
+            .as_ref()
+            .map(|cover| cover.mask(horizontal, sample.weights, 0.))
+            .transpose()?;
         Ok(serde_json::json!({
             "position": point, "height_meters": sample.height, "climate": sample.climate,
             "biomes": self.config.biomes.iter().zip(sample.weights)
                 .map(|(biome, weight)| (&biome.id, weight)).collect::<BTreeMap<_, _>>(),
             "water_level_meters": sample.water, "surface_color": &self.color_roughness(horizontal, sample.weights, 0.)?[..3],
+            "level_ground_cover_weight": ground_cover,
         }))
     }
 }
@@ -589,11 +603,8 @@ impl Tile {
             TriMeshFlags::FIX_INTERNAL_EDGES,
         )
         .map_err(|e| invalid(e.to_string()))?;
-        let slopes = source
-            .config
-            .biomes
-            .iter()
-            .any(|b| b.surface.is_some())
+        let has_surface = source.config.biomes.iter().any(|b| b.surface.is_some());
+        let slopes = (has_surface || source.ground_cover.is_some())
             .then(|| Self::slopes(origin, &vertices, source))
             .transpose()?;
         let mut samples = Vec::with_capacity(crate::materials::recipe::sample_count(TEXTURE));
@@ -608,18 +619,30 @@ impl Tile {
                     .as_deref()
                     .map_or(0., |slopes| Self::slope_at(slopes, offset));
                 let mut color_roughness = source.color_roughness(point, weights, slope)?;
-                if slopes.is_none() {
+                if !has_surface {
                     color_roughness[3] = 0.93;
                 }
-                samples.push(Sample {
+                let mut sample = Sample {
                     color_roughness,
                     ..Default::default()
-                });
+                };
+                if let Some(cover) = &source.ground_cover {
+                    sample.response[1] = cover.mask(point, weights, slope)?;
+                }
+                samples.push(sample);
             }
         }
         let appearance = source.config.appearance.as_ref();
+        let use_ground_cover =
+            source.ground_cover.is_some() && samples.iter().any(|sample| sample.response[1] > 0.);
         let mut ground_material = crate::terrain_workshop::atlas_material(samples, TEXTURE)?;
         ground_material.detail = appearance.and_then(|a| a.terrain_detail.clone());
+        if use_ground_cover {
+            ground_material.planar_overlay = source
+                .ground_cover
+                .as_ref()
+                .map(|cover| cover.material.clone());
+        }
         let ground = mesh(id, vertices, faces, Some(uv), ground_material);
         let geometry = &ground.geometry;
         let mut water_meshes = BTreeMap::<Option<usize>, (Vec<[f32; 3]>, Vec<[u32; 3]>)>::new();
@@ -718,8 +741,12 @@ pub(crate) struct World {
 }
 
 impl World {
-    pub fn new(config: Arc<Config>, vegetation: Option<Arc<vegetation::Prepared>>) -> Result<Self> {
-        let source = Source::new(config.clone())?;
+    pub fn new(
+        config: Arc<Config>,
+        vegetation: Option<Arc<vegetation::Prepared>>,
+        ground_cover: Option<ground_cover::Prepared>,
+    ) -> Result<Self> {
+        let source = Source::new(config.clone(), ground_cover)?;
         let start: Coordinates = config.start.into();
         let center = [start.cell[0], start.cell[2]];
         let mut world = Self {
@@ -907,6 +934,10 @@ impl World {
 
     pub fn vegetation(&self) -> Option<&Arc<vegetation::Prepared>> {
         self.vegetation.as_ref().map(|state| &state.prepared)
+    }
+
+    pub(crate) fn ground_cover(&self) -> Option<&ground_cover::Prepared> {
+        self.source.ground_cover.as_ref()
     }
 
     pub fn vegetation_info(&self) -> Option<serde_json::Value> {

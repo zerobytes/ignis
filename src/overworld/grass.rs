@@ -262,11 +262,14 @@ impl State {
                     / total
             });
         }
-        let habitat = weights
+        let mut habitat = weights
             .iter()
             .zip(prepared.occupancy)
             .map(|(&w, v)| w as f32 * v)
             .sum::<f32>();
+        if let Some(cover) = &source.ground_cover {
+            habitat *= cover.grass_share(point, weights)?;
+        }
         let water = source.water(weights);
         let axis = |root| -> Result<Vec<(i64, f32)>> {
             (0..SIDE)

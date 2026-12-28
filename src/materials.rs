@@ -4,6 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 mod asset_file;
+pub(crate) mod raster;
 pub mod anatomy;
 pub mod dermis;
 pub mod moss;
@@ -46,6 +47,9 @@ pub const SHADOW_SCENE_VERSION: u32 = 122;
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Material {
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub planar_overlay: Option<Arc<recipe::PlanarOverlay>>,
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub rain: Option<wet::Receiver>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -170,6 +174,10 @@ impl FoliageShade {
 impl PartialEq for Material {
     fn eq(&self, other: &Self) -> bool {
         (match (&self.procedural, &other.procedural) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+            _ => false,
+        }) && (match (&self.planar_overlay, &other.planar_overlay) {
             (None, None) => true,
             (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
             _ => false,
@@ -403,7 +411,18 @@ impl Material {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             _ => false,
         };
-        procedural && detail
+        let overlay = match (&self.planar_overlay, &other.planar_overlay) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        procedural && detail && overlay
+    }
+
+    pub(crate) fn programs(&self) -> impl Iterator<Item = &Arc<recipe::Procedural>> {
+        self.procedural
+            .iter()
+            .chain(self.planar_overlay.iter().map(|overlay| &overlay.program))
     }
     pub fn transparent(&self) -> bool {
         self.surface.as_ref().is_some_and(Surface::transparent)

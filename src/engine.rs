@@ -1794,7 +1794,9 @@ impl Engine {
         self.inspection_flight = None;
         self.particle_preview = None;
         self.planet_view = None;
-        let overworld = self.simulation.overworld.as_ref().map(|w| (w.config.clone(), w.vegetation().cloned()));
+        let overworld = self.simulation.overworld.as_ref().map(|w| {
+            (w.config.clone(), w.vegetation().cloned(), w.ground_cover().cloned())
+        });
         let overworld_view = overworld.as_ref().and_then(|_| self.player_view_config());
         let planet = self.simulation.planet.as_ref().map(|w| w.config.clone());
         let contact = self.simulation.planet.as_ref().and_then(|w| w.contact.as_ref().map(|c| c.settings));
@@ -1856,8 +1858,8 @@ impl Engine {
         self.input = Input::default();
         self.input_revision += 1;
         self.playing = false;
-        if let Some((config, vegetation)) = overworld {
-            self.simulation.install_overworld(crate::overworld::World::new(config, vegetation)
+        if let Some((config, vegetation, ground_cover)) = overworld {
+            self.simulation.install_overworld(crate::overworld::World::new(config, vegetation, ground_cover)
                 .expect("validated overworld configuration")).expect("validated overworld spawn");
             if let Some(view) = overworld_view {
                 self.execute(Command::SetPlayerView { view: Some(view) }.into())

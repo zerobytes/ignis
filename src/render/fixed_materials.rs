@@ -79,7 +79,8 @@ impl Gpu {
         let mut seen = std::collections::BTreeSet::new();
         let sources: Vec<_> = materials
             .iter()
-            .filter_map(|m| m.procedural.as_ref()?.fixed.as_ref())
+            .flat_map(Material::programs)
+            .filter_map(|program| program.fixed.as_ref())
             .filter(|f| seen.insert(Arc::as_ptr(&f.samples) as usize))
             .cloned()
             .collect();

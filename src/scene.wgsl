@@ -1898,6 +1898,7 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
     }
     let detailed = !plain_diffuse && !uniform_material && air >= AIR_DETAIL;
     var recipe_color=vec3<f32>(1.0);var recipe_height=0.0;var recipe_shadow=1.0;var recipe_ao=1.0;
+    var overlay_weight=0.0;var overlay_height=0.0;
     var pixel_gradient=vec2<f32>(0.0);var pixel_normals=false;
     let rest_dx=dpdx(in.rest);let rest_dy=dpdy(in.rest);
     if detailed && material.procedural.x>0u {
@@ -1907,7 +1908,37 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
         var du=vec3<f32>(0.0);var dv=vec3<f32>(0.0);
         if abs(determinant)>1e-12 {du=(dx.x*r1+dy.x*r2)/determinant;dv=(dx.y*r1+dy.y*r2)/determinant;}
         var result:ReliefSample;
-        if prepared_anatomy {
+        if (info.w&0x80000000u)!=0u {
+            let at=info.w&0x7fffffffu;
+            let base=recipe_tile_sample(info,uv,max(length(dx),length(dy)));
+            overlay_weight=base.response.y;
+            var sample=base;
+            if overlay_weight>0.0 {
+                let image=vec4<u32>(procedural_data.items[at]);
+                let mapping=procedural_data.items[at+1u];
+                let scale=1.0-2.0*mapping.w;
+                let chart=(uv-vec2<f32>(mapping.w))/scale;
+                let q=chart*mapping.x+vec2<f32>(mapping.y);
+                let fp=max(length(dx),length(dy))*mapping.x/scale;
+                // Mix two orientations in broad, periodic patches. Tile edges
+                // share both the image phase and the orientation weights.
+                let blend=smoothstep(0.36,0.64,periodic_noise(chart,vec2<i32>(31),4471u));
+                var layer=SurfaceSample(vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0));
+                for(var i=0u;i<2u;i++) {
+                    let weight=select(1.0-blend,blend,i==1u);
+                    if weight>0.0 {
+                        let rotated=vec2<f32>(-q.y,q.x)+vec2<f32>(0.32,0.71);
+                        let texel=recipe_tile_sample(image,select(q,rotated,i==1u),fp);
+                        layer.color+=texel.color*weight;
+                        layer.response+=texel.response*weight;
+                        layer.emission+=texel.emission*weight;
+                    }
+                }
+                sample=sample_mix(base,layer,overlay_weight);
+                overlay_height=(layer.response.y-0.5)*mapping.z*overlay_weight;
+            }
+            result=ReliefSample(sample,1.0,uv);
+        } else if prepared_anatomy {
             let sample=prepared_anatomy_sample(info,in,vec2<f32>(0.));result=ReliefSample(sample,1.0,uv);
             if procedural_data.items[info.y+1u].w>0.5 {
                 let depth=procedural_data.items[info.y+1u].x;
@@ -1939,7 +1970,7 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
             let depth=procedural_data.items[info.y+1u].x;
             if gradient {pixel_gradient=vec2<f32>(h.y-h.x,h.z-h.x)*depth;pixel_normals=true;}
         } else {result=recipe_relief(info,uv,max(length(dx),length(dy)),du,dv,geometric_normal,in.world,max(length(px),length(py)));}
-        recipe_color=result.sample.color.xyz;recipe_height=result.sample.response.y*procedural_data.items[info.y+1u].x;
+        recipe_color=result.sample.color.xyz;recipe_height=result.sample.response.y*procedural_data.items[info.y+1u].x+overlay_height;
         let relief=procedural_data.items[info.y+1u];
         if info.w==0u && domain.z<3.5 && relief.w>0.5 && relief.x>0.0 {
             let fp=max(length(dx),length(dy));var h=vec2<f32>(0.0);
@@ -1998,7 +2029,7 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
         if material.detail_control.z > 0.0 {
             if material.detail_control.w <= 0.0 {
                 // Keep the planar path's arithmetic and authored coordinates intact.
-                let detail = surface_detail(detail_q, detail_footprint, in.material);
+                let detail = surface_detail(detail_q, detail_footprint, in.material)*(1.0-overlay_weight);
                 tint *= mix(vec3<f32>(1.0), material.detail_tint.xyz, detail * material.detail_tint.w);
                 height += detail * material.detail_control.x;
             } else {
@@ -2396,7 +2427,7 @@ fn surface_opacity(rest: vec3<f32>, material: SurfaceMaterial) -> f32 {
     // skip a second mineral evaluation in the color pass and all opaque shadows.
     if material.surface.x==0.0 {return opacity;}
     if material.procedural.x>0u {
-        if anatomical_material && material.procedural.w>0u {opacity*=anatomy_sample(material.procedural,rest,rest_dx,rest_dy,anatomy_hits(material.procedural.w,rest)).response.z;}
+        if anatomical_material && material.procedural.w>0u && (material.procedural.w&0x80000000u)==0u {opacity*=anatomy_sample(material.procedural,rest,rest_dx,rest_dy,anatomy_hits(material.procedural.w,rest)).response.z;}
         else {opacity*=recipe_sample(material.procedural,uv,max(length(dx),length(dy))).response.z;}
     }
     if material.coverage.frequency.w > 0.5 {

@@ -57,6 +57,17 @@ A biome with `water_level_meters` can set `water_appearance` to supply its own
 linear RGB `color` and Ignis `material`. Water is emitted where a biome
 dominates and the terrain falls below its water level.
 
+`appearance.ground_cover` lays a tileable material over terrain selected by
+the `biomes` strength map. `diffuse`, `arm` and `displacement` refer to
+matching square PNGs in the project root. The renderer uses linearized color,
+roughness, indirect occlusion and height for shading. `width_meters` is a
+power of two from 1 to 32 so neighboring terrain cells share the image phase.
+`relief_meters` controls the strength of shading relief. `patch_meters` sets the
+size of natural variations in the coverage, which also thins on steep faces.
+An optional `grass_suppression` between 0 and 1 reduces planting under this
+cover. The material shares one mip chain across tiles and blends into their
+existing terrain. Relief is evaluated in shading on the existing mesh.
+
 ## Vegetation
 
 The optional `vegetation` field refers to a root-relative ecology document.
