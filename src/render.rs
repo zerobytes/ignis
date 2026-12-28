@@ -285,12 +285,24 @@ fn scene_bindings(
     })
 }
 
+// Submerged blades bend in both the camera and shadow passes.
+const CONTACT_WAVES_LAYOUT: wgpu::BindGroupLayoutEntry = wgpu::BindGroupLayoutEntry {
+    binding: 21,
+    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+    ty: wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        view_dimension: wgpu::TextureViewDimension::D2,
+        multisampled: false,
+    },
+    count: None,
+};
+
 fn depth_bindings(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     uniform: &wgpu::Buffer,
-    materials: &wgpu::Buffer,
-    procedural: &wgpu::Buffer,
+    materials: (&wgpu::Buffer, &wgpu::Buffer),
+    channel: &channel::Gpu,
     contact: &plant_contact::Volume,
     fixed: &fixed_materials::Gpu,
 ) -> wgpu::BindGroup {
@@ -301,16 +313,20 @@ fn depth_bindings(
         entries: &[
             volume, linear, joints,
             wgpu::BindGroupEntry {
+                binding: CONTACT_WAVES_LAYOUT.binding,
+                resource: wgpu::BindingResource::TextureView(&channel.wave_view),
+            },
+            wgpu::BindGroupEntry {
                 binding: 0,
                 resource: uniform.as_entire_binding(),
             },
             wgpu::BindGroupEntry {
                 binding: 3,
-                resource: materials.as_entire_binding(),
+                resource: materials.0.as_entire_binding(),
             },
             wgpu::BindGroupEntry {
                 binding: 8,
-                resource: procedural.as_entire_binding(),
+                resource: materials.1.as_entire_binding(),
             },
             wgpu::BindGroupEntry {
                 binding: 9,
@@ -926,20 +942,11 @@ impl Renderer {
                 },
                 fixed_texture_layout(20),
                 fixed_texture_layout(22),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 21,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
                 fixed_texture_layout(9),
                 fixed_texture_layout(10),
                 fixed_texture_layout(11),
                 fixed_sampler_layout(),
+                CONTACT_WAVES_LAYOUT,
                 plant_contact::LAYOUT[0], plant_contact::LAYOUT[1], plant_contact::LAYOUT[2],
                 crate::world_ambient::texture_layout(13),
                 crate::world_ambient::texture_layout(14),
@@ -1025,6 +1032,7 @@ impl Renderer {
                 fixed_texture_layout(10),
                 fixed_texture_layout(11),
                 fixed_sampler_layout(),
+                CONTACT_WAVES_LAYOUT,
                 plant_contact::LAYOUT[0], plant_contact::LAYOUT[1], plant_contact::LAYOUT[2],
             ],
         });
@@ -1032,8 +1040,8 @@ impl Renderer {
             &device,
             &depth_layout,
             &uniform,
-            &material_buffer,
-            &procedural_buffer,
+            (&material_buffer, &procedural_buffer),
+            &channel,
             &contact,
             &fixed_materials,
         );
@@ -2010,8 +2018,8 @@ impl Renderer {
                     &self.device,
                     &self.depth_layout,
                     &self.uniform,
-                    &self.material_buffer,
-                    &self.procedural_buffer,
+                    (&self.material_buffer, &self.procedural_buffer),
+                    &self.channel,
                     &self.contact,
                     &self.fixed_materials,
                 );
