@@ -1026,3 +1026,14 @@ motion with smoothstep over the first 85 mm above the inferior edge
 and fade it toward the spine. These are authoring choices in the local
 catalogue recipe. The templates alone supply frame and group scales,
 without mesh-specific paths, masks or atlas geometry.
+
+### Extended rest growth
+
+For an elongated muscle belly, set optional `anatomy.growth.plateau`
+to the fraction of the unprotected span receiving full profile weight
+(0–0.8, default 0). Each ramp retains the fraction `1 - plateau` of
+its former length, so an off-centre peak keeps its relative bias.
+Mobility, local cross-section and radial gain still affect displacement.
+For example, the atlas study uses peak 0.48, plateau 0.49, fullness 0.28
+and radial gain 0.72 for both biceps heads on heavy builds. This shapes
+the rest mesh only. It does not simulate activation or conserve volume.

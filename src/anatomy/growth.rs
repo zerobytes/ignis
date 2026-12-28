@@ -29,6 +29,9 @@ pub struct MuscleGrowth {
     /// Broaden the belly around its peak without moving protected attachments.
     #[serde(default)]
     pub fullness: f32,
+    /// Fraction of the mobile span at full expansion around the peak (0..=0.8).
+    #[serde(default)]
+    pub plateau: f32,
     /// Optional gain for centreline expansion alone (defaults to one).
     pub radial_gain: Option<f32>,
 }
@@ -40,6 +43,7 @@ impl MuscleGrowth {
         let gain = self.radial_gain.unwrap_or(1.);
         if !(1..=131072).contains(&n)
             || !(0.0..=1.).contains(&gain)
+            || !(0.0..=0.8).contains(&self.plateau)
             || !(2..=64).contains(&self.path.len())
             || !(0.5..=2.).contains(&self.scale)
             || !(0.0..=1.).contains(&self.fullness)
@@ -122,6 +126,8 @@ impl MuscleGrowth {
             } else {
                 (1. - a - t) / (1. - a - peak)
             };
+            // Shorten both ramps proportionally, preserving their zero end slopes.
+            let x = (x / (1. - self.plateau)).min(1.);
             let falloff = x * x * (3. - 2. * x);
             let profile = falloff + self.fullness * falloff * (1. - falloff);
             let offset = (direction * gain + projection) * profile;
