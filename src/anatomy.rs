@@ -1,6 +1,8 @@
 //! Original, data-driven anatomy. All construction is in a right-handed
 //! reference frame (+Y up, -Z forward). Only the adapter knows scene assets.
 mod adapter;
+mod growth;
+pub use growth::MuscleGrowth;
 mod trunk;
 pub use trunk::TrunkDepth;
 mod axial;

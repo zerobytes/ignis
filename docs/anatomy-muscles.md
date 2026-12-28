@@ -900,3 +900,36 @@ study. The outer mesh approximates the response with skinning and a subset
 of the sections. The method has no manifold guarantee, skin self-contact,
 tissue dynamics, or finished face topology. Large bends can pinch or stretch
 the surface. These geometric layers do not constitute a force solver.
+
+## Growth of authored rest meshes
+
+For an existing muscle mesh use Rust `anatomy::MuscleGrowth::deform` or
+the MCP extension `anatomy.growth`. This operation takes the project's own
+geometry. It does not select a physique, load a reference atlas, change the
+scene or run the bundle generator described above. Supply one belly per call.
+Retain the rest mesh and controls to regenerate a character without compounding
+deformations.
+
+- `positions` contains 1–131072 rest XYZ triples in local coordinates.
+  `path` contains 2–64 centreline XYZ triples in the same units and frame.
+  The points must advance along the chord from first to last. Use separate
+  paths for branches or bundles that turn back on themselves.
+- `scale` is the peak transverse linear multiplier (0.5–2). One gives rest.
+  `peak` is a fraction of the chord (0.1–0.9) strictly outside the protected
+  ends. `attachment` (0–0.25) is the fixed fraction at **each** end.
+- Optional `mobility` is one number in [0,1] per vertex. Zero pins tendon,
+  bone-facing or other constrained vertices. Missing or empty means free.
+  Supply a smooth mask across the transition.
+- Optional `thickness_axis` is a local XYZ direction for flat muscle sheets.
+  Its transverse projection selects just one growth direction.
+
+Each section uses a linearly interpolated centre. A cubic smoothstep rises
+from either fixed end to the peak. Axial coordinates stay fixed. The result
+contains only `positions`, ordered for reuse with the original triangles
+and weights. Recompute normals and bounds. At fixed path, mask, peak and
+attachment, offsets are linear in scale minus one, so an editor can reuse a
+single displacement field for interactive adjustment.
+
+This is a shape control in the rest pose. It cannot infer attachments, resolve
+collisions, guarantee triangle orientation or predict a target mass. Review
+the paths and contact surfaces before rigging or generating outer layers.
