@@ -82,7 +82,6 @@ struct SurfaceSample {
     height: f64,
     climate: [f64; 2],
     weights: [f64; MAX_BIOMES],
-    color: [f32; 3],
     water: Option<f32>,
 }
 
@@ -197,7 +196,7 @@ impl Source {
         })
     }
 
-    fn sample(&self, point: Position) -> Result<SurfaceSample> {
+    fn weights(&self, point: Position) -> Result<([f64; 2], [f64; MAX_BIOMES])> {
         let climate = [
             self.temperature.sample(point)?,
             self.moisture.sample(point)?,
@@ -218,44 +217,59 @@ impl Source {
         for score in scores {
             *score /= sum;
         }
+        Ok((climate, weights))
+    }
+
+    fn color(&self, point: Position, weights: [f64; MAX_BIOMES]) -> Result<[f32; 3]> {
         let grain = (self.detail.sample(point)? * 0.5 + 0.5) as f32;
         let mut color = [0.; 3];
-        let mut height = 0.;
-        let mut water = None;
-        for ((biome, field), weight) in self.config.biomes.iter().zip(&self.relief).zip(weights) {
-            if weight == 0. {
-                continue;
-            }
-            height += weight * field.sample(point)?;
+        for (biome, weight) in self.config.biomes.iter().zip(weights) {
             for (channel, value) in color.iter_mut().enumerate() {
                 *value += weight as f32
                     * (biome.color[channel] * (1. - grain) + biome.detail_color[channel] * grain);
             }
-            if weight > 0.65 && biome.water_level_meters.is_some() {
-                water = biome.water_level_meters;
+        }
+        Ok(color)
+    }
+
+    fn water(&self, weights: [f64; MAX_BIOMES]) -> Option<f32> {
+        self.config
+            .biomes
+            .iter()
+            .zip(weights)
+            .find_map(|(biome, weight)| {
+                (weight > 0.65)
+                    .then_some(biome.water_level_meters)
+                    .flatten()
+            })
+    }
+
+    fn sample(&self, point: Position) -> Result<SurfaceSample> {
+        let (climate, weights) = self.weights(point)?;
+        let mut height = 0.;
+        for (field, weight) in self.relief.iter().zip(weights) {
+            if weight > 0. {
+                height += weight * field.sample(point)?;
             }
         }
         Ok(SurfaceSample {
             height,
             climate,
             weights,
-            color,
-            water,
+            water: self.water(weights),
         })
     }
 
     pub(crate) fn inspect(&self, point: Position) -> Result<serde_json::Value> {
         let coordinates: Coordinates = point.into();
         let origin = datum([coordinates.cell[0], coordinates.cell[2]])?;
-        let sample = self.sample(translated(
-            origin,
-            [coordinates.offset[0], 0., coordinates.offset[2]],
-        )?)?;
+        let horizontal = translated(origin, [coordinates.offset[0], 0., coordinates.offset[2]])?;
+        let sample = self.sample(horizontal)?;
         Ok(serde_json::json!({
             "position": point, "height_meters": sample.height, "climate": sample.climate,
             "biomes": self.config.biomes.iter().zip(sample.weights)
                 .map(|(biome, weight)| (&biome.id, weight)).collect::<BTreeMap<_, _>>(),
-            "water_level_meters": sample.water, "surface_color": sample.color,
+            "water_level_meters": sample.water, "surface_color": self.color(horizontal, sample.weights)?,
         }))
     }
 }
@@ -428,9 +442,9 @@ impl Tile {
                 let offset = [x, z].map(|s| {
                     ((f64::from(s) - 1.) / f64::from(tex - 3)).clamp(0., 1.) * CELL_METERS
                 });
-                let [r, g, b] = source
-                    .sample(translated(origin, [offset[0], 0., offset[1]])?)?
-                    .color;
+                let point = translated(origin, [offset[0], 0., offset[1]])?;
+                let (_, weights) = source.weights(point)?;
+                let [r, g, b] = source.color(point, weights)?;
                 samples.push(Sample {
                     color_roughness: [r, g, b, 0.93],
                     ..Default::default()
@@ -494,13 +508,13 @@ impl Tile {
                 let random = |salt| crate::procedural_fields::random(id ^ salt);
                 let x = (random(0) * CELL_METERS) as f32;
                 let z = (random(1) * CELL_METERS) as f32;
-                let sample =
-                    source.sample(translated(origin, [f64::from(x), 0., f64::from(z)])?)?;
-                if sample.weights[rock.biome] < 0.46 {
+                let (_, weights) =
+                    source.weights(translated(origin, [f64::from(x), 0., f64::from(z)])?)?;
+                if weights[rock.biome] < 0.46 {
                     continue;
                 }
                 let (height, slope) = surface_height(&ground.geometry, x, z);
-                if slope > 0.95 || sample.water.is_some_and(|level| height < level) {
+                if slope > 0.95 || source.water(weights).is_some_and(|level| height < level) {
                     continue;
                 }
                 let scale = (random(2) * 4.) as usize;
@@ -560,7 +574,7 @@ impl World {
     pub fn move_to(&mut self, center: TileKey) -> Result<Vec<crate::surfaces::Surface>> {
         let radius = i64::from(self.config.tile_radius);
         let mut keys = Vec::new();
-        let mut new = BTreeMap::new();
+        let mut missing = Vec::new();
         for z in -radius..=radius {
             for x in -radius..=radius {
                 let key = [center[0].checked_add(x), center[1].checked_add(z)];
@@ -569,13 +583,18 @@ impl World {
                 };
                 let key = [x, z];
                 if !self.tiles.contains_key(&key) {
-                    new.insert(key, Tile::new(key, &self.source)?);
+                    missing.push(key);
                 }
                 keys.push(key);
             }
         }
+        let prepared = crate::parallel::map(&missing, |&key| {
+            Tile::new(key, &self.source).map(|tile| (key, tile))
+        })
+        .into_iter()
+        .collect::<Result<Vec<_>>>()?;
         self.tiles.retain(|key, _| keys.contains(key));
-        self.tiles.append(&mut new);
+        self.tiles.extend(prepared);
         self.center = center;
         let mut meshes = Document::default();
         meshes
