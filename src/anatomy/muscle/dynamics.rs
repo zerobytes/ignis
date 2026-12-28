@@ -94,6 +94,7 @@ fn muscle(
         .find(|b| b.id == id)
         .ok_or_else(|| invalid("Unknown muscle bundle"))?;
     b.customize(&settings, &recipe);
+    body.fit_trunk_atlas(&recipe, std::slice::from_mut(&mut b));
     let edit = b.resolved_edit(&settings);
     let bind = b.sections(&body.pose_sample(Pose::default(), &settings), None, &edit)?;
     let shape = b.sections(&body.pose_sample(pose, &settings), Some(&bind), &edit)?;

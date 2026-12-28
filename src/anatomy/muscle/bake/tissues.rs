@@ -203,7 +203,10 @@ impl Tissues {
                 // fascial bed to the posed medial half of the fan only.
                 let shoulder = body.at(b.path[3].joint);
                 let xf = sample.xf[b.path[0].joint];
-                let clavicle = recipe.clavicle(shoulder);
+                let mut clavicle = recipe.clavicle(shoulder);
+                if let Some(profile) = recipe.trunk_depth {
+                    clavicle = clavicle.map(|p| profile.point(p));
+                }
                 let across = xf.transform_vector3(Vec3::X);
                 let deep = xf.transform_vector3(Vec3::Z);
                 let medial = &poses[0].rings[..=N / 2];
@@ -225,6 +228,7 @@ impl Tissues {
                 );
             }
         }
+        let depth_at = |y| recipe.trunk_depth.map_or(1., |profile| profile.factor(y));
         // The thoracoabdominal cavity is occupied before connective fill.
         // Stay inside the ribs and move each station with its own vertebra.
         sources.sweep(
@@ -242,7 +246,7 @@ impl Tissues {
                 Ring {
                     centre: xf.transform_point3(vec3(0., body.at(j).y, -0.003)),
                     u: xf.transform_vector3(Vec3::X * width),
-                    v: xf.transform_vector3(Vec3::Z * depth),
+                    v: xf.transform_vector3(Vec3::Z * depth * depth_at(body.at(j).y)),
                 }
             }),
             self.deposit("abdomen", ""),
@@ -273,7 +277,7 @@ impl Tissues {
                     Ring {
                         centre: xf.transform_point3(vec3(side * edge * 0.57, body.at(j).y, -0.006)),
                         u: xf.transform_vector3(Vec3::X * (edge * 0.43)),
-                        v: xf.transform_vector3(Vec3::Z * depth),
+                        v: xf.transform_vector3(Vec3::Z * depth * depth_at(body.at(j).y)),
                     }
                 }),
                 self.deposit("abdomen", ""),
@@ -302,7 +306,7 @@ impl Tissues {
             .map(|(j, width, back)| {
                 let xf = sample.xf[j];
                 let pivot = body.at(j);
-                let depth = (back - pivot.z) * 0.5;
+                let depth = (back * depth_at(pivot.y) - pivot.z) * 0.5;
                 Ring {
                     centre: xf.transform_point3(pivot + Vec3::Z * depth),
                     u: xf.transform_vector3(Vec3::X * width * recipe.bone_girth.sqrt()),
@@ -324,7 +328,7 @@ impl Tissues {
                 Ring {
                     centre: xf.transform_point3(centre),
                     u: xf.transform_vector3(Vec3::X * radius),
-                    v: xf.transform_vector3(Vec3::Z * (radius * 1.18)),
+                    v: xf.transform_vector3(Vec3::Z * (radius * 1.18 * depth_at(centre.y))),
                 }
             }),
             self.deposit("neck", ""),

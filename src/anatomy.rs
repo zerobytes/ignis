@@ -1,6 +1,8 @@
 //! Original, data-driven anatomy. All construction is in a right-handed
 //! reference frame (+Y up, -Z forward). Only the adapter knows scene assets.
 mod adapter;
+mod trunk;
+pub use trunk::TrunkDepth;
 mod axial;
 mod hand;
 mod head;
@@ -80,6 +82,9 @@ pub struct Recipe {
     #[serde(default = "unit_scale")]
     #[schemars(range(min = 0.55, max = 1.95))]
     pub rib_width: f32,
+    /// Anteroposterior multipliers of the bind skeleton and muscle anchors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trunk_depth: Option<TrunkDepth>,
     /// Lateral spread of the lower thoracic arch.
     #[serde(default = "unit_scale")]
     #[schemars(range(min = 0.80, max = 1.20))]
@@ -165,6 +170,7 @@ pub fn templates() -> [(&'static str, Recipe); 6] {
         skull_scale: 1.,
         head: Head::default(),
         rib_width: 1.,
+        trunk_depth: None,
         costal_flare: 1.,
         iliac_flare: 1.,
         hand_scale: 1.,
@@ -193,6 +199,7 @@ pub fn templates() -> [(&'static str, Recipe); 6] {
         skull_scale: 1.,
         head: Head::default(),
         rib_width: 1.,
+        trunk_depth: None,
         costal_flare: 1.,
         iliac_flare: 1.,
         hand_scale: 1.,
@@ -341,6 +348,12 @@ impl Recipe {
                     self.plan
                 )));
             }
+        }
+        if let Some(depth) = self.trunk_depth {
+            if self.plan != Plan::Humanoid {
+                return Err(invalid("trunk_depth requires a humanoid"));
+            }
+            depth.validate()?;
         }
         self.head.validate()?;
         if self.plan != Plan::Humanoid

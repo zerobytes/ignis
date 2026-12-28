@@ -196,6 +196,7 @@ impl CommandKind for Tool {
         for bundle in &mut atlas {
             bundle.customize(settings, &input.recipe);
         }
+        body.fit_trunk_atlas(&input.recipe, &mut atlas);
         let rest = body.pose_sample(Pose::default(), settings);
         let duration = if settings.animate_to.is_some() {
             120

@@ -90,7 +90,10 @@ impl CommandKind for Compile {
         let input: Input = extensions::parse(params, "anatomy.compile")?;
         let id = prepare(engine, &input.publish, input.position)?;
         let origin = Vec3::from(input.position);
-        let body = Body::build(&input.recipe)?;
+        let mut body = Body::build(&input.recipe)?;
+        if let Some(profile) = input.recipe.trunk_depth {
+            body.fit_trunk(profile);
+        }
         let scale = input.recipe.scale_m;
         let stride = if input.recipe.plan == Plan::Humanoid {
             0.47
