@@ -373,8 +373,10 @@ forces and water inventory stay unchanged. No trail persists after removal.
   scales this by 0.82, caps it at 56% of radius, 46% of depth and 0.29 m, then
   applies motion, submergence and author strength. Smooth pressure lobes
   give an upstream rise, lateral shoulders and a longer downstream dip.
-  Two travelling crests diverge from the shoulders downstream within 32 m.
-  Their derivatives guide reflections. The profile and limits are artistic
+  The upstream peak sits 1.12 radii ahead of the obstacle centre. The
+  downstream breakers start at one radius upstream, preserving that peak.
+  Displacement is limited to 36 cm in either direction and depressions
+  are limited to 55% of local depth. The profile and limits are artistic
   choices, not an empirical fit. A nearly still channel has no pressure wake.
   See [USGS, open-channel energy](https://pubs.usgs.gov/of/1988/0707/report.pdf#page=51)
   and [free-surface profiles around cylinders](https://pdfs.semanticscholar.org/ddfe/92e40ad5906badbc626d35690da1d13ae06c.pdf#page=12).
@@ -428,8 +430,23 @@ Both components receive sun, shadow and ambient light. These are optical
 approximations with no persistent inventory or transport after the source
 disappears. The regional river does not add a dye to Earthwork liquid columns.
 
-Within 28 m two crossing wave trains modulate the shoulder height and
-normal in the flow frame. Breaking crests increase local scattering.
+Within 32 m each shoulder forms a curved standing wave with a lip and a
+trough. Pulses move along the lip. Two shorter wave trains meet downstream
+and produce asymmetric transverse rolls. Height and analytical slopes use
+the same phases in the flow frame. The pressure field controls the mesh
+even when both whitewater controls are zero.
+
+The obstacle contribution to surface foam follows the raised lips and
+positive peaks of the rolls. Entrained air also leaves a weaker submerged
+trail. Both fields share the background riffle potential. Local shear
+controls surface roughness independently of the moving bubble density.
+
+The base shading normal uses the downstream grade of the permanent surface.
+The tile bake accumulates area vectors from fully wet triangles and projects
+the slope along the current, capped at 1.25 m/m. Clipped shoreline triangles
+do not contribute. Pressure and rain still displace the surface radially.
+The shader adds ripple and wake gradients to the grade before reflection
+and refraction.
 The spray pass samples water on both sides of up to 32 nearby obstacles
 within 26 m. It reconstructs up to 768 drops from the last half second of
 simulation ticks. Their launch energy derives from the obstacle head.

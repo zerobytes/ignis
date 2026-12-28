@@ -28,7 +28,6 @@ struct Influence {
 pub(crate) struct Wakes {
     cells: Vec<Vec<Influence>>,
     active: bool,
-    seconds: f32,
 }
 
 fn cell(x: f32) -> usize {
@@ -42,7 +41,6 @@ pub(super) fn fade(x: f32) -> f32 {
 
 impl Wakes {
     pub(crate) fn prepare(&mut self, bodies: &[Obstacle], seconds: f32) {
-        self.seconds = seconds;
         self.active = false;
         if bodies.is_empty() {
             return;
@@ -97,7 +95,7 @@ impl Wakes {
             return false;
         }
         let len2 = a.pos.xz().distance_squared(b.pos.xz());
-        let floor = 0.05 + dist2 * 0.00125;
+        let floor = 0.032 + dist2 * 0.0015;
         if len2 <= floor * floor {
             return false;
         }
@@ -107,7 +105,7 @@ impl Wakes {
             let d2 = mid.distance_squared(o.center.xz());
             // Resolve the crests near the body, then relax spacing across
             // the broad lee. Identical world edges use identical thresholds.
-            let target = floor.max((0.23 - 0.11 * influence.breaking) * r + 0.03 * d2 / r);
+            let target = floor.max((0.23 - 0.136 * influence.breaking) * r + 0.022 * d2 / r);
             d2 < (4.4 * r).powi(2) + 0.5 * len2 && len2 > target * target
         })
     }
@@ -118,7 +116,8 @@ impl Wakes {
         let mut change = Vec2::ZERO;
         let mut rise = 0.;
         let mut agitation = 0.;
-        let mut whitewater = 0.;
+        let mut bubbles = 0.;
+        let mut caps = 0.;
         let mut weight = 0.;
         if x.length_squared() < 94. * 94. && p.depth > 0.001 {
             for influence in self.nearby(x) {
@@ -151,52 +150,65 @@ impl Wakes {
                     let h = (-k * a * a - m * b * b).exp();
                     Vec3::new(h, -2. * k * a * h, -2. * m * b * h)
                 };
-                let front = lobe(u + 1.09, v, 0.94, 0.74);
+                // Keep the stagnation mound attached to the upstream face.
+                // The breaking waves start beside the obstacle, so their
+                // troughs cannot cancel the mound or whiten its whole face.
+                let front = lobe(u + 1.12, v, 1.30, 0.88);
                 let lee = lobe(u - 1.88, v, 0.29, 1.05);
                 let sides = lobe(u + 0.28, v.abs() - 1., 1.15, 4.);
-                let mut shape =
-                    front - 0.62 * lee + 0.29 * Vec3::new(sides.x, sides.y, sides.z * v.signum());
+                let mut shape = 1.18 * front - 0.62 * lee
+                    + 0.36 * Vec3::new(sides.x, sides.y, sides.z * v.signum());
 
-                // A pair of oblique crests leaves the two shoulders. A small
-                // travelling modulation breaks up the reflection without
-                // adding white colour. Include the chain rule for the tilted
-                // coordinates and the phase in both surface derivatives.
-                let mut shear = 0.;
-                if u > -1.5 && distance < 32. {
-                    let spread = 0.27;
-                    let arm = lobe(u - 2.15, v.abs() - 0.89 - spread * u, 0.205, 4.4);
-                    let (sine, cosine) =
-                        (3.4 * u - self.seconds * (1.25 * std::f32::consts::TAU)).sin_cos();
-                    let pulse = 0.27 + 0.105 * sine * v.signum();
-                    let gain = fade((32. - distance) / 16.) * fade((u + 1.5) / 1.2);
-                    shape += gain
-                        * Vec3::new(
-                            arm.x * pulse,
-                            (arm.y - spread * arm.z) * pulse + arm.x * 0.357 * cosine * v.signum(),
-                            arm.z * v.signum() * pulse,
-                        );
-                    shear = gain * arm.x;
-                }
                 let breaking = influence.breaking;
-                let mut crest = 0.;
-                if breaking > 0. && distance < 28. && u > -1.5 {
-                    // Crossing packets on each shoulder and in the separated jet.
-                    // Derivatives follow the same phase as the displaced mesh.
-                    let envelope = lobe(u - 1.05, v.abs() - 1.04, 0.26, 2.1);
-                    let gain = breaking * fade((28. - distance) / 12.)
-                        * fade((u + 1.5) / 0.95);
-                    if envelope.x * gain > 0.001 {
-                        let (a, ca) = (4.9 * u + 2.3 * v + influence.phase.x).sin_cos();
-                        let (b, cb) = (7.1 * u - 3.9 * v + influence.phase.y).sin_cos();
-                        let wave = 0.64 * a + 0.36 * b;
-                        let lift = 0.42 * wave + 0.18 * (wave * wave - 0.27);
-                        let tangent = (0.42 + 0.36 * wave) * envelope.x;
-                        shape += gain * Vec3::new(
+                let mut shear = 0.;
+                let mut cap = 0.;
+                if u > -1. && distance < 32. {
+                    // Oblique standing waves. A raised lip and adjacent
+                    // trough follow a curved line from each shoulder. The
+                    // pulse travels along that line, not across the bow.
+                    let near = fade((32. - distance) / 16.);
+                    let t = ((u + 1.) / 1.35).min(1.);
+                    let gain = near * fade(t);
+                    let dg = near * 6. * t * (1. - t) / 1.35;
+                    let side = v.signum();
+                    let phase = if v < 0. { influence.phase.y } else { influence.phase.x };
+                    let (pulse, dp) = (3.45 * u + phase).sin_cos();
+                    let spread = 0.22 + 0.035 * u;
+                    let cross = v.abs() - 1.02 - u * spread - 0.065 * pulse;
+                    let dc = -spread - 0.035 * u - 0.065 * 3.45 * dp;
+                    let lip = lobe(u - 1.08, cross, 0.19, 12.);
+                    let trough = lobe(u - 1.36, cross - 0.44, 0.21, 7.);
+                    let arm = lip - 0.42 * trough;
+                    let steepness = (0.32 * r / b.head).min(1.);
+                    let height = 0.27 + steepness * breaking * (0.54 + 0.21 * pulse);
+                    let dh = steepness * breaking * 0.21 * 3.45 * dp;
+                    shape += Vec3::new(
+                        gain * height * arm.x,
+                        gain * height * (arm.y + dc * arm.z) + (dg * height + gain * dh) * arm.x,
+                        gain * height * arm.z * side,
+                    );
+                    shear = gain * lip.x;
+                    cap = breaking * shear * fade((arm.x - 0.22) / 0.60)
+                        * (0.76 + 0.24 * pulse);
+
+                    // The two jets rejoin in the lee. Long transverse rolls
+                    // have broad troughs and shorter positive peaks. Use the
+                    // same height derivative for the refracted and reflected ray.
+                    if breaking > 0. && u > 0. {
+                        let envelope = lobe(u - 2.85, v, 0.32, 0.67);
+                        let (a, ca) = (3.7 * u + 0.84 * v * v + influence.phase.x).sin_cos();
+                        let (b, cb) = (5.1 * u - 1.8 * v + influence.phase.y).sin_cos();
+                        let wave = 0.69 * a + 0.31 * b;
+                        let lift = 0.58 * wave + 0.33 * (wave * wave - 0.28);
+                        let scale = near * breaking * fade(u);
+                        let ds = near * breaking * 6. * u * (1. - u).max(0.);
+                        let tangent = (0.58 + 0.66 * wave) * envelope.x;
+                        shape += scale * Vec3::new(
                             envelope.x * lift,
-                            envelope.y * lift + tangent * (3.136 * ca + 2.556 * cb),
-                            envelope.z * v.signum() * lift + tangent * (1.472 * ca - 1.404 * cb),
-                        );
-                        crest = gain * envelope.x * fade((wave + 0.1) / 0.9);
+                            envelope.y * lift + tangent * (2.553 * ca + 1.581 * cb),
+                            envelope.z * lift + tangent * (1.1592 * v * ca - 0.558 * cb),
+                        ) + Vec3::Y * (ds * envelope.x * lift);
+                        cap += scale * envelope.x * fade((wave - 0.32) / 0.58);
                     }
                 }
                 let amount = support * b.blockage;
@@ -210,11 +222,12 @@ impl Wakes {
                     * ((current - 2. * radial * current.dot(radial)) / d2.max(1.)
                         - 0.76 * lee.x * current);
                 agitation += amount * (sides.x + shear + 0.65 * lee.x + 0.32 * front.x);
-                // Breaking shoulders and the two shear layers seed a
-                // widening streak in the lee. No foam ring around the body.
+                // Submerged bubbles trail a breaking wave. Surface foam
+                // belongs to the lip itself, not the whole pressure field.
                 let trail = lobe(u - 2.45, v, 0.18, 1.45).x;
-                whitewater += amount * (0.68 * crest + breaking
-                    * (0.65 * sides.x + 0.55 * shear + 0.28 * trail + 0.14 * front.x));
+                bubbles += amount * (0.74 * cap + breaking
+                    * (0.10 * sides.x + 0.21 * shear + 0.16 * trail));
+                caps += amount * cap;
                 weight += amount / d2.max(1.);
             }
         }
@@ -222,13 +235,14 @@ impl Wakes {
         let dy = (rise * scale).clamp((-0.55 * p.depth.max(0.)).max(-0.36), 0.36);
         let mut vertex = crate::earthwork::vertex(
             (p.pos + p.normal * dy).to_array(),
-            p.normal.to_array(),
+            p.surface_normal().to_array(),
             (p.current + Vec3::new(change.x, 0., change.y) * scale).to_array(),
         );
-        let grad = (slope * scale).clamp_length_max(0.8);
+        let grad = (slope * scale).clamp_length_max(1.45);
         vertex.rest_position = [grad.x, agitation.min(1.), grad.y];
-        let energy = p.aeration + (1. - p.aeration) * (whitewater * scale).min(1.);
-        vertex.material_projection_weights = optics.weights(p.depth + dy, energy);
+        let air = p.aeration + (1. - p.aeration) * (bubbles * scale).min(1.);
+        let foam = p.aeration + (1. - p.aeration) * (caps * scale).min(1.);
+        vertex.material_projection_weights = optics.weights(p.depth + dy, air, foam);
         vertex
     }
 
@@ -253,6 +267,7 @@ impl Wakes {
                     let point = Point {
                         pos: (a.pos + b.pos) * 0.5,
                         normal: (a.normal + b.normal) * 0.5,
+                        fall: (a.fall + b.fall) * 0.5,
                         depth: (a.depth + b.depth) * 0.5,
                         current: (a.current + b.current) * 0.5,
                         aeration: (a.aeration + b.aeration) * 0.5,

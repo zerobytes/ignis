@@ -559,9 +559,16 @@ impl Obstacle {
 pub(super) struct Point {
     pos: glam::Vec3,
     normal: glam::Vec3,
+    fall: f32,
     depth: f32,
     current: glam::Vec3,
     aeration: f32,
+}
+impl Point {
+    // Keep vertical displacement radial even on a sloping reach.
+    fn surface_normal(self) -> glam::Vec3 {
+        self.normal + self.current.normalize_or_zero() * self.fall
+    }
 }
 pub(super) fn surface(
     map: &Map,
@@ -625,6 +632,26 @@ pub(super) fn surface(
             }
         }
     }
+    // Area-weight the actual water triangles before splitting into draw
+    // batches. Extrapolated dry tips are for clipping only. Project the
+    // grade along the current to avoid tilting the river across the banks.
+    if wet.is_empty() {
+        return Vec::new();
+    }
+    let mut area = vec![glam::Vec3::ZERO; points.len()];
+    for &tri in &wet {
+        if tri.iter().any(|&i| points[i as usize].2 <= 0.001) {
+            continue;
+        }
+        let [a, b, c] = tri.map(|i| {
+            let (u, h, ..) = points[i as usize];
+            anchor.project(u, h)
+        });
+        let n = (b - a).cross(c - a).as_vec3();
+        for &i in tri {
+            area[i as usize] += n * n.y.signum();
+        }
+    }
     // Group once in the immutable tile frame. The renderer can reject an
     // entire reach before transforming or uploading any of its vertices.
     let mut blocks = std::collections::BTreeMap::<[i32; 2], Vec<Point>>::new();
@@ -635,9 +662,19 @@ pub(super) fn surface(
             .or_default();
         for &i in tri {
             let (u, h, d, current, aeration) = points[i as usize];
+            let normal = (anchor.basis.transpose() * u).as_vec3();
+            let n = area[i as usize];
+            let speed = current.length();
+            let fall = if speed > 0.001 {
+                let fall = n.dot(current) / (speed * n.dot(normal).max(1e-9));
+                fall.clamp(0., 1.25)
+            } else {
+                0.
+            };
             out.push(Point {
                 pos: anchor.project(u, h).as_vec3(),
-                normal: (anchor.basis.transpose() * u).as_vec3(),
+                normal,
+                fall,
                 depth: d as f32,
                 current,
                 aeration,
@@ -676,8 +713,8 @@ pub(super) struct Whitewater {
 impl Whitewater {
     // Permanent water has full geometric coverage (x >= 1) and tag z >= 2.
     // Interpolate the two independent optical contributions in the surplus.
-    fn weights(self, depth: f32, energy: f32) -> [f32; 3] {
-        [1. + self.foam * energy, depth, 2. + self.air * energy]
+    fn weights(self, depth: f32, air: f32, foam: f32) -> [f32; 3] {
+        [1. + self.foam * foam, depth, 2. + self.air * air]
     }
 }
 
@@ -781,6 +818,7 @@ pub(crate) fn visible_chunks(
                     Point {
                         pos: *rotation * p.pos + *offset,
                         normal: *rotation * p.normal,
+                        fall: p.fall,
                         current: *rotation * p.current,
                         depth: p.depth,
                         aeration: p.aeration,
@@ -803,11 +841,11 @@ pub(crate) fn visible_chunks(
         for p in points.iter() {
             let mut v = crate::earthwork::vertex(
                 (*rotation * p.pos + *offset).to_array(),
-                (*rotation * p.normal).to_array(),
+                (*rotation * p.surface_normal()).to_array(),
                 (*rotation * p.current).to_array(),
             );
             v.rest_position = [0.; 3];
-            v.material_projection_weights = optics.weights(p.depth, p.aeration);
+            v.material_projection_weights = optics.weights(p.depth, p.aeration, p.aeration);
             vertices.push(v);
             if vertices.len() == 393216 {
                 flush(&mut vertices);
