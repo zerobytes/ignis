@@ -229,9 +229,14 @@ pond. These effects add no water to the hydraulic inventory. The moving
 body requires contact emission. River obstacle pressure and spray remain
 separate. This port does not include the pond's tearing sheet meshes.
 
-Regional water uses several scales of irregular wind ripples in world
-coordinates. The projected pixel footprint filters fine detail as the view
-recedes. Local current, rain and contact add slopes independently. Bed
+Open lakes extend the pond's sinusoidal waves with 48 components spanning
+wavelengths of about 0.21 to 2 metres. Directions advance by the golden angle
+in the basin frame. Wind weights the components travelling downwind while
+their phase stays independent of the camera and gust direction. This avoids
+the diamond pattern from two dominant crossing fronts. Heights and slopes
+share the same phases, with whole cycles over the 600-second weather clock.
+The projected pixel footprint filters short waves as the view recedes.
+Regional wind ripples, current, rain and contact add slopes independently. Bed
 lighting approximates focusing from wind and contact slopes, projected along
 refracted sunlight and attenuated by depth, distance and shadows. The ground
 receiver suppresses its own wet reflection under standing water.

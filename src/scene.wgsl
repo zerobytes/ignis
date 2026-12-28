@@ -1528,36 +1528,47 @@ fn local_wave(p:vec2<f32>)->vec4<f32>{
     return textureSampleLevel(contact_waves,contact_filter,uv,0.);
 }
 fn local_slope(p:vec2<f32>)->vec2<f32>{return local_wave(p).yz;}
-// The three pond waves span only a few cycles in the reference pond.
-// Across a lake their unbroken fronts intersect in a regular lattice.
-// Transport a different continuous phase field with each wave train.
-// Return height and its analytic world gradient for both render stages.
-fn pond_train(p:vec2<f32>,t:f32,k:vec2<f32>,omega:f32,cycles:f32,seed:u32,foot:f32)->vec3<f32>{
-    let frequency=length(k);
-    let resolved=1.-smoothstep(0.8,2.9,frequency*foot);
-    if resolved==0. {return vec3<f32>(0.);}
-    let axis=k/frequency;
-    let side=vec2<f32>(-axis.y,axis.x);
-    let scale=frequency*vec2<f32>(0.049,0.083);
-    let q=vec2<f32>(dot(axis,p),dot(side,p))*scale+vec2<f32>(cycles*(64./600.)*t,0.);
-    let cell=vec2<i32>(floor(q));
-    let f=fract(q);
-    let u=f*f*(3.-2.*f);
-    let du=6.*f*(1.-f)*scale;
-    let a=vec2<i32>(cell.x&63,cell.y);
-    let b=vec2<i32>((cell.x+1)&63,cell.y);
-    let row0=vec2<f32>(meadow_corner(a,seed),meadow_corner(b,seed));
-    let row1=vec2<f32>(meadow_corner(a+vec2<i32>(0,1),seed),meadow_corner(b+vec2<i32>(0,1),seed));
-    let v=mix(row0,row1,u.y);
-    let phase=6.2*(mix(v.x,v.y,u.x)-0.5);
-    let grad=6.2*(axis*du.x*(v.y-v.x)+side*du.y*mix(row1.x-row0.x,row1.y-row0.y,u.x));
-    let angle=dot(k,p)+t*round(omega*95.492966)/95.492966+phase;
-    return resolved*vec3<f32>(sin(angle),cos(angle)*(k+grad));
+// Extend the pond's sinusoidal displacement over open water. A few long
+// intersecting fronts produce a diamond lattice, even with warped phase.
+// Sample a log-spaced spectrum in golden-angle order. The direction of each
+// component stays fixed in the basin as the wind changes its energy.
+// Four modes per call, with constant indices so the backend can fold the
+// wave vectors, dispersion and phase offsets. One height and analytic slope
+// for both the water vertices and the reflected/refracted rays.
+fn pond_band(p:vec2<f32>,t:f32,foot:f32,wind:vec2<f32>,first:f32)->vec3<f32>{
+    let i=first+vec4<f32>(0.,1.,2.,3.);
+    let angle=2.39996323*i;
+    let x=cos(angle);
+    let z=sin(angle);
+    let phase=fract((i+1.)*(i+1.)*0.41421356)*6.2831853;
+    let k=3.1*exp2(i*(3.25/47.));
+    // Match the pond's rate near k=9 rad/m. Whole turns per 600 s
+    // keep both height and slope continuous across the weather clock wrap.
+    let omega=round(sqrt(1.85*k)*95.492966)/95.492966;
+    let along=max(vec4<f32>(0.),x*wind.x+z*wind.y);
+    let resolved=1.-smoothstep(vec4<f32>(0.65),vec4<f32>(2.65),k*foot);
+    let steepness=0.0215*(0.12+0.88*along*along)*resolved;
+    let a=(x*p.x+z*p.y)*k+phase-omega*t;
+    let slope=steepness*cos(a);
+    return vec3<f32>(dot(steepness/k,sin(a)),dot(slope,x),dot(slope,z));
 }
 fn pond_swells(p:vec2<f32>,t:f32,foot:f32)->vec3<f32>{
-    return 0.0074*pond_train(p,t,vec2<f32>(3.6,4.7),-3.05,-1.,3361u,foot)
-          +0.0041*pond_train(p,t,vec2<f32>(8.2,-3.9),-4.08,-2.,6983u,foot)
-          +0.00162*pond_train(p,t,vec2<f32>(-6.2,15.3),5.74,2.,9127u,foot);
+    let air=globals.wave_light.xy;
+    let wind=air/max(2.,length(air));
+    var waves=vec3<f32>(0.);
+    waves+=pond_band(p,t,foot,wind,0.);
+    waves+=pond_band(p,t,foot,wind,4.);
+    waves+=pond_band(p,t,foot,wind,8.);
+    waves+=pond_band(p,t,foot,wind,12.);
+    waves+=pond_band(p,t,foot,wind,16.);
+    waves+=pond_band(p,t,foot,wind,20.);
+    waves+=pond_band(p,t,foot,wind,24.);
+    waves+=pond_band(p,t,foot,wind,28.);
+    waves+=pond_band(p,t,foot,wind,32.);
+    waves+=pond_band(p,t,foot,wind,36.);
+    waves+=pond_band(p,t,foot,wind,40.);
+    waves+=pond_band(p,t,foot,wind,44.);
+    return waves;
 }
 @vertex fn vs_water(@location(0) position: vec3<f32>, @location(1) normal:vec3<f32>,
                     @location(2) color:vec3<f32>, @location(3) rest:vec3<f32>,
@@ -2692,31 +2703,25 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     let entrained=river_air(p,stream,power,foot)*smoothstep(0.005,0.09,depth);
     var foam=entrained.y;
     let bubbles=wake.w*smoothstep(0.005,0.08,depth);
-    if lake>0. || bubbles>0. {
+    if lake>0. {
+        // The regional wind field already supplies short capillary ripples.
+        slope+=lake*globals.wave_light.z*pond_swells(p,t,foot).yz;
+    }
+    if bubbles>0. {
         let detail=vec2<f32>(meadow_wave_noise(p*vec2<f32>(13.,26.)+0.72*t),
                              meadow_wave_noise(p*vec2<f32>(27.,49.)-0.62*t))-0.5;
-        if lake>0. {
-            let wind=vec2<f32>(meadow_wave_noise(p*vec2<f32>(4.5,9.1)+t*vec2<f32>(0.19,-0.65)),
-                               meadow_wave_noise(p*vec2<f32>(8.,6.1)-t*vec2<f32>(-0.34,0.5)))-0.5;
-            let micro=0.067*wind*meadow_fade(0.14,foot)+0.026*detail*meadow_fade(0.035,foot);
-            // Retain the irregular regional wind field as fine detail fades.
-            let pond=pond_swells(p,t,foot).yz+micro;
-            slope+=lake*globals.wave_light.z*pond;
-        }
-        if bubbles>0. {
-            let roughness=vec2<f32>(meadow_wave_noise(p*63.+t*1.28),meadow_wave_noise(p*48.-t*1.16))-0.5;
-            slope+=roughness*0.39*bubbles*meadow_fade(0.024,foot);
-            let steep=smoothstep(0.17,0.91,length(wake.yz));
-            let crest=steep*smoothstep(0.002,0.068,wake.x);
-            let froth=bubbles*(0.38+0.36*steep)+0.11*crest;
-            let grain=meadow_wave_noise(p*62.+0.56*t+2.*detail);
-            let fleck=meadow_wave_noise(p*139.-0.28*t+1.6*roughness);
-            let glitter=meadow_wave_noise(27.*p+t*0.41);
-            let radial=distance(p,globals.wave_body.xy)-globals.wave_body.z;
-            let trail=(1.-smoothstep(0.03,0.14,radial))*smoothstep(0.04,0.32,bubbles)*globals.wave_body.w;
-            let islands=smoothstep(0.76,1.17,0.30*grain+0.57*fleck+0.37*glitter+detail.x*0.26+0.15*steep+0.16*trail);
-            foam=max(foam,min(0.89,(froth+0.18*trail)*mix(0.18,islands,meadow_fade(0.024,foot))));
-        }
+        let roughness=vec2<f32>(meadow_wave_noise(p*63.+t*1.28),meadow_wave_noise(p*48.-t*1.16))-0.5;
+        slope+=roughness*0.39*bubbles*meadow_fade(0.024,foot);
+        let steep=smoothstep(0.17,0.91,length(wake.yz));
+        let crest=steep*smoothstep(0.002,0.068,wake.x);
+        let froth=bubbles*(0.38+0.36*steep)+0.11*crest;
+        let grain=meadow_wave_noise(p*62.+0.56*t+2.*detail);
+        let fleck=meadow_wave_noise(p*139.-0.28*t+1.6*roughness);
+        let glitter=meadow_wave_noise(27.*p+t*0.41);
+        let radial=distance(p,globals.wave_body.xy)-globals.wave_body.z;
+        let trail=(1.-smoothstep(0.03,0.14,radial))*smoothstep(0.04,0.32,bubbles)*globals.wave_body.w;
+        let islands=smoothstep(0.76,1.17,0.30*grain+0.57*fleck+0.37*glitter+detail.x*0.26+0.15*steep+0.16*trail);
+        foam=max(foam,min(0.89,(froth+0.18*trail)*mix(0.18,islands,meadow_fade(0.024,foot))));
     }
     if globals.wave_body.w>0. {
         let delta=p-globals.wave_body.xy;
