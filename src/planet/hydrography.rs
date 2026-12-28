@@ -657,9 +657,23 @@ impl Batch {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Whitewater {
+    pub foam: f32,
+    pub air: f32,
+}
+
+impl Whitewater {
+    // Permanent water has full geometric coverage (x >= 1) and tag z >= 2.
+    // Interpolate the two independent optical contributions in the surplus.
+    fn weights(self, depth: f32, energy: f32) -> [f32; 3] {
+        [1. + self.foam * energy, depth, 2. + self.air * energy]
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Draw {
-    foam_strength: f32,
+    optics: Whitewater,
     bounds: crate::render_visibility::Bounds,
     rotation: glam::Quat,
     offset: glam::Vec3,
@@ -670,7 +684,7 @@ pub(super) fn draw<'a>(
     tiles: impl Iterator<Item = (residency::Anchor, &'a [Batch])>,
     current: residency::Anchor,
     patch: Option<&super::wet::Patch>,
-    foam_strength: f32,
+    optics: Whitewater,
     out: &mut Vec<Draw>,
 ) {
     for (anchor, batches) in tiles {
@@ -702,7 +716,7 @@ pub(super) fn draw<'a>(
                 }
             }
             out.push(Draw {
-                foam_strength,
+                optics,
                 bounds,
                 rotation,
                 offset,
@@ -737,7 +751,7 @@ pub(crate) fn visible_chunks(
     };
     for batch in batches {
         let Draw {
-            foam_strength,
+            optics,
             rotation,
             offset,
             bounds,
@@ -762,7 +776,7 @@ pub(crate) fn visible_chunks(
                         aeration: p.aeration,
                     }
                 });
-                wakes.emit(face, 3, *foam_strength, &mut vertices);
+                wakes.emit(face, 3, *optics, &mut vertices);
                 if vertices.len() >= 393216 { flush(&mut vertices); }
             }
             continue;
@@ -774,7 +788,7 @@ pub(crate) fn visible_chunks(
                 (*rotation * p.current).to_array(),
             );
             v.rest_position = [0.; 3];
-            v.material_projection_weights = [1., p.depth, 2. + p.aeration * foam_strength];
+            v.material_projection_weights = optics.weights(p.depth, p.aeration);
             vertices.push(v);
             if vertices.len() == 393216 {
                 flush(&mut vertices);

@@ -1,6 +1,6 @@
 //! Local free-surface approximation in the same tangent frame as the river.
 //! Base discharge and collision remain independent of the visual tessellation.
-use super::{Obstacle, Point};
+use super::{Obstacle, Point, Whitewater};
 use crate::render::Vertex;
 use glam::{Vec2, Vec3, Vec3Swizzles};
 
@@ -83,7 +83,7 @@ impl Wakes {
         })
     }
 
-    fn vertex(&self, p: Point, foam_strength: f32) -> Vertex {
+    fn vertex(&self, p: Point, optics: Whitewater) -> Vertex {
         let x = p.pos.xz();
         let mut slope = Vec2::ZERO;
         let mut change = Vec2::ZERO;
@@ -177,12 +177,12 @@ impl Wakes {
         );
         let grad = (slope * scale).clamp_length_max(0.8);
         vertex.rest_position = [grad.x, agitation.min(1.), grad.y];
-        let foam = p.aeration + (1. - p.aeration) * (whitewater * scale).min(1.);
-        vertex.material_projection_weights = [1., p.depth + dy, 2. + foam * foam_strength];
+        let energy = p.aeration + (1. - p.aeration) * (whitewater * scale).min(1.);
+        vertex.material_projection_weights = optics.weights(p.depth + dy, energy);
         vertex
     }
 
-    pub(super) fn emit(&self, tri: [Point; 3], levels: u8, foam_strength: f32, out: &mut Vec<Vertex>) {
+    pub(super) fn emit(&self, tri: [Point; 3], levels: u8, optics: Whitewater, out: &mut Vec<Vertex>) {
         if levels > 0 {
             let marked = [0, 1, 2].map(|i| self.split(tri[i], tri[(i + 1) % 3]));
             let count = marked.iter().filter(|&&v| v).count();
@@ -201,7 +201,7 @@ impl Wakes {
                     aeration: (a.aeration + b.aeration) * 0.5,
                 };
                 let ab = mid(a, b);
-                let mut emit = |f| self.emit(f, levels - 1, foam_strength, out);
+                let mut emit = |f| self.emit(f, levels - 1, optics, out);
                 if count == 1 {
                     emit([a, ab, c]);
                     emit([ab, b, c]);
@@ -221,6 +221,6 @@ impl Wakes {
                 return;
             }
         }
-        out.extend(tri.map(|p| self.vertex(p, foam_strength)));
+        out.extend(tri.map(|p| self.vertex(p, optics)));
     }
 }

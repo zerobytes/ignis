@@ -15,6 +15,7 @@ use rapier3d::{
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -150,6 +151,7 @@ struct Resource {
 pub(crate) struct World {
     pub channel_wake_strength: f32,
     pub channel_foam_strength: f32,
+    pub channel_aeration_strength: f32,
     pub channel_materials: Option<Arc<crate::render::channel::Images>>,
     last_prepare_ms: f64,
     pub config: Config,
@@ -318,6 +320,7 @@ impl World {
             channel_materials: None,
             channel_wake_strength: 1.,
             channel_foam_strength: 1.,
+            channel_aeration_strength: 1.,
             last_prepare_ms: 0.,
             config,
             sampler,
@@ -686,7 +689,11 @@ impl World {
 
     pub(super) fn draw_hydrography(&self, patch: Option<&super::wet::Patch>, out: &mut Vec<super::hydrography::Draw>) {
         if self.sampler.hydro.is_some() {
-            super::hydrography::draw(self.cache.values().map(|r| (r.anchor, r.water.as_slice())), self.anchor, patch, self.channel_foam_strength, out);
+            let optics = super::hydrography::Whitewater {
+                foam: self.channel_foam_strength,
+                air: self.channel_aeration_strength,
+            };
+            super::hydrography::draw(self.cache.values().map(|r| (r.anchor, r.water.as_slice())), self.anchor, patch, optics, out);
         }
     }
     pub fn prepare(&mut self, force: bool) -> Result<bool> {
@@ -957,18 +964,17 @@ impl World {
             "template_triangles":g.templates.levels.iter().map(|l|l.vertices.len()/3).collect::<Vec<_>>(),
             "geometry_fade_meters":g.config.fade()
         }));
-        serde_json::json!({"active":true,"session_only":true,"pose":self.actor_pose,"position":position,"actor":self.config.actor,
+        let water = self.perennial_water();
+        let energy = self.sampler.hydro.as_ref().zip(water).map(|(map, v)| map.aeration(v));
+        let mut report = serde_json::json!({"active":true,"session_only":true,"pose":self.actor_pose,"position":position,"actor":self.config.actor,
             "diameter_meters":self.config.document.diameter_meters,"source_id":self.config.document.id,"source_revision":self.config.document.revision,
             "chart_xyz_m":self.chart_xyz_m(),
-            "hydrography":self.sampler.hydrography(),"perennial_water":self.perennial_water(),
+            "hydrography":self.sampler.hydrography(),"perennial_water":water,
             "water_triangles":self.cache.values().flat_map(|r| &r.water).map(|b|b.triangles()).sum::<usize>(),
             "channel_materials":self.channel_materials.as_ref().map(|m|serde_json::json!({"resolution":m.size,"rock_width_m":m.metric[0],"gravel_width_m":m.metric[2]})),
             "resident_channel_stone_triangles":self.cache.values().map(|r| r.asset.geometry.triangles.len() - r.ground_triangles).sum::<usize>(),
             "resident_channel_stones":self.cache.values().map(|r| r.channel_stones).sum::<usize>(),
             "channel_wake_strength":self.channel_wake_strength,
-            "channel_foam_strength":self.channel_foam_strength,
-            "channel_foam_potential":self.sampler.hydro.as_ref().and_then(|map|
-                self.perennial_water().map(|v|map.aeration(v)*self.channel_foam_strength)),
             "resident_wet_stones":self.cache.values().map(|r| r.obstacles.len()).sum::<usize>(),
             "terrain_vertices":self.cache.values().map(|r|r.asset.geometry.positions.len()).sum::<usize>(),
             "visual_radius_meters":self.visual_radius,"visual_tiles":self.visual.len(),"physical_tiles":self.physical.len(),
@@ -979,7 +985,12 @@ impl World {
             "rebases":self.rebases,"tile_births":self.births,"tile_retirements":self.retirements,"actual_path_meters":self.distance,
             "angular_path_radians":self.angular_path,"distance_from_spawn_meters":self.config.document.radius()*unit.cross(self.initial_up).length().atan2(unit.dot(self.initial_up)),
             "initial_meridian_progress_radians":self.meridian_progress,
-            "visited_faces":self.faces,"geometry_immutable_per_tile":true,"geometric_query_only":false})
+            "visited_faces":self.faces,"geometry_immutable_per_tile":true,"geometric_query_only":false});
+        report["channel_foam_strength"] = json!(self.channel_foam_strength);
+        report["channel_aeration_strength"] = json!(self.channel_aeration_strength);
+        report["channel_foam_potential"] = json!(energy.map(|e| e * self.channel_foam_strength));
+        report["channel_aeration_potential"] = json!(energy.map(|e| e * self.channel_aeration_strength));
+        report
     }
 }
 

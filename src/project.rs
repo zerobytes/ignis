@@ -49,6 +49,8 @@ struct SceneRuntime {
     channel_wake_strength: Option<f32>,
     #[serde(default)]
     channel_foam_strength: Option<f32>,
+    #[serde(default)]
+    channel_aeration_strength: Option<f32>,
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -238,6 +240,12 @@ impl Service {
                     return Err(invalid("channel_foam_strength must be between 0 and 2"));
                 }
                 world.channel_foam_strength = strength;
+            }
+            if let Some(strength) = link.channel_aeration_strength {
+                if !(0.0..=2.).contains(&strength) {
+                    return Err(invalid("channel_aeration_strength must be between 0 and 2"));
+                }
+                world.channel_aeration_strength = strength;
             }
             if let Some(maps) = link.channel_materials {
                 world.channel_materials = Some(maps.load(self)?);

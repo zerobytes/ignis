@@ -2407,37 +2407,37 @@ fn bank_reflection(start:vec4<f32>,ray:vec3<f32>,fallback:vec3<f32>,weight:f32)-
     }
     return fallback;
 }
-// Short, overlapping advection intervals keep breaking patches moving
-// downstream without stretching the domain indefinitely at an obstacle.
-fn river_froth(q:vec2<f32>,foot:f32)->f32 {
-    // Independent displacements avoid converging on the centres of the
-    // wave kernels. Rotate each octave to break up grid-aligned streaks.
+// Two independently born parcels overlap. A new parcel enters at zero
+// weight, and its domain changes at every birth over the 600 s water clock.
+fn air_parcel(q:vec2<f32>,birth:u32,foot:f32)->vec2<f32> {
     let spin=mat2x2<f32>(vec2<f32>(0.8,0.6),vec2<f32>(-0.6,0.8));
-    let bend=vec2<f32>(meadow_wave_noise(q*1.85),meadow_wave_noise(spin*q*2.17+5.3))-0.5;
-    let r=spin*(q+0.27*bend);
-    let curl=water_noise(r*4.15,8251u).xy;
-    let jet=spin*(r+vec2<f32>(-curl.y,curl.x)*0.046);
-    let grains=water_noise(jet*10.6,2311u).xy;
-    let spray=spin*(jet+0.022*vec2<f32>(grains.y,-grains.x));
-    let coarse=0.48*(meadow_wave_noise(r*2.7+9.4)-0.5)*meadow_fade(0.37,foot);
-    let rolls=0.43*(meadow_wave_noise(jet*5.8)-0.5)*meadow_fade(0.17,foot);
-    let bubbles=0.34*(meadow_wave_noise(spray*14.2)-0.5)*meadow_fade(0.07,foot)
-        +0.25*(meadow_wave_noise(spin*spray*33.2)-0.5)*meadow_fade(0.03,foot);
-    return 0.47+coarse+rolls+bubbles;
+    let r=spin*q+vec2<f32>(f32(meadow_hash(birth)&65535u),
+                             f32(meadow_hash(birth+91u)&65535u))/1024.;
+    let bend=vec2<f32>(meadow_wave_noise(r),meadow_wave_noise(spin*r*1.7+5.3))-0.5;
+    let cloud=meadow_wave_noise(r*1.43+0.52*bend)-0.5;
+    let jet=spin*(r+0.24*bend);
+    let ripple=water_noise(jet*3.6,birth+8251u).xy;
+    let trail=spin*(jet+vec2<f32>(-ripple.y,ripple.x)*0.043);
+    let roll=meadow_wave_noise(trail*4.3)-0.5;
+    let fine=meadow_fade(0.085,foot)*(meadow_wave_noise(spin*trail*11.8)-0.5);
+    return vec2<f32>(0.64*cloud+0.29*roll+0.12*fine,0.22*cloud+0.56*roll+0.52*fine);
 }
-fn river_foam(p:vec2<f32>,flow:vec2<f32>,energy:f32,foot:f32)->f32 {
-    if energy<0.06 {return 0.;}
-    let phase=fract(3.*globals.film_water.y+0.53*meadow_wave_noise(p*0.57));
-    let other=fract(phase+0.5);
-    let drift=flow*(0.28*min(1.,5./max(0.01,length(flow))));
-    let field=mix(river_froth(p-drift*(phase-0.5),foot),
-                  river_froth(p-drift*(other-0.5),foot),
-                  smoothstep(0.,0.5,abs(phase-0.5)));
-    let e=clamp(energy,0.,1.);
-    let threshold=0.88-0.49*e;
-    let width=0.19+min(foot,0.21);
-    let patches=smoothstep(threshold-width,threshold+width,field);
-    return smoothstep(0.06,0.42,e)*(0.075*e+patches*(0.49+0.31*e));
+fn river_air(p:vec2<f32>,flow:vec2<f32>,power:vec2<f32>,foot:f32)->vec2<f32> {
+    if max(power.x,power.y)<0.001 {return vec2<f32>(0.);}
+    let clock=globals.film_water.y*2.+0.23*meadow_wave_noise(p*0.78);
+    let birth=u32(floor(clock));
+    let phase=fract(clock);
+    let drift=flow*(0.41*min(1.,5./max(0.01,length(flow))));
+    let old=air_parcel(p-drift*phase,birth%1200u,foot);
+    let new_field=air_parcel(p+drift*(1.-phase),(birth+1u)%1200u,foot);
+    let blend=smoothstep(0.,1.,phase);
+    let advected=mix(old,new_field,blend)*inverseSqrt(1.-2.*blend*(1.-blend));
+    // Air occupies a diffuse near-surface layer. Only the strongest
+    // converging streaks can support a separate patch of surface froth.
+    let density=power.x*max(0.,0.82+1.75*advected.x*meadow_fade(0.68,foot));
+    let streak=smoothstep(0.135,0.39,advected.y+0.14*advected.x);
+    let foam=0.62*min(1.,power.y)*smoothstep(0.08,0.29,power.y)*streak*meadow_fade(0.23,foot);
+    return vec2<f32>(density,foam);
 }
 fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     let to_eye=globals.view_position.xyz-in.world;
@@ -2465,8 +2465,9 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     let fine=1.-smoothstep(0.025,0.16,foot);
     var slope=wind_waves(p,in.world,foot).xy+local_slope(p);
     let stream=vec2<f32>(dot(in.color,globals.film_x.xyz),dot(in.color,globals.film_z.xyz));
-    let foam=river_foam(p,stream,in.material_projection_weights.z-2.,foot)
-        *smoothstep(0.003,0.053,depth);
+    let power=max(vec2<f32>(0.),in.material_projection_weights.zx-vec2<f32>(2.,1.));
+    let entrained=river_air(p,stream,power,foot)*smoothstep(0.005,0.09,depth);
+    let foam=entrained.y;
     if fine>0. {
         var flow=(runoff_at(p).field.yz*255.-128.)/31.;
         if in.material_projection_weights.z>1.5 {
@@ -2482,8 +2483,8 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
         slope+=fine*(current_ripples(p,flow,meadow_wave_noise(p)*4.)*min(0.025/max(0.001,length(flow)),0.034)
             +0.105*globals.film_water.z*rain_rings(p,globals.film_water.y));
     }
-    if foam>0.001 && fine>0. {
-        slope+=foam*fine*0.17*current_ripples(p,stream,2.4)/max(1.,length(stream));
+    if entrained.x>0.001 && fine>0. {
+        slope+=min(1.,entrained.x)*fine*0.12*current_ripples(p,stream,2.4)/max(1.,length(stream));
     }
     slope*=mix(0.24,1.,smoothstep(0.,0.22,depth));
     let pressure=select(vec3<f32>(0.),vec3<f32>(in.rest.x,0.,in.rest.z),in.material_projection_weights.z>1.5);
@@ -2538,12 +2539,16 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     let air=air_path_transmission(in.world);
     let volume=atmosphere_through(scatter,in.world,air)*(1.-transmission);
     let sparkle=sun_lobe*direct*air;
-    // Aerated water scatters incident light and reduces both the mirror
-    // reflection and the fraction of background transmitted to the eye.
-    let lighting=ambient+direct*max(0.,dot(light,n));
-    let bubbles=atmosphere_through(vec3<f32>(0.68,0.79,0.81)*lighting,in.world,air);
-    let source=mix(mix(volume+transmission*bed*bend,reflected+sparkle,fresnel),bubbles,foam);
-    let remaining=(1.-foam)*(1.-fresnel)*transmission*(1.-bend);
+    // Entrained air scatters along the refracted ray below the interface.
+    // Preserve the reflected scene above it. Only surface foam covers both.
+    let bubbly_path=min(path,0.34/max(0.55,abs(dot(refracted,up))));
+    let clear=exp(-3.4*bubbly_path*entrained.x);
+    let diffuse=mix(illumination,ambient+direct*max(0.,dot(light,n)),0.32);
+    let whitewater=atmosphere_through(vec3<f32>(0.52,0.68,0.69)*diffuse,in.world,air);
+    let below=mix(whitewater,volume+transmission*bed*bend,clear);
+    let froth=atmosphere_through(vec3<f32>(0.76,0.83,0.84)*diffuse,in.world,air);
+    let source=mix(mix(below,reflected+sparkle,fresnel),froth,foam);
+    let remaining=(1.-foam)*(1.-fresnel)*clear*transmission*(1.-bend);
     let tr=mix(vec3<f32>(1.),remaining,coverage);
     let alpha=1.-dot(tr,vec3<f32>(1./3.));
     let weight=clamp(1./(1.+0.01*dist),0.01,1.);

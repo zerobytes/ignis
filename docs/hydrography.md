@@ -392,11 +392,19 @@ forces and water inventory stay unchanged. No trail persists after removal.
 
 ### Breaking water
 
-`channel_foam_strength` on the planet project link scales whitewater from
-0 (off) through 1 (default) to 2. It is independent of wave height. Turning
-off obstacle wakes still permits foam on fast shallow reaches.
-`inspect_planet_runtime` reports this strength and `channel_foam_potential`
-at the actor before local obstacles and shading.
+The planet project link exposes two independent scales from 0 (off)
+through 1 (default) to 2. Neither changes wave height.
+
+- `channel_aeration_strength` models light scattered by suspended bubbles
+  along the refracted ray in the top 34 cm. The bed grows less distinct
+  with optical path length. The water still reflects the sky and objects.
+- `channel_foam_strength` covers a fraction of the surface in the strongest
+  streaks, reducing both reflection and transmission.
+
+Turning off obstacle wakes still permits whitewater on fast shallow reaches.
+`inspect_planet_runtime` reports both scales and the source estimates
+`channel_aeration_potential` and `channel_foam_potential` at the actor
+before local obstacles and shading.
 
 The renderer estimates aeration from speed, depth, rock and gravel
 exposure, and the Froude number `speed / sqrt(gravity * depth)`. The depth
@@ -405,7 +413,9 @@ ramp from 0.72 to 1.5 suppress slow films and deep quiet reaches. The
 second source is pressure relative to obstacle radius and incident speed,
 concentrated along the shoulders and downstream shear layers. These
 thresholds are visual tuning parameters. They do not predict air volume.
-Overlapping short advection intervals move irregular patches with the
-deflected current. Bubbles receive sun, shadow and ambient light and
-reduce transmission and reflection. There is no persistent particle
-inventory or foam transport after the source disappears.
+The shader blends two overlapping parcels travelling with the deflected
+current. Each new parcel enters at zero weight with a distinct spatial
+offset. The sequence wraps with the existing 600 second water clock.
+Both components receive sun, shadow and ambient light. These are optical
+approximations with no persistent inventory or transport after the source
+disappears. The regional river does not add a dye to Earthwork liquid columns.
