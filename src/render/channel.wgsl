@@ -11,6 +11,36 @@ fn channel_tile(p:vec2<f32>,fp:f32,layer:i32,metric:vec2<f32>)->SurfaceSample {
     return SurfaceSample(vec4<f32>(albedo,color.a),vec4<f32>(1.,(mask.r-0.5)*metric.y,1.,1.),vec4<f32>(0.));
 }
 
+// Each vertex of a triangular lattice owns one rigid texture frame.
+// Neighbours share frames on their common edge, including the height map.
+fn bank_patch(p:vec2<f32>,fp:f32,layer:i32,metric:vec2<f32>,cell:vec2<i32>)->SurfaceSample {
+    let h=meadow_hash(bitcast<u32>(cell.x)*0x27d4eb2fu ^ bitcast<u32>(cell.y)*0x165667b1u ^ u32(layer+31));
+    let shift=unpack2x16unorm(h);
+    let angle=f32(meadow_hash(h)&65535u)*0.0000958738;
+    let axis=vec2<f32>(cos(angle),sin(angle));
+    let q=vec2<f32>(dot(axis,p),dot(vec2<f32>(-axis.y,axis.x),p));
+    return channel_tile(q+shift*metric.x,fp,layer,metric);
+}
+
+fn bank_material(p:vec2<f32>,fp:f32,layer:i32,metric:vec2<f32>)->SurfaceSample {
+    let grid=vec2<f32>(p.x-0.5773503*p.y,1.1547005*p.y)/(0.72*metric.x);
+    let cell=vec2<i32>(floor(grid));
+    let f=fract(grid);
+    let upper=f.x+f.y>1.;
+    let t=select(f,1.-f,upper);
+    let bary=max(vec3<f32>(1.-t.x-t.y,t),vec3<f32>(0.));
+    let w=bary*bary*bary;
+    let a=bank_patch(p,fp,layer,metric,cell+select(vec2<i32>(0),vec2<i32>(1),upper));
+    let b=bank_patch(p,fp,layer,metric,cell+select(vec2<i32>(1,0),vec2<i32>(0,1),upper));
+    let c=bank_patch(p,fp,layer,metric,cell+select(vec2<i32>(0,1),vec2<i32>(1,0),upper));
+    // Bias overlaps toward protruding grains to keep pebble edges distinct.
+    let heights=vec3<f32>(a.response.y,b.response.y,c.response.y);
+    let weights=w*exp2(heights*(3./max(metric.y,0.0001)));
+    let k=weights/dot(weights,vec3<f32>(1.));
+    return SurfaceSample(a.color*k.x+b.color*k.y+c.color*k.z,
+        vec4<f32>(1.,dot(heights,k),1.,1.),vec4<f32>(0.));
+}
+
 fn mapped_channel(v:VertexOut,fp:f32)->SurfaceSample {
     let p=v.material_projection_weights.yz;
     let metric=globals.channel_metric;
@@ -58,16 +88,12 @@ fn mapped_channel(v:VertexOut,fp:f32)->SurfaceSample {
     let steep=1.-smoothstep(0.48,0.85,abs(dot(n,ambient_up())));
     let bare=smoothstep(0.08,0.93,max(steep,v.chart0.y)+0.35*(grain-0.5));
     let gravel=smoothstep(0.,0.82,v.chart0.z+0.37*(field-0.5));
-    // Blend independently rotated patches so the same large cobble never
-    // repeats in rows. The same mixture applies to the relief.
-    let a=channel_tile(p,fp,2,metric.zw);
-    let b=channel_tile(vec2<f32>(0.8*p.x-0.6*p.y,0.6*p.x+0.8*p.y),fp,2,metric.zw);
-    var bed_sample=sample_mix(a,b,smoothstep(0.32,0.68,field+0.18*(grain-0.5)));
+    var bed_sample=bank_material(p,fp,2,metric.zw);
     let coarse=0.29+0.71*gravel;
     let sand=vec3<f32>(0.29,0.20,0.115)*(0.55+0.6*grain+0.25*field);
     bed_sample.color=vec4<f32>(mix(sand,bed_sample.color.rgb,coarse),bed_sample.color.w);
     bed_sample.response.y*=coarse;
-    if bare>0. {bed_sample=sample_mix(bed_sample,channel_tile(p,fp,0,metric.xy),bare);}
+    if bare>0. {bed_sample=sample_mix(bed_sample,bank_material(p,fp,0,metric.xy),bare);}
     bed_sample.response.x=cover;
     bed_sample.response.y*=cover;
     return bed_sample;

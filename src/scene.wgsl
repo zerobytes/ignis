@@ -1843,6 +1843,35 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
         material.low.w=mix(material.low.w,channel.color.w,channel.response.x);
         material.response.w=mix(material.response.w,0.035,channel.response.x);
     }
+    // The floor between nearby blades is soil and litter. Keep its relief
+    // anchored to the same frame as the roots through planet rebases.
+    var loam=vec4<f32>(0.);
+    var soil_weight=0.;
+    if globals.atmosphere_detail.w>0. && globals.planet_optics.x==0. && in.material>0u && in.material<=u32(globals.planet_space.w) {
+        let fp=max(length(px),length(py));
+        soil_weight=(1.-smoothstep(0.012,0.065,fp))*(1.-smoothstep(8.,42.,distance(in.world,globals.view_position.xyz)));
+        if soil_weight>0. && channel.response.x<1. {
+            let rel=in.world-globals.planet_eye_high.xyz;
+            let q=vec2<f32>(dot(rel,globals.planet_axis0.xyz),dot(rel,globals.planet_axis2.xyz));
+            let salt=bitcast<u32>(globals.grass_far[1].y);
+            let r=vec2<f32>(0.6*q.x-0.8*q.y,0.8*q.x+0.6*q.y);
+            let humus=meadow_grain(q*3.7,salt);
+            let clods=meadow_grain(r*26.+humus,salt^311u)*meadow_fade(0.038,fp);
+            let grit=meadow_grain(q*113.+clods,salt^137u)*meadow_fade(0.009,fp);
+            let straw=meadow_grain(r*vec2<f32>(12.,172.)+humus*3.,salt^109u);
+            let litter=smoothstep(0.23,0.43,straw+0.22*clods)*meadow_fade(0.006,fp);
+            let dirt=vec3<f32>(0.094,0.061,0.033)*(1.+0.74*humus+0.91*clods+0.84*grit);
+            loam=vec4<f32>(mix(dirt,vec3<f32>(0.24,0.164,0.063),litter),
+                (0.006*clods+0.0017*grit+0.001*litter)*soil_weight*(1.-channel.response.x));
+        }
+    }
+    let soil_gradient=vec2<f32>(dpdx(loam.w),dpdy(loam.w));
+    if soil_weight>0. {
+        let cap=0.42*vec2<f32>(length(px),length(py));
+        let bump=clamp(soil_gradient,-cap,cap);
+        hx+=bump.x;
+        hy+=bump.y;
+    }
     let delta_h=vec2<f32>(dpdx(channel.response.y),dpdy(channel.response.y));
     if channel.response.x>0. {
         let limit=0.58*vec2<f32>(length(px),length(py));
@@ -2015,6 +2044,8 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
             soil_exposure=1.-0.92*turf;
             material.low.w=mix(material.low.w,0.82,turf);
         }
+        let floor_mix=soil_weight*clamp(0.86-0.46*channel.response.x,0.,1.);
+        meadow=mix(meadow,loam.xyz,floor_mix);
         base=mix(base,meadow,slope*region*height);
     }
     if channel.response.x>0. {
