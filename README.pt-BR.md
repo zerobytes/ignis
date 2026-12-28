@@ -41,6 +41,19 @@ e traz novos controles para [braços](docs/anatomy-muscles.md) e
 
 [Notas da versão](docs/releases/0.3.0.md) · [Origem das imagens](docs/media/README.md)
 
+## O que um guarda sabe?
+
+Um guarda ouve um passo atrás do muro. O som indica um lugar para
+investigar. Se o jogador voltar pelo mesmo caminho, a pista continua
+onde o passo aconteceu. Se o guarda avistar o jogador, pode
+avisar um aliado pelo rádio e incluir o instante da observação.
+
+No [modo perceptivo](docs/commands.md#audição-e-ruídos-pontuais), cada guarda
+age com as pistas que tem. Dê aos dois as mesmas prioridades e varie os
+[nove traços de personalidade](docs/npc-mind.md). Um pode avançar enquanto
+o outro recua. Use `inspect_npc_mind` para comparar as pontuações, o motivo
+de cada escolha e quando cada guarda voltará a decidir. Tudo roda offline.
+
 ## O que você pode construir
 
 Crie paisagens e bibliotecas de plantas editáveis, modele personagens e objetos,
@@ -52,18 +65,26 @@ O código público reúne os sistemas abaixo.
 | **[Renderização Ignis Horizon](docs/features.md#ignis-horizon-rendering)** | Iluminação e sombras nativas, geometria compartilhada, visibilidade/oclusão GPU, residência e representações distantes orientadas pela atmosfera. |
 | **[Materiais e detalhes de superfície](docs/features.md#materials-and-surface-detail)** | Cor, rugosidade, bump e detalhe triplanar procedurais; dielétricos/metais; recorte, translucidez, aditivo e vidro de lâmina fina. |
 | **[Mundos, terrenos e planetas](docs/features.md#worlds-terrain-and-planets)** | Terrenos e cristas editáveis, formas e cavidades, colisão, coordenadas globais e runtime planetário experimental com caminhada e LOD da superfície ao globo. |
-| **[Botânica procedural](docs/features.md#procedural-botany)** | Árvores, palmeiras, gramas e arbustos por órgãos e curvas; ramificação, idade/vigor, raízes, contrafortes e colo. Laboratório separado de deformação/crescimento/poda. |
+| **[Mundos contínuos](docs/procedural-overworld.md)** | Combine biomas por temperatura e umidade. Terreno e colisão usam o mesmo campo de alturas enquanto o jogador local atravessa os limites dos blocos. |
+| **[Hidrografia regional](docs/hydrography.md)** | Delimite bacias, escave leitos de rios e determine em que altura os lagos transbordam antes de publicar os blocos da região. |
+| **[Earthwork](docs/earthwork.md)** | Escave, deposite e nivele camadas de solo durante o jogo. Material solto desliza, a água rasa escoa e os blocos alterados atualizam seus colisores. |
+| **[Clima e vegetação](docs/weather.md)** | A chuva molha as superfícies, a neve se acumula nos galhos e no solo e o degelo alimenta a água na superfície. A parte exposta de cada folha de grama reage ao vento e ao contato. |
+| **[Botânica procedural](docs/botany-species.md)** | Gere plantas distintas de uma mesma espécie com regras de ramificação, disposição das folhas e raízes. Explore idade, poda e deformação nas [ferramentas de botânica](docs/features.md#procedural-botany). |
 | **[Personagens paramétricos](docs/features.md#parametric-characters)** | Proporções do corpo, postura, controles locais de rosto/orelhas/lábios/nariz, manipuladores XYZ com simetria e regeneração preservando a fonte. |
 | **[Modelagem e escultura](docs/features.md#modeling-and-sculpting)** | Edição de vértices/arestas/faces, extrusão/inset/bevel, pincéis e refinamento local, sweeps, junções orgânicas e objetos compostos. |
 | **[Física e controle do jogador](docs/features.md#physics-and-player-control)** | Simulação fixa ou contínua, colisão, controladores, rampas/degraus, gatilhos e exploração em primeira/terceira pessoa. |
 | **[Percepção e personalidade dos NPCs](docs/features.md#npc-perception-and-personality)** | Visão, audição, passos, memória, busca, relações, comunicação, inteligência, traços independentes e decisões inspecionáveis. |
 | **[Navegação, tática e interação](docs/features.md#navigation-tactics-and-interaction)** | Rotas geradas, circulação terrestre/aérea, caminhada/salto/planagem/voo, cobertura/flanco, ordens/formações, agendas, necessidades, objetos e diálogo estruturado. |
 | **[Habilidades e combate](docs/features.md#abilities-and-combat)** | Recursos/cooldowns, casts/canalização/interrupções, projéteis, dano/cura, buffs, dissipação, áreas, auras, morte e ressurreição. |
-| **[Populações e nascimento](docs/features.md#populations-and-spawning)** | Templates, identidade individual persistente, regiões seeded/ponderadas, geradores de população e ondas finitas. |
+| **[Combate e suporte dos NPCs](docs/programs.md)** | Calcule ameaça por dano e cura, coordene curadores para atender aliados feridos, reaja a disfarces e investigue corpos visíveis. |
+| **[Populações e nascimento](docs/features.md#populations-and-spawning)** | Gere indivíduos com identidade persistente em regiões e ondas com pesos por modelo. O [nível de detalhe da simulação](docs/simulation-lod.md) ajusta a frequência de decisões pela distância e suspende regiões distantes. |
 | **[Neblina, vapor e fumaça](docs/mist.md)** | Bancos de neblina com luz e sombras, plumas ao vento, gás pesado junto ao solo, esteiras de corpos e eventos de contato. |
 | **[Ignis Director](docs/director.md)** | Filme uma cena pausada com múltiplas câmeras, trajetórias, iluminação e cortes. Exporte quadros PNG ou vídeo H.264 sem áudio pelo editor ou MCP. |
 | **[Animação e áudio](docs/features.md#animation-and-audio)** | Rigs/clipes, retarget, IK visual e root motion opcional; mixagem PCM espacial, eventos e saída opcional em dispositivo. |
-| **[Multiplayer e runtime de atores](docs/features.md#multiplayer-and-actor-runtime)** | [Personagens persistentes](docs/multiplayer-characters.md), sessões QUIC/TLS autoritativas opcionais, controles escopados, réplica/reconexão e ensaios documentados de 1.000 jogadores locais/loopback. |
+| **[Multiplayer e runtime de atores](docs/features.md#multiplayer-and-actor-runtime)** | Hospede [salas](docs/multiplayer-rooms.md) ou rode um servidor autoritativo QUIC/TLS. Um servidor dedicado pode [salvar o mundo e os personagens juntos](docs/multiplayer-persistence.md). O modo individual funciona offline. Veja a [persistência dos personagens](docs/multiplayer-characters.md) e os [ensaios locais e em loopback com 1.000 jogadores](docs/features.md#multiplayer-and-actor-runtime). |
+| **[Partículas e efeitos visuais](docs/features.md#particles-and-vfx)** | Efeitos reproduzíveis por seed, curvas de vida, sprites instanciados na GPU, fogo procedural e prévia no editor e via MCP. |
+| **[Vento espacial e malhas livres](docs/wind.md)** | Correntes, rajadas e vórtices. Superfícies finas rígidas recebem forças aerodinâmicas e torque em cenas locais compatíveis. |
+| **[Interface de jogo](docs/game-ui.md)** | Componentes, layouts e temas versionados, eventos e edição visual com persistência e desfazer via MCP e CLI. Ferramentas em estágio inicial. |
 | **[Editor, MCP e persistência](docs/features.md#editor-mcp-and-persistence)** | Projetos, áreas de trabalho, navegador de arquivos, comandos tipados, undo/redo, capturas reais, comparação de imagens, replay, checkpoints e saves portáteis. |
 
 O **[guia completo de recursos, em inglês](docs/features.md)** detalha as
