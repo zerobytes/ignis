@@ -304,11 +304,10 @@ impl Host {
         self.owner_sent.retain(|id, _| self.links.contains_key(id));
         if !engine.playing
             && let Some(p) = &mut self.progress
+            && let Err(error) = p.save(engine, false)
         {
-            if let Err(error) = p.save(engine, false) {
-                self.close(engine);
-                return Err(error);
-            }
+            self.close(engine);
+            return Err(error);
         }
         Ok(())
     }

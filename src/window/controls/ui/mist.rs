@@ -3,19 +3,20 @@
 use super::lighting::{color, percentage};
 use super::*;
 use crate::mist::{Climate, Document, Kind, MAX_BANKS, MAX_ZONES, Mode, Preset, Quality, Zone};
+use std::ops::RangeInclusive;
 
 fn number(
     ui: &mut Ui,
     name: &str,
     value: &mut f32,
-    min: f64,
-    max: f64,
+    range: RangeInclusive<f64>,
     scale: f64,
     unit: &str,
     digits: usize,
 ) {
     let mut v = f64::from(*value);
-    if row_with_scale(ui, name, &mut v, min..=max, min..=scale, unit, digits) {
+    let slider = *range.start()..=scale;
+    if row_with_scale(ui, name, &mut v, range, slider, unit, digits) {
         *value = v as f32;
     }
 }
@@ -28,11 +29,11 @@ fn fog(zone: &Zone) -> bool {
 
 fn sources(ui: &mut Ui, zone: &mut Zone, origin: [f32; 3]) {
     ui.checkbox(&mut zone.enabled, "Banco ativo");
-    number(ui, "Densidade", &mut zone.density, 0., 16., 0.8, " /m", 4);
+    number(ui, "Densidade", &mut zone.density, 0.0..=16.0, 0.8, " /m", 4);
     color(ui, "Cor da neblina", &mut zone.color);
     let bottom = zone.center[1] - zone.size[1] * 0.5;
     let old_height = zone.size[1];
-    number(ui, "Altura", &mut zone.size[1], 0.05, 100000., 40., " m", 2);
+    number(ui, "Altura", &mut zone.size[1], 0.05..=100000.0, 40., " m", 2);
     if old_height != zone.size[1] {
         zone.center[1] = bottom + 0.5 * zone.size[1];
     }
@@ -41,8 +42,7 @@ fn sources(ui: &mut Ui, zone: &mut Zone, origin: [f32; 3]) {
         ui,
         "Escala dos detalhes",
         &mut zone.scale_m,
-        0.05,
-        500.,
+        0.05..=500.0,
         40.,
         " m",
         2,
@@ -68,8 +68,7 @@ fn sources(ui: &mut Ui, zone: &mut Zone, origin: [f32; 3]) {
             ui,
             "Largura",
             &mut zone.size[0],
-            0.05,
-            100000.,
+            0.05..=100000.0,
             250.,
             " m",
             1,
@@ -78,8 +77,7 @@ fn sources(ui: &mut Ui, zone: &mut Zone, origin: [f32; 3]) {
             ui,
             "Profundidade",
             &mut zone.size[2],
-            0.05,
-            100000.,
+            0.05..=100000.0,
             250.,
             " m",
             1,
@@ -88,8 +86,7 @@ fn sources(ui: &mut Ui, zone: &mut Zone, origin: [f32; 3]) {
             ui,
             "Suavidade das bordas",
             &mut zone.softness,
-            0.001,
-            1.,
+            0.001..=1.0,
             1.,
             "",
             3,
@@ -100,8 +97,7 @@ fn sources(ui: &mut Ui, zone: &mut Zone, origin: [f32; 3]) {
                 ui,
                 "Margem de deslocamento",
                 &mut bank.margin_m,
-                0.1,
-                512.,
+                0.1..=512.0,
                 128.,
                 " m",
                 1,
@@ -114,8 +110,7 @@ fn sources(ui: &mut Ui, zone: &mut Zone, origin: [f32; 3]) {
                 ui,
                 "Tempo de reposição",
                 &mut bank.refill_s,
-                0.1,
-                300.,
+                0.1..=300.0,
                 30.,
                 " s",
                 1,
@@ -124,8 +119,7 @@ fn sources(ui: &mut Ui, zone: &mut Zone, origin: [f32; 3]) {
                 ui,
                 "Tempo de dissipação",
                 &mut bank.decay_s,
-                0.1,
-                300.,
+                0.1..=300.0,
                 60.,
                 " s",
                 1,
@@ -136,8 +130,7 @@ fn sources(ui: &mut Ui, zone: &mut Zone, origin: [f32; 3]) {
                 ui,
                 "Assentamento",
                 &mut bank.settling_mps,
-                0.,
-                10.,
+                0.0..=10.0,
                 2.,
                 " m/s",
                 2,
@@ -201,8 +194,7 @@ fn formation(ui: &mut Ui, a: &mut Climate) {
         ui,
         "Densidade ambiental",
         &mut a.density,
-        0.,
-        4.,
+        0.0..=4.0,
         0.8,
         " /m",
         4,
@@ -211,15 +203,14 @@ fn formation(ui: &mut Ui, a: &mut Climate) {
         ui,
         "Altura ambiental",
         &mut a.height_m,
-        0.1,
-        150.,
+        0.1..=150.0,
         40.,
         " m",
         1,
     );
     color(ui, "Cor ambiental", &mut a.color);
     percentage(ui, "Umidade", &mut a.humidity, 100.);
-    number(ui, "Resfriamento", &mut a.cooling_c, 0., 30., 30., " °C", 1);
+    number(ui, "Resfriamento", &mut a.cooling_c, 0.0..=30.0, 30., " °C", 1);
     ui.collapsing("Água, solo e árvores", |ui| {
         percentage(ui, "Floresta", &mut a.forest, 400.);
         percentage(ui, "Água parada", &mut a.water, 400.);
@@ -243,8 +234,7 @@ fn quality(ui: &mut Ui, doc: &mut Document) {
         ui,
         "Alcance ambiental",
         &mut doc.distance_m,
-        4.,
-        512.,
+        4.0..=512.0,
         512.,
         " m",
         0,

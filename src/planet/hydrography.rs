@@ -31,7 +31,7 @@ impl Region {
             return Err(invalid("Watershed bank_detail must be in 0..4"));
         }
         if !(17..=513).contains(&self.resolution)
-            || self.resolution % 2 == 0
+            || self.resolution.is_multiple_of(2)
             || !(0.25..=1000.).contains(&self.spacing_meters)
             || self.spacing_meters * f64::from(self.resolution) > r * 0.2
             || self.origin.altitude_meters != 0.

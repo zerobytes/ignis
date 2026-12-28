@@ -135,6 +135,7 @@ impl Flow {
             if old.is_empty() {
                 self.display.push(water::regional::View::new(&next));
             }
+            let local_heights = if l == 0 { heights.as_slice() } else { &[] };
             for i in 0..next.active.len() {
                 let p = start + xy(i, SIDES[l]);
                 let prior = old.get(l).and_then(|o| o.index(p).map(|j| (o, j)));
@@ -144,8 +145,10 @@ impl Flow {
                     next.base_depth[i] = o.base_depth[j];
                     next.base_velocity[i] = o.base_velocity[j];
                     o.grid.columns[j].height
-                } else if l == 0 && heights[i].is_finite() {
-                    heights[i] + anchor.pose.altitude_meters as f32
+                } else if let Some(&height) = local_heights.get(i)
+                    && height.is_finite()
+                {
+                    height + anchor.pose.altitude_meters as f32
                 } else {
                     let pos = next.centre(i) - self.offset;
                     let (unit, _) = anchor.unproject(Vec3::new(pos.x, 0., pos.y).as_dvec3());
@@ -229,13 +232,22 @@ fn patch_index(start: IVec2, p: IVec2) -> Option<usize> {
         .then(|| d.y as usize * SIDE + d.x as usize)
 }
 
-struct Shower<'a> {
+pub(super) struct Shower<'a> {
     settings: &'a Surfaces,
     rain: f64,
     dt: f64,
     evaporation: f64,
 }
-impl Shower<'_> {
+impl<'a> Shower<'a> {
+    pub(super) fn new(settings: &'a Surfaces, rain: f64, dt: f64, loss: f32) -> Self {
+        Self {
+            settings,
+            rain,
+            dt,
+            evaporation: f64::from(loss) * dt / 3_600_000.,
+        }
+    }
+
     fn deposit(&self, s: &mut Inventory, melt: f64, cover: f64) -> f64 {
         let canopy = &mut s.stores.canopy;
         let drip = intercept(
@@ -267,11 +279,8 @@ impl Flow {
         centre: Vec2,
         melt: &[f64; N],
         open_melt: f64,
-        rain: f64,
-        dt: f64,
-        loss: f32,
         body: Option<(Vec3, f32)>,
-        s: &Surfaces,
+        shower: Shower<'_>,
     ) {
         let started = std::time::Instant::now();
         let mut t = Totals {
@@ -280,12 +289,12 @@ impl Flow {
             view_shifts: self.totals.view_shifts,
             ..Totals::default()
         };
-        let shower = Shower {
+        let Shower {
             settings: s,
             rain,
             dt,
-            evaporation: f64::from(loss) * dt / 3_600_000.,
-        };
+            ..
+        } = shower;
         shower.deposit(&mut self.background, open_melt, 0.);
         let outer_area = f64::from(self.levels.last().unwrap().grid.cell).powi(2);
         for parked in self.parked.values_mut() {

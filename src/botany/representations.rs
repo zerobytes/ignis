@@ -367,20 +367,26 @@ impl Pack {
         self.validate()
     }
     pub fn validate(&self) -> Result<()> {
-        if let Some(snow) = &self.snow {
-            if (!snow.is_empty() && snow.len() != self.foliage.len())
-                || snow.iter().zip(&self.foliage).any(|(levels, f)| levels.iter().any(|level| {
-                    level.indices.len() % 3 != 0
-                        || level.indices.iter().any(|&i| i as usize >= level.samples.len())
-                        || (!level.burial.is_empty() && level.burial.len() != level.buried.len())
-                        || level.burial.iter().any(|[d,c]| !(1..=30).contains(d) || !(1..=32).contains(c))
-                        || level.buried.iter().any(|&i| i as usize >= f.placements.len())
-                        || level.samples.iter().any(|s| !s.base.is_finite()
-                            || !s.normal.is_finite() || !s.relief.is_finite())
-                }))
-            {
-                return Err(invalid("Invalid canopy snow surface"));
-            }
+        if self.snow.as_ref().is_some_and(|snow| {
+            (!snow.is_empty() && snow.len() != self.foliage.len())
+                || snow.iter().zip(&self.foliage).any(|(levels, foliage)| {
+                    levels.iter().any(|level| {
+                        !level.indices.len().is_multiple_of(3)
+                            || level.indices.iter().any(|&i| i as usize >= level.samples.len())
+                            || (!level.burial.is_empty() && level.burial.len() != level.buried.len())
+                            || level.burial.iter().any(|[depth, coverage]| {
+                                !(1..=30).contains(depth) || !(1..=32).contains(coverage)
+                            })
+                            || level.buried.iter().any(|&i| i as usize >= foliage.placements.len())
+                            || level.samples.iter().any(|sample| {
+                                !sample.base.is_finite()
+                                    || !sample.normal.is_finite()
+                                    || !sample.relief.is_finite()
+                            })
+                    })
+                })
+        }) {
+            return Err(invalid("Invalid canopy snow surface"));
         }
         if self.version != 6 {
             return Err(invalid("Plant render package version is not 6"));

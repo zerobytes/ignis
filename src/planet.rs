@@ -58,7 +58,7 @@ fn operations<'de, D: serde::Deserializer<'de>>(
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Relief {
-    Watershed { region: hydrography::Region },
+    Watershed { region: Box<hydrography::Region> },
     Surface {
         program: Box<crate::terrain::surface::Program>,
     },

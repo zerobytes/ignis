@@ -1,5 +1,6 @@
 //! Continuous channel cross-sections shared by the workshop bake, terrain,
 //! collision, water and placement queries. Routing stays on the coarse grid.
+use super::geology::BankPosition;
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -252,7 +253,14 @@ impl Channels {
         let cut = if let Some(g) = self.form.geology
             && best > 0.
         {
-            let (net, bed) = g.shape(self.form, point, best, competence, inner, margin, fade);
+            let (net, bed) = g.shape(
+                self.form,
+                point,
+                best,
+                competence,
+                BankPosition { inner, margin },
+                fade,
+            );
             water.bed = Some(bed);
             // Even a thin mantle can keep a low-flow path through an outcrop.
             bank = bank.min(net * 0.55 + best * margin);

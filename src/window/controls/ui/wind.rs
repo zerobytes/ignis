@@ -192,7 +192,7 @@ fn refinement(ui: &mut Ui, game: &crate::engine::Engine, commands: &mut Vec<Comm
             let (cells, limited, ms) = game.wind_refinement_stats();
             hint(
                 ui,
-                &format!(
+                format!(
                     "{cells} amostras · {limited} regiões limitadas · {ms:.2} ms por atualização"
                 ),
             );

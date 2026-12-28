@@ -73,6 +73,11 @@ fn smooth(x: f64) -> f64 {
     t * t * (3. - 2. * t)
 }
 
+pub(super) struct BankPosition {
+    pub inner: f64,
+    pub margin: f64,
+}
+
 impl Geology {
     pub(super) fn validate(self) -> Result<()> {
         if self
@@ -103,8 +108,7 @@ impl Geology {
         point: DVec2,
         potential: f64,
         grade: f64,
-        inner: f64,
-        margin: f64,
+        BankPosition { inner, margin }: BankPosition,
         fade: f64,
     ) -> (f64, Bed) {
         let seed = u64::from(self.seed);

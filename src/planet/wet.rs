@@ -558,11 +558,8 @@ impl Patch {
                 centre,
                 &released,
                 melt,
-                dose - solid,
-                seconds,
-                loss,
                 foot,
-                settings,
+                flow::Shower::new(settings, dose - solid, seconds, loss),
             );
         }
     }

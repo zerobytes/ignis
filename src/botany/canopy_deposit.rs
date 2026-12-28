@@ -367,11 +367,11 @@ impl Surface {
             for j in 0..3 {
                 let (a, b) = key(face[j], face[(j + 1) % 3]);
                 let q = point(face[(j + 2) % 3]);
-                if let Some((normal, other)) = edges.insert((a, b), (n, q)) {
-                    if n.dot(normal) < 0.91 {
-                        let mid = (point(a) + point(b)) * 0.375 + (q + other) * 0.125;
-                        splits.insert((a, b), mid);
-                    }
+                if let Some((normal, other)) = edges.insert((a, b), (n, q))
+                    && n.dot(normal) < 0.91
+                {
+                    let mid = (point(a) + point(b)) * 0.375 + (q + other) * 0.125;
+                    splits.insert((a, b), mid);
                 }
             }
         }

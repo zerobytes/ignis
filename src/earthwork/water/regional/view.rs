@@ -206,7 +206,7 @@ pub(crate) fn draw(views: &mut [View], centre: Vec2, out: &mut Vec<Vertex>) {
             };
             let bank = if sample.depth <= threshold {
                 (0..4)
-                    .map(|k| corner(k))
+                    .map(&corner)
                     .filter(|(s, _, split)| !split && s.depth > threshold)
                     .map(|(s, _, _)| s.height)
                     .min_by(f32::total_cmp)
