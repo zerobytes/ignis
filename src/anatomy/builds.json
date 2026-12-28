@@ -11,7 +11,7 @@
   },
   "orc": {
     "stature_scale": 1.30,
-    "frame": {"shoulders":1.67,"chest":1.69,"waist":1.36,"hips":1.45,"limb_width":1.56,"arm_length":1.14,"leg_length":0.93,"neck":1.59,"head_forward":0.043,"jaw":1.23,"head_drop":0.018,"arm_outset":0.021,"shoulder_lift":0.032,"arm_bulk":0.46,"stance":0.035},
+    "frame": {"shoulders":1.67,"chest":1.69,"waist":1.36,"hips":1.45,"limb_width":1.56,"arm_length":1.14,"leg_length":0.93,"neck":1.59,"head_forward":-0.012,"jaw":1.23,"head_drop":0.0,"arm_outset":0.021,"shoulder_lift":0.016,"arm_bulk":0.46,"stance":0.035},
     "growth": {"chest":1.83,"abdomen":1.52,"back":1.68,"shoulders":1.79,"arms":1.68,"forearms":1.73,"hips":1.36,"thighs":1.48,"calves":1.47,"neck":1.42}
   }
 }
