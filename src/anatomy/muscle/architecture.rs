@@ -58,7 +58,7 @@ impl Sheet {
 
 impl Bundle {
     pub(super) fn footprint(&self, recipe: &Recipe) -> Option<Sheet> {
-        let rib = recipe.shoulder_ratio / 0.224;
+        let rib = recipe.trunk_span() / 0.224;
         let height = (0.77 - recipe.hip_ratio) / 0.25;
         let hip = recipe.pelvis_ratio / 0.108;
         let key = self.id.rsplit_once('_')?.0;

@@ -242,7 +242,7 @@ impl Tissues {
         for (side, ribs) in [1., -1.].into_iter().zip(&body.ribs) {
             let waist = input
                 .settings
-                .wall_span(recipe.pelvis_ratio * 0.5, recipe.shoulder_ratio * 0.5);
+                .wall_span(recipe.pelvis_ratio * 0.5, recipe.trunk_span() * 0.5);
             let costal = ribs[9].at(0.5).x.abs();
             let crest = recipe.pelvis_ratio * 0.5 * recipe.iliac_flare;
             let stations = [

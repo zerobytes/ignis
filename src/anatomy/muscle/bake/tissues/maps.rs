@@ -428,7 +428,7 @@ impl Bust {
     ) -> Result<()> {
         let xf = sample.xf[body.landmark("spine_10")];
         let inv = xf.inverse();
-        let half = r.shoulder_ratio * r.rib_width * 0.43;
+        let half = r.rib_span() * 0.43;
         let rx = 0.5 * half * self.breadth;
         let lower = 0.012 + 0.66 * rx;
         // The root stays on the chest as the point of maximum

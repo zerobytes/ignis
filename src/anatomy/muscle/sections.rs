@@ -97,7 +97,7 @@ impl Bundle {
             // Splitting the extension between centre and radius preserves
             // the medial edge and keeps both attachments in place.
             self.dorsal_reach =
-                recipe.shoulder_ratio * 0.076 * (volume.sqrt() - 1.).clamp(-0.45, 1.45);
+                recipe.trunk_span() * 0.076 * (volume.sqrt() - 1.).clamp(-0.45, 1.45);
         }
         self.radii[0] *= gain[0];
         self.radii[1] *= gain[1];

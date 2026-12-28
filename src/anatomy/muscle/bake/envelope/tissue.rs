@@ -5,7 +5,7 @@ impl Bust {
     pub(super) fn apply(&self, grid: &mut Grid, body: &Body, r: &Recipe) -> Result<()> {
         // Use the actual anterior support on each side, including fat and fascia.
         // The base overlaps the chest. The upper pole tapers into the rib cage.
-        let half = r.shoulder_ratio * r.rib_width * 0.43;
+        let half = r.rib_span() * 0.43;
         let rx = 0.5 * half * self.breadth;
         let depth = self.projection_mm / 1800.;
         let cy = 0.75 - self.drop_mm / 1800.;

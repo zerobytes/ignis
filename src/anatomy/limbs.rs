@@ -133,12 +133,23 @@ impl Body {
             self.shape
                 .arch(scapula, r.clavicle(shoulder), 0.0053 * g, 1.);
         }
-        let elbow = if h {
+        let elbow = if let Some(p) = r.proportions {
+            shoulder
+                + Proportions::segment(
+                    s,
+                    p.upper_arm_ratio,
+                    p.upper_arm_out_deg,
+                    p.upper_arm_forward_deg,
+                )
+        } else if h {
             shoulder + vec3(s * (0.049 + r.arm_clearance), -0.177, 0.024)
         } else {
             vec3(x, 0.498, -0.387)
         };
-        let wrist = if h {
+        let wrist = if let Some(p) = r.proportions {
+            elbow
+                + Proportions::segment(s, p.forearm_ratio, p.forearm_out_deg, p.forearm_forward_deg)
+        } else if h {
             elbow + vec3(s * 0.045, -0.143, -0.047)
         } else {
             vec3(x, 0.135, -0.504)

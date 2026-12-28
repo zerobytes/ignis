@@ -77,7 +77,7 @@ impl Body {
             let b = |t, x, z| point(fore, e.lerp(w, t) + out * x + f * z);
             let wrist = point(hand, w); // resolved by seat_wrist before branching
             let scap = |x, v, z| point(blade, h + out * x + y * v + f * z);
-            let trunk = |x, v, z| point(chest, vec3(x * breadth * s, v, z));
+            let trunk = |x, v, z| point(chest, vec3(x * recipe.trunk_span() * 0.5 * s, v, z));
             let mut add = |id: &str, zone, form, path, across, radii, peak, tendons, response| {
                 all.push(Bundle {
                     id: format!("{id}_{suffix}"),

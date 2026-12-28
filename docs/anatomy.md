@@ -237,3 +237,46 @@ Read the new revision from `anatomy.templates`. Compile the
 fresh publish id. The floor rises 5 cm per metre of forward travel.
 Inspect the `walk.root_m` samples, which give root displacement in metres
 every 15 ticks relative to the bind pose, then step through the clip.
+
+## Humanoid recipe v2
+
+Start with `physiques.orc_v2` or `physiques.ape_humanoid` from
+`anatomy.templates`. Edit a copy, pass its `recipe` to `anatomy.compile`
+or the whole entry to `anatomy.muscles`. Both are editable proportions
+on the same upright rig. No species lookup occurs during generation.
+Keep v1 for existing characters and quadrupeds.
+
+Use `version: 2`, `plan: "humanoid"`, omit `arm_clearance` or set it to zero,
+and supply all six fields in `proportions`. For example, at 2 m this gives
+a 48 cm upper arm and a 40 cm forearm on each side.
+
+```json
+{
+  "upper_arm_ratio": 0.24, "forearm_ratio": 0.20,
+  "upper_arm_out_deg": 12, "forearm_out_deg": 8,
+  "upper_arm_forward_deg": -5, "forearm_forward_deg": 14
+}
+```
+
+Each length is 0.07–0.42 times reference stature. Each direction is
+absolute in bind space. Out (0–70°) measures from down toward the side,
+then forward (−55–55°) tilts toward −Z. Changing the angles preserves
+segment lengths. Hand size is independent of forearm length.
+
+| Recipe field | V2 range | Meaning |
+| --- | --- | --- |
+| hip_ratio | 0.29–0.60 | Hip height / stature |
+| thigh_share | 0.30–0.70 | Hip-to-knee share of vertical hip-to-ankle span |
+| shoulder_ratio | 0.12–0.44 | Shoulder separation / stature |
+| pelvis_ratio | 0.06–0.24 | Hip separation / stature |
+| rib_width | 0.55–1.95 | Thorax span factor relative to 0.214 of stature |
+| bone_girth | 0.55–2 | Bone thickness multiplier |
+| skull_scale | 0.65–1.4 | Head scale |
+| hand_scale | 0.65–2 | Hand scale |
+
+To retain the v1 rib cage width when migrating, set the new rib_width to
+old shoulder_ratio × old rib_width / 0.214. Inspect muscle attachments and
+clearance after editing. The ranges guard individual inputs, and combined
+extremes can still intersect. Thoracic height, hand orientation, soft
+tissue landmarks and the walk cycle retain upright human assumptions.
+Knuckle walking and species-specific skeletal topology are outside v2.

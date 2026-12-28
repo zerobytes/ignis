@@ -525,7 +525,7 @@ fn foundation(grid: &mut Grid, body: &Body, env: &Envelope, recipe: &Recipe) {
     let p = |name: &str| body.pivots.iter().position(|j| j.name == name).unwrap();
     let h = recipe.hip_ratio;
     let hip = recipe.pelvis_ratio * 0.5;
-    let chest = recipe.shoulder_ratio * 0.5;
+    let chest = recipe.trunk_span() * 0.5;
     for i in 0..=28 {
         let t = i as f32 / 28.;
         let y = h - 0.032 + (0.815 - h + 0.032) * t;
