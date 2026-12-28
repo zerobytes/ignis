@@ -1,4 +1,5 @@
 {
+  "skin": {"layer":"skin","body_fat_percent":20,"skin":{"thickness_mm":1.6,"tension":0.55,"regional_contrast":1}},
   "male_standard": {"body_fat_percent":20,"distribution":"balanced"},
   "female_standard": {"body_fat_percent":24,"distribution":"gluteofemoral",
     "bust":{"projection_mm":39,"breadth":0.93,"drop_mm":20},

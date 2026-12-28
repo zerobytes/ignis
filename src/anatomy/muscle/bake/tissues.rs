@@ -5,6 +5,7 @@ mod contact;
 mod grid;
 mod maps;
 mod pelvic;
+mod skin;
 mod surface;
 use self::grid::{Boundary, Grid};
 use super::*;
@@ -26,6 +27,7 @@ enum Layer {
     DeepAdipose,
     #[default]
     SuperficialAdipose,
+    Skin,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -33,6 +35,8 @@ enum Layer {
 pub(super) struct Tissues {
     /// Outermost compartment to publish. All boundaries are cumulative.
     layer: Layer,
+    /// Optional skin controls, only for layer "skin".
+    skin: Option<skin::Skin>,
     /// Adult external anatomy in the pelvic frame. Omit for a neutral study.
     adult_pelvis: Option<AdultPelvis>,
     /// Regional contrast and specialized deposition controls.
@@ -70,6 +74,7 @@ impl Default for Tissues {
     fn default() -> Self {
         Self {
             layer: Layer::default(),
+            skin: None,
             adult_pelvis: None,
             maps: Maps::default(),
             bust: None,
@@ -89,6 +94,12 @@ impl Default for Tissues {
 impl Tissues {
     pub(super) fn validate(&self, atlas: &[Bundle]) -> Result<()> {
         self.maps.validate()?;
+        if let Some(skin) = self.skin {
+            if !matches!(self.layer, Layer::Skin) {
+                return Err(invalid("skin controls require layer skin"));
+            }
+            skin.validate()?;
+        }
         if let Some(bust) = &self.bust {
             bust.validate()?;
         }
@@ -134,6 +145,7 @@ impl Tissues {
     }
     pub(super) fn color(&self) -> [f32; 3] {
         match self.layer {
+            Layer::Skin => [0.72, 0.78, 0.82],
             Layer::Interstitial => [0.64, 0.29, 0.19],
             Layer::Fascia => [0.63, 0.74, 0.78],
             Layer::DeepAdipose => [0.82, 0.40, 0.11],
@@ -445,8 +457,14 @@ impl Tissues {
             }
             measure("fascia", &field);
         }
+        // Keep only the regional label through adipose allocation.
+        let regions = matches!(self.layer, Layer::Skin)
+            .then(|| deposits.iter().map(|d| d.region).collect::<Vec<_>>());
         let mut composition = None;
-        if matches!(self.layer, Layer::DeepAdipose | Layer::SuperficialAdipose) {
+        if matches!(
+            self.layer,
+            Layer::DeepAdipose | Layer::SuperficialAdipose | Layer::Skin
+        ) {
             if let Some(percent) = self.body_fat_percent {
                 composition = Some(self.allocate(
                     percent,
@@ -488,7 +506,7 @@ impl Tissues {
                 }
             }
         }
-        let geometry = grid.extract(field, recipe.scale_m, pelvis.as_ref(), &contact)?;
+        let mut geometry = grid.extract(field, recipe.scale_m, pelvis.as_ref(), &contact)?;
         let mut settings = json!(self);
         if self.body_fat_percent.is_none() {
             settings["deep_mm"] = json!(self.deep_mm.unwrap_or(3.));
@@ -501,6 +519,14 @@ impl Tissues {
         let mut report = json!({"settings":settings,"cell_mm":grid.pitch*recipe.scale_m*1000.,
             "dimensions":grid.dims,"estimated_increment_cm3":volumes,"static_pose":true,
             "regions":atlas.iter().map(|b|(b.zone,self.deposit(b.zone,"").weight)).collect::<BTreeMap<_,_>>()});
+        if let Some(labels) = regions {
+            report["skin"] = self.skin.unwrap_or_default().cover(
+                &mut geometry,
+                &grid,
+                &labels,
+                recipe.scale_m,
+            )?;
+        }
         if let Some(summary) = composition {
             report["composition"] = summary;
         }
