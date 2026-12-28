@@ -45,6 +45,9 @@ impl Simulation {
                 }
             }
         }
+        if let Some(boat) = &world.boat {
+            boat.obstacles(world, out);
+        }
         world.fixed_obstacles(out);
         for b in out {
             b.blockage *= world.channel_wake_strength;
@@ -283,6 +286,9 @@ impl Simulation {
         if let Some(contact) = &mut world.contact {
             let sample = emitter.sample(glam::Vec3::Y * half, velocity);
             contact.step(previous, world.anchor, sample);
+            if let Some(boat) = &world.boat {
+                contact.helm(boat.attitude());
+            }
         }
         // Re-express the previous intentions too; they are observations, not an extra move.
         if let Some(state) = self.character_controllers.get_mut(id) {

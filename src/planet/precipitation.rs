@@ -322,3 +322,16 @@ impl World {
         );
     }
 }
+
+impl World {
+    // Same field frame as water_frame, without packing the entire GPU film per tick.
+    pub(super) fn pond_frame(&self) -> (Anchor, glam::Vec2, f32) {
+        let state = self.precipitation.as_ref();
+        let settings = state.map(|s| s.settings.event.surfaces).unwrap_or_default();
+        if let Some(s) = state.filter(|_| settings.enabled) && let Some(patch) = &s.patch {
+            let air = glam::Vec2::new(s.motion.wind.x as f32, s.motion.wind.z as f32);
+            return (patch.anchor, air / air.length().max(2.), settings.waves.wind);
+        }
+        (self.anchor, glam::Vec2::ZERO, settings.waves.wind)
+    }
+}

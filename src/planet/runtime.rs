@@ -149,6 +149,7 @@ struct Resource {
     normals: Arc<Vec<[f32; 3]>>,
 }
 pub(crate) struct World {
+    pub(crate) boat: Option<super::boat::State>,
     pub channel_wake_strength: f32,
     pub channel_foam_strength: f32,
     pub channel_aeration_strength: f32,
@@ -319,6 +320,7 @@ impl World {
         let mut out = Self {
             contact: None,
             channel_materials: None,
+            boat: None,
             channel_wake_strength: 1.,
             channel_foam_strength: 1.,
             channel_aeration_strength: 1.,

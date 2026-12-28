@@ -179,7 +179,7 @@ pub(super) enum Exposure {
 
 pub(super) struct Patch {
     tracks: tracks::Tracks,
-    anchor: Anchor,
+    pub(super) anchor: Anchor,
     origin: Vec2,
     sky_cover: SkyCover,
     cells: Vec<Site>,

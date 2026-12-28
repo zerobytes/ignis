@@ -1689,6 +1689,7 @@ pub struct Frame {
     pub(crate) water_film: Option<Arc<crate::planet::wet::Gpu>>,
     pub(crate) water_seconds: f32,
     pub(crate) channel_materials: Option<Arc<crate::render::channel::Images>>,
+    pub(crate) vehicle_vertices: Vec<crate::render::Vertex>,
     pub(crate) current_obstacles: Vec<crate::planet::hydrography::Obstacle>,
     pub(crate) perennial: Vec<crate::planet::hydrography::Draw>,
     pub(crate) weather_sky: Option<[f32; 3]>,
@@ -2204,6 +2205,7 @@ impl Frame {
         self.water_film = None;
         self.water_seconds = (tick % 36000) as f32 / 60.;
         self.perennial.clear();
+        self.vehicle_vertices.clear();
         self.current_obstacles.clear();
         self.channel_materials = None;
         self.planet_grass = None;
@@ -3101,6 +3103,7 @@ impl Frame {
         self.contact_waves.clone_from(&input.contact_waves);
         self.water_film.clone_from(&input.water_film);
         self.perennial.clone_from(&input.perennial);
+        self.vehicle_vertices.clone_from(&input.vehicle_vertices);
         self.current_obstacles.clone_from(&input.current_obstacles);
         self.channel_materials.clone_from(&input.channel_materials);
     }

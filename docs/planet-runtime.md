@@ -234,3 +234,50 @@ As reservas são systems para fonte/residência/física, e renderer/distant/shad
 sob coordenação com nanites. Mundo aprovado e cena botânica não são substituídos
 pela montagem planetária. O primeiro contrato puro acima está no commit4bd2003;
 a integração GPU incremental inicial está em74e3775.
+
+## Barco a motor no lago
+
+Em execução planetária local com câmera do jogador e hidrografia, **B**
+embarca o jogador e reposiciona o barco em águas abertas. O mapa procura o
+centro do maior quadrado com pelo menos 10 m de lado, profundidade mínima de
+1,5 m nas amostras e sem vazão fluvial. O critério favorece espaço para
+manobrar. Ele não classifica os lagos por área total.
+
+| Controle | Ação |
+| --- | --- |
+| W | Acelerar |
+| Shift + W | Potência máxima |
+| A / D | Virar a bombordo / estibordo |
+| S | Frear e depois engatar a ré |
+| Soltar W e S | Reduzir a potência e seguir por inércia |
+| Mouse, roda e Tab | Olhar, ajustar zoom e alternar a câmera |
+| Espaço | Retirar o barco e iniciar o voo de inspeção |
+
+A API da sessão e o MCP aceitam a operação abaixo. Um objeto vazio seleciona
+os valores padrão. A potência aceita 5 a 180 kW, a massa com carga aceita
+400 a 1200 kg e o rumo inicial é medido em graus a partir de −Z, positivo
+para +X no referencial local.
+
+```json
+{"op":"set_planet_boat","config":{"power_kw":85,"mass_kg":720,"heading_degrees":35}}
+```
+
+Use `set_player_view_input` com `x` para o leme e `z` para a potência
+(−1 avança, +1 dá ré). O leme permanece relativo ao casco ao girar a câmera.
+`inspect_planet_runtime` inclui `boat` com velocidade sobre o terreno, rumo,
+acelerador, balanço, inclinação longitudinal, contato com o fundo e número de
+amostras da esteira. `config: null` remove o barco no ponto atual e devolve
+o jogador à física de caminhada, que pode levá-lo ao fundo. Use Espaço para
+sair sobre água profunda. O barco só existe na sessão.
+
+A simulação de passo fixo usa empuxo do motor limitado por potência, arrasto
+longitudinal e lateral relativo à corrente, quatro amostras da superfície e
+retorno amortecido em altura. O casco inclina ao acelerar e virar. Sondagens
+no perímetro e na quilha interrompem o avanço contra o fundo ou obstáculos
+nas superfícies residentes. A colisão é aproximada e pode deixar passar um
+objeto estreito entre sondagens. A câmera e o jogador acompanham o convés.
+
+A proa e a popa alimentam o sistema de interferências com o fluxo relativo.
+A esteira guarda posições anteriores da popa, com dispersão lateral, aeração
+e decaimento ao longo de até 2,5 segundos ou 32 m. Essa deformação é visual.
+Ela não altera a vazão da bacia nem retroalimenta a flutuação de outro corpo.

@@ -150,6 +150,22 @@ impl Wakes {
                     let h = (-k * a * a - m * b * b).exp();
                     Vec3::new(h, -2. * k * a * h, -2. * m * b * h)
                 };
+                if let Some(age) = b.trail_age {
+                    // Each old stern position launches two outward-moving crests.
+                    // The central prop wash dies sooner than the diverging waves.
+                    let cross = v.abs() - (0.88 + 1.85 * age);
+                    let shoulder = lobe(u, cross, 1.3, 7.) - 0.48 * lobe(u, cross + 0.51, 1.3, 6.);
+                    let wash = lobe(u, v, 1.3, 2.4 / (1. + age)).x * (-1.65 * age).exp();
+                    let amount = support * b.blockage;
+                    let amplitude = amount * b.head;
+                    rise += amplitude * shoulder.x;
+                    slope += (axis * shoulder.y + across * (v.signum() * shoulder.z)) * (amplitude / r);
+                    bubbles += amount * (0.33 * shoulder.x.max(0.) + 0.92 * wash);
+                    caps += amount * (0.42 * shoulder.x.max(0.) + 0.28 * wash);
+                    agitation += amount * (wash + shoulder.x.abs());
+                    change += axis * (amount * wash * 2.);
+                    continue;
+                }
                 // Keep the stagnation mound attached to the upstream face.
                 // The breaking waves start beside the obstacle, so their
                 // troughs cannot cancel the mound or whiten its whole face.

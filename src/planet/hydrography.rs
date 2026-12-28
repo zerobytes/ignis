@@ -133,6 +133,33 @@ impl Map {
     pub(super) fn riparian(&self, unit: DVec3) -> bool {
         self.covers(unit, 9.)
     }
+    /// Centre of the largest square with clear water at every grid sample.
+    /// A long deep channel must not outrank an open basin by area alone.
+    pub(super) fn launch_point(&self) -> Option<DVec3> {
+        let mut row = vec![0usize; self.w + 1];
+        let mut best = 0;
+        let mut center = None;
+        for (z, cells) in self.data.water.chunks_exact(self.w).enumerate() {
+            let mut diagonal = 0;
+            for (x, water) in cells.iter().enumerate() {
+                let north = row[x + 1];
+                let side = if water.depth_m >= 1.5 && water.discharge_m3_s == 0. {
+                    1 + north.min(row[x]).min(diagonal)
+                } else {
+                    0
+                };
+                diagonal = north;
+                row[x + 1] = side;
+                if side > best && (side - 1) as f64 * self.step >= 10. {
+                    let coord = |i: usize| (i as f64 - 0.5 * (side - 1) as f64) * self.step - self.half;
+                    center = Some((self.basis * DVec3::new(coord(x), self.radius, coord(z))).normalize());
+                    best = side;
+                }
+            }
+        }
+        center
+    }
+
     pub fn covers(&self, unit: DVec3, pad: f64) -> bool {
         let p = self.basis.transpose() * unit;
         if p.y <= 0. || p.x.abs().max(p.z.abs()) * self.radius > (self.half + pad) * p.y {
@@ -556,6 +583,7 @@ pub(super) fn bed_vertex(rock: Lithology, bed: Bed, xz: DVec2) -> [f32; 3] {
 /// local frame. No edits to discharge, bed height or collision geometry.
 #[derive(Clone, Copy)]
 pub(crate) struct Obstacle {
+    pub trail_age: Option<f32>,
     pub seed: u64,
     pub center: glam::Vec3,
     pub velocity: glam::Vec3,
@@ -592,6 +620,7 @@ impl Map {
 
 impl Obstacle {
     fn breaking(self) -> f32 {
+        if self.trail_age.is_some() { return 0.; }
         wakes::fade((self.current.x.hypot(self.current.z) - 0.65) / 1.65)
             * wakes::fade((self.head / self.radius - 0.04) / 0.24)
     }
@@ -626,6 +655,7 @@ impl Obstacle {
                 .min(0.56 * radius).min(0.46 * depth).min(0.29) * gain
         } else { 0. };
         Some(Self {
+            trail_age: None,
             seed: u64::from(radius.to_bits()),
             center,
             velocity,

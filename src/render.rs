@@ -2341,6 +2341,15 @@ impl Renderer {
         );
         let mut dirty = self.geometry.update(&self.visibility.boxes);
         // Keep this dynamic geometry out of the static forest's bounds cache.
+        if !scene.meshes.vehicle_vertices.is_empty() {
+            let start = self.geometry.vertices.len();
+            self.geometry.vertices.extend_from_slice(&scene.meshes.vehicle_vertices);
+            let end = self.geometry.vertices.len();
+            let range = start as u32..end as u32;
+            self.visibility.box_camera.push(range.clone());
+            self.visibility.box_shadow.push(range);
+            dirty = Some(dirty.map_or(start, |span| span.start)..end);
+        }
         if let Some(c) = &scene.meshes.contact && !c.walker.is_empty() {
             let start = self.geometry.vertices.len();
             self.geometry.vertices.extend_from_slice(&c.walker);

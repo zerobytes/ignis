@@ -823,6 +823,9 @@ pub enum Command {
     StyleMeshBySlope {
         style: Box<crate::mesh_slope::Style>,
     },
+    SetPlanetBoat {
+        config: Option<crate::planet::boat::Config>,
+    },
     SetInspectionFlight {
         config: Option<inspection_flight::Config>,
     },
@@ -1924,7 +1927,7 @@ impl Engine {
                 self.input_revision += 1;
                 return Err(error);
             }
-            let inspection_motion = self.inspection_motion();
+            let inspection_motion = self.boat_motion().or_else(|| self.inspection_motion());
             let controls = self
                 .controls
                 .inputs(&self.simulation.actors, &self.simulation.vitality);
@@ -2173,6 +2176,7 @@ impl Engine {
         frame.meshes.contact_waves = None;
         frame.meshes.water_film = None;
         frame.meshes.perennial.clear();
+        frame.meshes.vehicle_vertices.clear();
         frame.meshes.current_obstacles.clear();
         frame.meshes.channel_materials = None;
         frame.meshes.contact = None;
@@ -2331,6 +2335,9 @@ impl Engine {
         }
         if let Some(world) = &self.simulation.planet {
             frame.meshes.channel_materials.clone_from(&world.channel_materials);
+            if let Some(boat) = &world.boat {
+                boat.draw(&mut frame.meshes.vehicle_vertices);
+            }
             self.simulation.current_obstacles(&mut frame.meshes.current_obstacles);
             world.draw_channel_spray(
                 &frame.meshes.current_obstacles, self.simulation.tick, &mut frame.particles,
@@ -3736,6 +3743,7 @@ impl Engine {
                 self.apply_edits(edits.into_iter())?;
                 return Ok(json!({"revision":self.revision,"partition":report}));
             }
+            Command::SetPlanetBoat { config } => return self.set_planet_boat(config),
             Command::SetInspectionFlight { config } => return self.set_inspection_flight(config),
             Command::InspectInspectionFlight => return Ok(self.inspect_inspection_flight()),
             Command::SetInspectionFlightVertical { value } => {
@@ -3832,7 +3840,9 @@ impl Engine {
                 self.player_view_actor()
                     .ok_or_else(|| invalid("No current player view"))?;
                 let v = self.player_view.as_ref().unwrap();
-                let input = if let Some(view) = &self.planet_view {
+                let input = if self.planet_boat_active() {
+                    input
+                } else if let Some(view) = &self.planet_view {
                     let mut config = v.config.clone();
                     config.yaw_degrees = view.settings.yaw_degrees as f32;
                     config.world_input(input)

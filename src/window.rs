@@ -321,7 +321,9 @@ impl App {
                     title_state.1
                 ))
             } else {
-                let help = if service.engine.inspection_flight_active() {
+                let help = if service.engine.planet_boat_active() {
+                    "W acelerar · A/D virar · S frear/ré · Shift potência máxima · B reposicionar · Espaço voar"
+                } else if service.engine.inspection_flight_active() {
                     "VOO · Espaço subir · Option/Alt descer · V caminhar · WASD mover · Shift rápido · Ctrl devagar · clique olhar · Tab 1ª/3ª · Esc soltar"
                 } else if service.engine.planet_view_active() {
                     "Roda zoom orbital · G globo/voltar · F voltar ao jogador · clique olhar · Esc soltar"
@@ -337,6 +339,7 @@ impl App {
                     "V voo · WASD mover · Shift correr · F câmera · Tab 1ª/3ª · roda zoom · clique olhar · Esc soltar/fechar · P play/pause · R reset"
                 };
                 let mode = match title_state.4 {
+                    _ if service.engine.planet_boat_active() => "barco",
                     _ if service.engine.inspection_flight_active() => "voo",
                     crate::model::MovementMode::Walk => "caminhada",
                     crate::model::MovementMode::Sneak => "furtivo",
@@ -832,6 +835,9 @@ impl ApplicationHandler for App {
                     }
                     if down && !event.repeat {
                         match code {
+                            KeyCode::KeyB if self.service.lock().unwrap().engine.planet_active() => {
+                                self.command(Command::SetPlanetBoat { config: Some(Default::default()) });
+                            }
                             KeyCode::KeyB | KeyCode::KeyO | KeyCode::KeyK => {
                                 let generator = {
                                     let service = self.service.lock().unwrap();

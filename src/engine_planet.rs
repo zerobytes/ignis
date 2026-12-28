@@ -27,7 +27,55 @@ impl Engine {
         } else {
             return String::new();
         };
-        format!(" | {kind} · X {x:.1} Y {y:.1} Z {z:.1} m")
+        let speed = self.simulation.planet.as_ref().and_then(|w| w.boat.as_ref())
+            .map_or_else(String::new, |b| b.label());
+        format!(" | {kind}{speed} · X {x:.1} Y {y:.1} Z {z:.1} m")
+    }
+    pub fn planet_boat_active(&self) -> bool {
+        self.simulation.planet.as_ref().is_some_and(|w| w.boat.is_some())
+    }
+    pub fn set_planet_boat(&mut self, config: Option<crate::planet::boat::Config>) -> Result<Value> {
+        if self.execution_mode != ExecutionMode::Continuous || self.planet_view_active() {
+            return Err(invalid("Boat requires continuous local player view"));
+        }
+        let actor = self.player_view_actor().ok_or_else(|| invalid("Boat requires player camera"))?;
+        let e = self.simulation.actors.entity(actor as u16);
+        let half = self.simulation.definitions().entities[e].transform.size[1] * 0.5;
+        let world = self.simulation.planet.as_mut().ok_or_else(|| invalid("Boat requires a planet"))?;
+        if let Some(config) = config {
+            let boat = crate::planet::boat::State::launch(world, config, half)?;
+            if let Some(contact) = &mut world.contact {
+                contact.helm(boat.attitude());
+            }
+            world.boat = Some(boat);
+            self.inspection_flight = None;
+            let camera = &mut self.player_view.as_mut().unwrap().config;
+            camera.mode = crate::player_view::Mode::ThirdPerson;
+            camera.third_person.distance_meters = 9.;
+            camera.third_person.shoulder_offset = 0.45;
+            camera.pitch_degrees = -16.;
+            camera.yaw_degrees = config.heading_degrees.rem_euclid(360.);
+            self.simulation.prepare_planet_step()?;
+        } else {
+            world.boat = None;
+        }
+        self.input = Input::default();
+        self.input_revision += 1;
+        self.view_revision += 1;
+        Ok(json!({"active":self.planet_boat_active()}))
+    }
+    pub(super) fn boat_motion(&mut self) -> Option<inspection_flight::Motion> {
+        let world = self.simulation.planet.as_mut()?;
+        let view = self.player_view.as_mut()?;
+        let mut boat = world.boat.take()?;
+        let (delta, turn) = boat.step(world, self.input, self.simulation.tick);
+        world.boat = Some(boat);
+        view.config.yaw_degrees = (view.config.yaw_degrees + turn.to_degrees()).rem_euclid(360.);
+        let half = self.scene.entities[0].transform.size[1] * 0.5;
+        Some(inspection_flight::Motion {
+            actor: view.reference,
+            target: (glam::Vec3::Y * half + delta).to_array(),
+        })
     }
     pub(crate) fn set_plant_contact(
         &mut self,
@@ -99,6 +147,7 @@ impl Engine {
     pub fn inspect_planet_runtime(&self) -> Value {
         if let Some(world) = &self.simulation.planet {
             let mut report = world.inspect();
+            report["boat"] = json!(world.boat.as_ref().map(|b| b.inspect()));
             let mut obstacles = Vec::new();
             self.simulation.current_obstacles(&mut obstacles);
             report["local_current_obstacles"] = json!(obstacles.len());
