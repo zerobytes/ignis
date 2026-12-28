@@ -933,3 +933,40 @@ single displacement field for interactive adjustment.
 This is a shape control in the rest pose. It cannot infer attachments, resolve
 collisions, guarantee triangle orientation or predict a target mass. Review
 the paths and contact surfaces before rigging or generating outer layers.
+
+## Rest builds for an authored humanoid
+
+`anatomy.templates` returns `builds.slender`, `builds.bodybuilder` and
+`builds.orc`. These editable starting points correspond to a slight human,
+a muscular human and a broad, long-armed fantasy humanoid. The recipes
+contain no reference geometry. They are independent of `physiques`, which
+selects the existing procedural bundle generator.
+
+1. Place a neutral A-stance body on the ground at the origin (+Y up,
+   −Z forward). Use a common full source `height` in the same units for
+   every part. The controls assume a pelvis near half height, shoulders
+   around 80% and arms clear of the waist.
+2. Submit the recipe's `frame`, `height` and `positions` (1–131072 XYZ
+   triples per batch) to `anatomy.frame`, or call
+   `anatomy::RestFrame::reshape` in Rust. Apply to rest vertices, joints,
+   attachment points and centreline samples consistently. Rebuild bind
+   transforms, normals and bounds after reshaping. This is a spatial
+   deformation of the supplied geometry, not an articulated pose.
+3. Use the regional `growth` multipliers as `anatomy.growth` scale values
+   on reshaped muscle bellies. Leave other regions at one and retain
+   independent masks for insertions. Apply `stature_scale` uniformly to
+   the assembled result once. Leg length also changes total height.
+   Regenerate each build from the same source.
+
+Frame multipliers accept 0.65–1.8. `shoulders` adjusts upper width,
+`chest` adjusts upper depth, `waist`, `hips`, `neck` and `limb_width`
+control regional breadth and depth. `arm_length` extends along the
+vertical drop from the shoulder and `leg_length` scales the lower half.
+`jaw` widens and advances the lower face. `head_forward` is a signed
+fraction of source height from −0.08 to 0.10. Use one for all multipliers
+and zero for forward offset for neutral proportions.
+
+The spatial regions are soft estimates. Overlapping arms and trunk, very
+different source proportions or extreme controls can distort structures.
+These commands do not enforce rigid bone shape, solve collisions or
+produce a playable rig. Inspect silhouettes and contacts before binding.

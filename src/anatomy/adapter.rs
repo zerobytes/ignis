@@ -14,6 +14,7 @@ pub(crate) fn register(r: &mut Registry) -> Result<()> {
     r.command("anatomy.compile", Arc::new(Compile))?;
     r.command("anatomy.muscles", Arc::new(muscle::Tool))?;
     r.command("anatomy.growth", Arc::new(growth::Tool))?;
+    r.command("anatomy.frame", Arc::new(frame::Tool))?;
     r.command("anatomy.soft_tissue", Arc::new(muscle::SoftTissue))?;
     Ok(())
 }
@@ -33,12 +34,14 @@ impl CommandKind for Templates {
     fn execute(&self, engine: &mut Engine, params: &Value) -> Result<Value> {
         let _: Empty = extensions::parse(params, "anatomy.templates")?;
         let recipes: std::collections::BTreeMap<_, _> = templates().into_iter().collect();
+        let builds: Value = serde_json::from_str(include_str!("builds.json"))
+            .map_err(|e| invalid(format!("Invalid rest builds: {e}")))?;
         let physiques: Value = serde_json::from_str(include_str!("physiques.json"))
             .map_err(|e| invalid(format!("Invalid physique library: {e}")))?;
         let tissue_presets: Value = serde_json::from_str(include_str!("tissues.json"))
             .map_err(|e| invalid(format!("Invalid tissue library: {e}")))?;
         Ok(
-            json!({"revision":engine.revision,"templates":recipes,"tissue_presets":tissue_presets,"physiques":physiques,
+            json!({"revision":engine.revision,"templates":recipes,"builds":builds,"tissue_presets":tissue_presets,"physiques":physiques,
         "limits":{"humanoid_v2":Limits::HUMANOID_V2,"humanoid":Plan::Humanoid.limits(),"quadruped":Plan::Quadruped.limits()},
         "usage":"Pass a template recipe to anatomy.compile or a complete physiques entry to anatomy.muscles. For a static study without skin, replace envelope with tissues from tissue_presets. Omit publish for inspection. Wings require span_m >= 1.2 * scale_m. Set wings or tail to null to omit."}),
         )

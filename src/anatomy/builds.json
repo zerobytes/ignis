@@ -1,0 +1,17 @@
+{
+  "slender": {
+    "stature_scale": 1.0,
+    "frame": {"shoulders":0.94,"chest":0.94,"waist":0.92,"hips":0.96,"limb_width":0.94,"arm_length":1.0,"leg_length":1.0,"neck":0.92,"head_forward":0.0,"jaw":1.0},
+    "growth": {"chest":0.77,"abdomen":0.86,"back":0.78,"shoulders":0.72,"arms":0.70,"forearms":0.82,"hips":0.84,"thighs":0.78,"calves":0.78,"neck":0.86}
+  },
+  "bodybuilder": {
+    "stature_scale": 1.0,
+    "frame": {"shoulders":1.17,"chest":1.12,"waist":0.98,"hips":1.04,"limb_width":1.14,"arm_length":1.0,"leg_length":1.0,"neck":1.16,"head_forward":0.0,"jaw":1.0},
+    "growth": {"chest":1.54,"abdomen":1.26,"back":1.43,"shoulders":1.58,"arms":1.60,"forearms":1.36,"hips":1.23,"thighs":1.44,"calves":1.42,"neck":1.16}
+  },
+  "orc": {
+    "stature_scale": 1.28,
+    "frame": {"shoulders":1.54,"chest":1.44,"waist":1.18,"hips":1.19,"limb_width":1.46,"arm_length":1.24,"leg_length":0.88,"neck":1.56,"head_forward":0.058,"jaw":1.32},
+    "growth": {"chest":1.52,"abdomen":1.26,"back":1.54,"shoulders":1.62,"arms":1.56,"forearms":1.61,"hips":1.32,"thighs":1.42,"calves":1.32,"neck":1.25}
+  }
+}
