@@ -195,7 +195,7 @@ terrain and suppresses grass on exposed channel surfaces. An authored
 `material.detail` texture takes precedence over this blend. Stones use fixed
 watershed coordinates, sit partially buried in resident triangles and join the
 collision mesh. They are added after water generation and excluded from grass
-support. They do not reroute flow, create wakes, or change height queries.
+support. They create local surface wakes without rerouting hydraulic flow or changing height queries.
 Terrain Workshop exports the shaped height field without the runtime stones
 or shader. Recheck the spawn and camera after changing the recipe.
 
@@ -258,8 +258,12 @@ and splits when the difference exceeds 6% of the target spacing. This guides
 sampling within the pass budget and does not bound the final vertical error.
 Shared edges use identical samples regardless of player position. When two
 sides split, the shorter diagonal connects the remaining quadrilateral.
-Recheck the spawn with
-`query_planet_placement` after changing the bed.
+At level 4, one extra pass targets wet/dry edges and sharp dry crests in
+continuous channels. A 6.08 m raster can reach 19 cm there. The final
+water triangles use signed clearance where the channel provides a dry
+bank elevation above the water. This lets the contour cross an edge
+between vertices. Hydraulic depth stays nonnegative. Recheck the spawn
+with `query_planet_placement` after changing the bed.
 
 ## Inspection and gameplay
 
@@ -366,7 +370,7 @@ forces and water inventory stay unchanged. No trail persists after removal.
   upright collider keeps its local width. The planet session currently
   admits a single Player/KCC.
 - The velocity head `speed² / (2 g)` uses the planet's gravity. The model
-  scales this by 0.65, caps the result by radius, depth and 0.24 m, then
+  scales this by 0.82, caps it at 56% of radius, 46% of depth and 0.29 m, then
   applies motion, submergence and author strength. Smooth pressure lobes
   give an upstream rise, lateral shoulders and a longer downstream dip.
   Two travelling crests diverge from the shoulders downstream within 32 m.
@@ -385,3 +389,23 @@ forces and water inventory stay unchanged. No trail persists after removal.
   `inspect_planet_runtime`. The nearest record distinguishes body
   `velocity_m_s` from river `current_m_s`. Its `head_scale_m` is the scale
   before spatial attenuation, not a measurement at a vertex.
+
+### Breaking water
+
+`channel_foam_strength` on the planet project link scales whitewater from
+0 (off) through 1 (default) to 2. It is independent of wave height. Turning
+off obstacle wakes still permits foam on fast shallow reaches.
+`inspect_planet_runtime` reports this strength and `channel_foam_potential`
+at the actor before local obstacles and shading.
+
+The renderer estimates aeration from speed, depth, rock and gravel
+exposure, and the Froude number `speed / sqrt(gravity * depth)`. The depth
+term has a 5.5 cm floor. A speed ramp from 0.65 to 2.1 m/s and a Froude
+ramp from 0.72 to 1.5 suppress slow films and deep quiet reaches. The
+second source is pressure relative to obstacle radius and incident speed,
+concentrated along the shoulders and downstream shear layers. These
+thresholds are visual tuning parameters. They do not predict air volume.
+Overlapping short advection intervals move irregular patches with the
+deflected current. Bubbles receive sun, shadow and ambient light and
+reduce transmission and reflection. There is no persistent particle
+inventory or foam transport after the source disappears.

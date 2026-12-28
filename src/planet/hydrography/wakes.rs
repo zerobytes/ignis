@@ -20,7 +20,7 @@ fn cell(x: f32) -> usize {
     ((x / CELL).floor() as i32 + SIDE as i32 / 2).clamp(0, SIDE as i32 - 1) as usize
 }
 
-fn fade(x: f32) -> f32 {
+pub(super) fn fade(x: f32) -> f32 {
     let t = x.clamp(0., 1.);
     t * t * (3. - 2. * t)
 }
@@ -83,12 +83,13 @@ impl Wakes {
         })
     }
 
-    fn vertex(&self, p: Point) -> Vertex {
+    fn vertex(&self, p: Point, foam_strength: f32) -> Vertex {
         let x = p.pos.xz();
         let mut slope = Vec2::ZERO;
         let mut change = Vec2::ZERO;
         let mut rise = 0.;
         let mut agitation = 0.;
+        let mut whitewater = 0.;
         let mut weight = 0.;
         if x.length_squared() < 94. * 94. && p.depth > 0.001 {
             for b in self.nearby(x) {
@@ -120,7 +121,7 @@ impl Wakes {
                     let h = (-k * a * a - m * b * b).exp();
                     Vec3::new(h, -2. * k * a * h, -2. * m * b * h)
                 };
-                let front = lobe(u + 1.04, v, 1.12, 0.85);
+                let front = lobe(u + 1.09, v, 0.94, 0.74);
                 let lee = lobe(u - 1.88, v, 0.29, 1.05);
                 let sides = lobe(u + 0.28, v.abs() - 1., 1.15, 4.);
                 let mut shape =
@@ -157,11 +158,18 @@ impl Wakes {
                     * ((current - 2. * radial * current.dot(radial)) / d2.max(1.)
                         - 0.76 * lee.x * current);
                 agitation += amount * (sides.x + shear + 0.65 * lee.x + 0.32 * front.x);
+                // Breaking shoulders and the two shear layers seed a
+                // widening streak in the lee. No foam ring around the body.
+                let breaking = fade((current.length() - 0.45) / 1.5)
+                    * fade((b.head / r - 0.035) / 0.22);
+                let trail = lobe(u - 2.45, v, 0.18, 1.45).x;
+                whitewater += amount * breaking
+                    * (0.7 * sides.x + 0.77 * shear + 0.56 * trail + 0.29 * front.x);
                 weight += amount / d2.max(1.);
             }
         }
         let scale = 1. / weight.max(1.);
-        let dy = (rise * scale).clamp((-0.55 * p.depth).max(-0.36), 0.36);
+        let dy = (rise * scale).clamp((-0.55 * p.depth.max(0.)).max(-0.36), 0.36);
         let mut vertex = crate::earthwork::vertex(
             (p.pos + p.normal * dy).to_array(),
             p.normal.to_array(),
@@ -169,11 +177,12 @@ impl Wakes {
         );
         let grad = (slope * scale).clamp_length_max(0.8);
         vertex.rest_position = [grad.x, agitation.min(1.), grad.y];
-        vertex.material_projection_weights = [((p.depth + dy) * 50.).min(1.), p.depth + dy, 2.];
+        let foam = p.aeration + (1. - p.aeration) * (whitewater * scale).min(1.);
+        vertex.material_projection_weights = [1., p.depth + dy, 2. + foam * foam_strength];
         vertex
     }
 
-    pub(super) fn emit(&self, tri: [Point; 3], levels: u8, out: &mut Vec<Vertex>) {
+    pub(super) fn emit(&self, tri: [Point; 3], levels: u8, foam_strength: f32, out: &mut Vec<Vertex>) {
         if levels > 0 {
             let marked = [0, 1, 2].map(|i| self.split(tri[i], tri[(i + 1) % 3]));
             let count = marked.iter().filter(|&&v| v).count();
@@ -189,9 +198,10 @@ impl Wakes {
                     normal: (a.normal + b.normal) * 0.5,
                     depth: (a.depth + b.depth) * 0.5,
                     current: (a.current + b.current) * 0.5,
+                    aeration: (a.aeration + b.aeration) * 0.5,
                 };
                 let ab = mid(a, b);
-                let mut emit = |f| self.emit(f, levels - 1, out);
+                let mut emit = |f| self.emit(f, levels - 1, foam_strength, out);
                 if count == 1 {
                     emit([a, ab, c]);
                     emit([ab, b, c]);
@@ -211,6 +221,6 @@ impl Wakes {
                 return;
             }
         }
-        out.extend(tri.map(|p| self.vertex(p)));
+        out.extend(tri.map(|p| self.vertex(p, foam_strength)));
     }
 }

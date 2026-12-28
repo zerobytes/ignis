@@ -149,6 +149,7 @@ struct Resource {
 }
 pub(crate) struct World {
     pub channel_wake_strength: f32,
+    pub channel_foam_strength: f32,
     pub channel_materials: Option<Arc<crate::render::channel::Images>>,
     last_prepare_ms: f64,
     pub config: Config,
@@ -316,6 +317,7 @@ impl World {
             contact: None,
             channel_materials: None,
             channel_wake_strength: 1.,
+            channel_foam_strength: 1.,
             last_prepare_ms: 0.,
             config,
             sampler,
@@ -684,7 +686,7 @@ impl World {
 
     pub(super) fn draw_hydrography(&self, patch: Option<&super::wet::Patch>, out: &mut Vec<super::hydrography::Draw>) {
         if self.sampler.hydro.is_some() {
-            super::hydrography::draw(self.cache.values().map(|r| (r.anchor, r.water.as_slice())), self.anchor, patch, out);
+            super::hydrography::draw(self.cache.values().map(|r| (r.anchor, r.water.as_slice())), self.anchor, patch, self.channel_foam_strength, out);
         }
     }
     pub fn prepare(&mut self, force: bool) -> Result<bool> {
@@ -956,6 +958,9 @@ impl World {
             "resident_channel_stone_triangles":self.cache.values().map(|r| r.asset.geometry.triangles.len() - r.ground_triangles).sum::<usize>(),
             "resident_channel_stones":self.cache.values().map(|r| r.channel_stones).sum::<usize>(),
             "channel_wake_strength":self.channel_wake_strength,
+            "channel_foam_strength":self.channel_foam_strength,
+            "channel_foam_potential":self.sampler.hydro.as_ref().and_then(|map|
+                self.perennial_water().map(|v|map.aeration(v)*self.channel_foam_strength)),
             "resident_wet_stones":self.cache.values().map(|r| r.obstacles.len()).sum::<usize>(),
             "terrain_vertices":self.cache.values().map(|r|r.asset.geometry.positions.len()).sum::<usize>(),
             "visual_radius_meters":self.visual_radius,"visual_tiles":self.visual.len(),"physical_tiles":self.physical.len(),

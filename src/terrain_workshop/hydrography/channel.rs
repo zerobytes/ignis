@@ -154,7 +154,9 @@ impl Channels {
         self.form.geology
     }
 
-    pub(crate) fn sample(&self, point: DVec2) -> (f64, Water) {
+    // The last component is the dry bank's height above the local stage.
+    // Keep it separate from the nonnegative hydraulic depth.
+    pub(crate) fn sample(&self, point: DVec2) -> (f64, Water, f64) {
         let p = (point - self.origin) / self.step;
         let edge = p
             .min_element()
@@ -162,7 +164,7 @@ impl Channels {
             .min((self.cells.len() / self.width) as f64 - 1. - p.y);
         let mut water = Water::default();
         if edge <= 0. {
-            return (0., water);
+            return (0., water, 0.);
         }
         let mut best = 0.;
         let mut bank = 0.;
@@ -217,7 +219,7 @@ impl Channels {
                 ..Water::default()
             };
         }
-        (cut, water)
+        (cut, water, (bank - cut).max(0.))
     }
 
     pub(super) fn bake(&mut self, h: &mut [f64], water: &mut [Water]) {
@@ -228,7 +230,7 @@ impl Channels {
             }
             let point = self.origin
                 + DVec2::new((i % self.width) as f64, (i / self.width) as f64) * self.step;
-            let (cut, river) = self.sample(point);
+            let (cut, river, _) = self.sample(point);
             if cut <= 0. {
                 continue;
             }

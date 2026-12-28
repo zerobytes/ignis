@@ -168,16 +168,16 @@ impl Map {
     // Quadratic B-splines across the routed cross-sections. The compact
     // support and positive weights keep channel joins continuous and avoid
     // ringing into dry ground. Warp in chart metres, never in camera space.
-    fn profile(&self, u: DVec3, bed: Option<f64>) -> (f64, Water) {
+    fn profile(&self, u: DVec3, bed: Option<f64>) -> (f64, Water, f64) {
         let mut water = Water::default();
         if !self.covers(u, self.step) {
-            return (0., water);
+            return (0., water, 0.);
         }
         let local = self.basis.transpose() * u;
         let p = DVec2::new(local.x, local.z) * (self.radius / local.y);
         let edge = (self.half - p.abs().max_element()) / self.step;
         if edge <= 0. {
-            return (0., water);
+            return (0., water, 0.);
         }
         let scale = self.step.min(8.);
         let point = DVec3::new(p.x, 0., p.y) / scale;
@@ -189,11 +189,12 @@ impl Map {
         let warped = p + scale * DVec2::new(offset(6121), offset(3412));
         let uv = (warped + DVec2::splat(self.half)) / self.step;
         let mut cut = 0.;
+        let mut above = 0.;
         let channels = self.data.channels.as_ref();
         if let Some(field) = channels {
             // Keep the surveyed spill planes from the coarse grid, but sample
             // the continuous channel directly, even between dry grid vertices.
-            (cut, water) = field.sample(warped);
+            (cut, water, above) = field.sample(warped);
         }
         let base = uv.round();
         let weights = |f: f64| {
@@ -270,7 +271,7 @@ impl Map {
                 water.discharge_m3_s = 0.;
             }
         }
-        (cut, water)
+        (cut, water, above * fade)
     }
     pub fn cut(&self, u: DVec3) -> f64 {
         if self.detail > 0 {
@@ -322,10 +323,10 @@ pub(super) struct BankSample {
 
 impl Map {
     pub(super) fn bank_sample(&self, u: DVec3, bed: f64) -> BankSample {
-        let (cut, water) = if self.detail > 0 {
+        let (cut, water, _) = if self.detail > 0 {
             self.profile(u, Some(bed))
         } else {
-            (0., self.water(u, bed))
+            (0., self.water(u, bed), 0.)
         };
         BankSample { depth: water.depth_m, cut }
     }
@@ -367,7 +368,11 @@ pub(super) fn refine(
     mut insert: impl FnMut(DVec3) -> Result<BankSample>,
 ) -> Result<()> {
     let finest = map.step / f64::from(1u32 << map.detail);
-    for _ in 0..3 + map.detail {
+    // One final local pass at maximum detail. Only resolve the lip
+    // and the wet/dry intersection, never the whole river bottom.
+    let passes = 3 + map.detail;
+    let contour = map.detail == 4 && map.data.channels.is_some();
+    for pass in 0..passes + u8::from(contour) {
         let mut edges = std::collections::HashMap::new();
         let previous = units.len();
         let mut next = Vec::with_capacity(faces.len());
@@ -378,7 +383,12 @@ pub(super) fn refine(
                 let b = tri[(k + 1) % 3];
                 let (u, v) = (units[a as usize], units[b as usize]);
                 let length = (u - v).length() * map.radius;
-                if length <= finest * 1.45 {
+                let lip = pass == passes;
+                if length <= finest * (if lip { 0.725 } else { 1.45 }) {
+                    continue;
+                }
+                let (left, right) = (banks[a as usize], banks[b as usize]);
+                if lip && (left.depth.min(right.depth) > 0.001 || left.cut.max(right.cut) <= 0.) {
                     continue;
                 }
                 let key = (a.min(b), a.max(b));
@@ -387,8 +397,11 @@ pub(super) fn refine(
                     continue;
                 }
                 let mid = (u + v).normalize();
-                let split = if length <= map.step * 1.45 {
-                    map.split_bank(banks[a as usize], banks[b as usize], mid, length, finest)
+                let split = if lip {
+                    left.depth.max(right.depth) > 0.001
+                        || (map.cut(mid) - (left.cut + right.cut) * 0.5).abs() > 0.07 * finest
+                } else if length <= map.step * 1.45 {
+                    map.split_bank(left, right, mid, length, finest)
                 } else {
                     map.covers(mid, length * 1.5)
                 };
@@ -467,6 +480,22 @@ pub(crate) struct Obstacle {
 }
 
 impl Map {
+    // Dimensionless whitewater potential. A fast shallow riffle can
+    // aerate without a visible rock. Slow films and still lakes cannot.
+    pub(super) fn aeration(&self, water: Water) -> f32 {
+        let depth = water.depth_m as f32;
+        if depth <= 0.01 || self.gravity <= 0. || water.discharge_m3_s <= 0. {
+            return 0.;
+        }
+        let speed = DVec2::from(water.velocity_m_s).length() as f32;
+        let froude = speed / (self.gravity * depth.max(0.055)).sqrt();
+        let rough = water.bed.map_or(0.25, |b| b.exposure.max(0.65 * b.gravel));
+        wakes::fade((speed - 0.65) / 1.45)
+            * wakes::fade((depth - 0.01) / 0.07)
+            * wakes::fade((froude - 0.72) / 0.78)
+            * (0.39 + 0.34 * rough)
+    }
+
     pub(super) fn current(&self, anchor: residency::Anchor, water: Water) -> glam::Vec3 {
         let [x, z] = water.velocity_m_s;
         (anchor.basis.transpose() * (self.basis * DVec3::new(x, 0., z))).as_vec3()
@@ -500,8 +529,8 @@ impl Obstacle {
         let relative = planar(current - velocity).length();
         let gain = (relative / speed.max(0.02)).clamp(0.55, 1.35);
         let head = if gravity > 0. && speed >= 0.02 {
-            (speed * speed / (2. * gravity) * 0.65)
-                .min(0.47 * radius).min(0.38 * depth).min(0.24) * gain
+            (speed * speed / (2. * gravity) * 0.82)
+                .min(0.56 * radius).min(0.46 * depth).min(0.29) * gain
         } else { 0. };
         Some(Self {
             center,
@@ -522,6 +551,7 @@ pub(super) struct Point {
     normal: glam::Vec3,
     depth: f32,
     current: glam::Vec3,
+    aeration: f32,
 }
 pub(super) fn surface(
     map: &Map,
@@ -537,7 +567,14 @@ pub(super) fn surface(
         .iter()
         .map(|p| {
             let (u, bed) = anchor.unproject(glam::Vec3::from(*p).as_dvec3());
-            let v = map.water(u, bed);
+            let (_, v, above) = if map.detail > 0 {
+                map.profile(u, Some(bed))
+            } else {
+                (0., map.water(u, bed), 0.)
+            };
+            // Carry signed clearance across the last triangle. Clamping
+            // dry ends to zero would draw the contour along mesh edges.
+            let column = if v.depth_m > 0. { v.depth_m } else { -above };
             if let Some(g) = geology {
                 has_bed |= v.bed.is_some();
                 let p = map.basis.transpose() * u;
@@ -547,9 +584,10 @@ pub(super) fn surface(
             let [x, z] = v.velocity_m_s;
             (
                 u,
-                bed + v.depth_m,
-                v.depth_m,
+                bed + column,
+                column,
                 (to_tile * DVec3::new(x, 0., z)).as_vec3(),
+                map.aeration(v),
             )
         })
         .collect();
@@ -571,8 +609,8 @@ pub(super) fn surface(
         };
         wet.push(tri);
         for &i in tri {
-            let (_, h, d, _) = &mut points[i as usize];
-            if *d <= 0.001 {
+            let (_, h, d, _, _) = &mut points[i as usize];
+            if *d >= 0. && *d <= 0.001 {
                 *h = h.min(head);
             }
         }
@@ -586,12 +624,13 @@ pub(super) fn surface(
             .entry([(x / 48.).floor() as i32, (z / 48.).floor() as i32])
             .or_default();
         for &i in tri {
-            let (u, h, d, current) = points[i as usize];
+            let (u, h, d, current, aeration) = points[i as usize];
             out.push(Point {
                 pos: anchor.project(u, h).as_vec3(),
                 normal: (anchor.basis.transpose() * u).as_vec3(),
                 depth: d as f32,
                 current,
+                aeration,
             });
         }
     }
@@ -620,6 +659,7 @@ impl Batch {
 
 #[derive(Clone)]
 pub(crate) struct Draw {
+    foam_strength: f32,
     bounds: crate::render_visibility::Bounds,
     rotation: glam::Quat,
     offset: glam::Vec3,
@@ -630,6 +670,7 @@ pub(super) fn draw<'a>(
     tiles: impl Iterator<Item = (residency::Anchor, &'a [Batch])>,
     current: residency::Anchor,
     patch: Option<&super::wet::Patch>,
+    foam_strength: f32,
     out: &mut Vec<Draw>,
 ) {
     for (anchor, batches) in tiles {
@@ -661,6 +702,7 @@ pub(super) fn draw<'a>(
                 }
             }
             out.push(Draw {
+                foam_strength,
                 bounds,
                 rotation,
                 offset,
@@ -695,6 +737,7 @@ pub(crate) fn visible_chunks(
     };
     for batch in batches {
         let Draw {
+            foam_strength,
             rotation,
             offset,
             bounds,
@@ -716,9 +759,10 @@ pub(crate) fn visible_chunks(
                         normal: *rotation * p.normal,
                         current: *rotation * p.current,
                         depth: p.depth,
+                        aeration: p.aeration,
                     }
                 });
-                wakes.emit(face, 3, &mut vertices);
+                wakes.emit(face, 3, *foam_strength, &mut vertices);
                 if vertices.len() >= 393216 { flush(&mut vertices); }
             }
             continue;
@@ -730,7 +774,7 @@ pub(crate) fn visible_chunks(
                 (*rotation * p.current).to_array(),
             );
             v.rest_position = [0.; 3];
-            v.material_projection_weights = [(p.depth * 50.).min(1.), p.depth, 2.];
+            v.material_projection_weights = [1., p.depth, 2. + p.aeration * foam_strength];
             vertices.push(v);
             if vertices.len() == 393216 {
                 flush(&mut vertices);
