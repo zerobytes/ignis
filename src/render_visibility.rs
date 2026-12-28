@@ -253,6 +253,7 @@ pub(crate) struct Visibility {
     depth_parameters: [f32; 3],
     generation: Option<u64>,
     local_geometry_generation: Option<u64>,
+    asset_bounds: Vec<Bounds>,
     packs: Option<Arc<Vec<crate::distant::Pack>>>,
     bounds: Vec<Bounds>,
     tail_bounds: Option<Bounds>,
@@ -477,20 +478,18 @@ impl Visibility {
             .is_none_or(|p| !Arc::ptr_eq(p, &frame.distant_meshes));
         let changed = self.generation != Some(frame.meshes.generation)
             || frame.meshes.generation == 0
-            || self
-                .packs
-                .as_ref()
-                .is_none_or(|p| !Arc::ptr_eq(p, &frame.distant_meshes));
+            || packs_changed;
         if changed {
-            let reuse_locals = self.local_geometry_generation
-                == Some(frame.meshes.geometry_generation)
-                && !packs_changed
-                && frame.meshes.vertices.is_empty()
-                && self.bounds.len() == frame.meshes.draws.len()
-                && frame.meshes.draws.iter().all(|d| d.shared);
-            if !reuse_locals {
-                self.bounds.clear();
-                let locals: Vec<_> = frame
+            // Placements, LOD selection and animated vertices can change every
+            // frame while the source geometry and its proxies stay resident.
+            // Cache by asset, never by draw order or instance count.
+            let geometry = frame.meshes.geometry_generation;
+            if geometry == 0
+                || self.local_geometry_generation != Some(geometry)
+                || packs_changed
+                || self.asset_bounds.len() != frame.meshes.source.assets.len()
+            {
+                self.asset_bounds = frame
                     .meshes
                     .source
                     .assets
@@ -525,37 +524,40 @@ impl Visibility {
                         b
                     })
                     .collect();
-                let mut end = 0;
-                for draw in &frame.meshes.draws {
-                    self.bounds.push(if draw.shared {
-                        locals[draw.asset]
-                    } else {
-                        end = draw.range.end;
-                        let mut b = Bounds::points(
-                            frame.meshes.vertices[draw.range.clone()]
-                                .iter()
-                                .map(|v| v.position),
-                        );
-                        if draw.eligible {
-                            let local = locals[draw.asset];
-                            for x in [local.lo.x, local.hi.x] {
-                                for y in [local.lo.y, local.hi.y] {
-                                    for z in [local.lo.z, local.hi.z] {
-                                        let p = draw.world.transform_point3(Vec3::new(x, y, z));
-                                        b.lo = b.lo.min(p);
-                                        b.hi = b.hi.max(p);
-                                    }
+                self.local_geometry_generation = Some(geometry);
+            }
+            // Always rebuild draw mappings, world-space poses and the avatar tail.
+            let locals = &self.asset_bounds;
+            self.bounds.clear();
+            let mut end = 0;
+            for draw in &frame.meshes.draws {
+                self.bounds.push(if draw.shared {
+                    locals[draw.asset]
+                } else {
+                    end = draw.range.end;
+                    let mut b = Bounds::points(
+                        frame.meshes.vertices[draw.range.clone()]
+                            .iter()
+                            .map(|v| v.position),
+                    );
+                    if draw.eligible {
+                        let local = locals[draw.asset];
+                        for x in [local.lo.x, local.hi.x] {
+                            for y in [local.lo.y, local.hi.y] {
+                                for z in [local.lo.z, local.hi.z] {
+                                    let p = draw.world.transform_point3(Vec3::new(x, y, z));
+                                    b.lo = b.lo.min(p);
+                                    b.hi = b.hi.max(p);
                                 }
                             }
                         }
-                        b
-                    });
-                }
-                self.tail_bounds = (end < frame.meshes.vertices.len()).then(|| {
-                    Bounds::points(frame.meshes.vertices[end..].iter().map(|v| v.position))
+                    }
+                    b
                 });
-                self.local_geometry_generation = Some(frame.meshes.geometry_generation);
             }
+            self.tail_bounds = (end < frame.meshes.vertices.len()).then(|| {
+                Bounds::points(frame.meshes.vertices[end..].iter().map(|v| v.position))
+            });
             if self.object_generation != Some(frame.meshes.static_generation)
                 || frame.meshes.static_generation == 0
                 || packs_changed
