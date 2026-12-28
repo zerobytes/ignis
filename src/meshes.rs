@@ -1685,6 +1685,9 @@ pub struct Frame {
     /// Explicit finite planetary presentation; zero/absent retains legacy coverage.
     pub(crate) horizon_distance: Option<f32>,
     pub(crate) water_film: Option<Arc<crate::planet::wet::Gpu>>,
+    pub(crate) channel_materials: Option<Arc<crate::render::channel::Images>>,
+    pub(crate) current_obstacles: Vec<crate::planet::hydrography::Obstacle>,
+    pub(crate) perennial: Vec<crate::planet::hydrography::Draw>,
     pub(crate) weather_sky: Option<[f32; 3]>,
     pub(crate) planet_grass: Option<crate::planet::grass::Frame>,
     /// The world wind this frame samples into the shared GPU grid.
@@ -2194,6 +2197,9 @@ impl Frame {
         self.horizon_distance = None;
         self.weather_sky = None;
         self.water_film = None;
+        self.perennial.clear();
+        self.current_obstacles.clear();
+        self.channel_materials = None;
         self.planet_grass = None;
         self.plant_wind = None;
         self.contact = None;
@@ -2526,6 +2532,14 @@ impl Frame {
     /// Derived immutable vertex normals, e.g. a continuous procedural surface.
     /// Kept separate from authored geometry and part of GPU payload identity.
     pub(crate) fn apply_smooth_normals(&mut self, normals: &[Arc<Vec<[f32; 3]>>]) -> Result<()> {
+        self.apply_terrain_surface(normals, &[])
+    }
+    /// Channel weights and normals belong to the same immutable tile.
+    pub(crate) fn apply_terrain_surface(
+        &mut self,
+        normals: &[Arc<Vec<[f32; 3]>>],
+        bed: &[Arc<Vec<[f32; 3]>>],
+    ) -> Result<()> {
         if self.normal_overrides.len() == normals.len()
             && self
                 .normal_overrides
@@ -2563,6 +2577,7 @@ impl Frame {
                 continue;
             }
             done[draw.asset] = true;
+            let layer = bed.get(draw.asset).filter(|a| !a.is_empty());
             for (v, index) in self.shared_vertices[draw.range.clone()].iter_mut().zip(
                 self.source.assets[draw.asset]
                     .geometry
@@ -2571,6 +2586,9 @@ impl Frame {
                     .flatten(),
             ) {
                 v.normal = normals[draw.asset][*index as usize];
+                if let Some(weights) = layer {
+                    v.material_projection_weights = weights[*index as usize];
+                }
             }
         }
         self.normal_overrides = normals.iter().map(|n| Some(n.clone())).collect();
@@ -3024,10 +3042,41 @@ impl Frame {
             && !self.dynamic_material_assets.contains(&asset.id)
             && !self.wind_draws.contains(&index) && !self.wind_residency.contains(&draw.instance)
     }
-    pub(crate) fn prepare_botanical_catalog(&mut self,document:&Document)->Result<Vec<crate::distant::selection::Draw>> {
+    pub(crate) fn prepare_botanical_catalog(
+        &mut self,
+        document: &Document,
+        input: &Frame,
+    ) -> Result<Vec<crate::distant::selection::Draw>> {
         let mut static_catalog=document.clone();
         for a in &mut static_catalog.assets {a.rig=None;a.clips.clear();}
-        self.prepare_proxy_catalog(&static_catalog)
+        let templates = self.prepare_proxy_catalog(&static_catalog)?;
+        // Rebuilding the shared catalog from the authored assets loses the
+        // terrain's derived normals and substrate. Transfer those attributes
+        // once, before the catalog is reused for changing plant placements.
+        if !input.canonical_planet && input.normal_overrides.iter().any(Option::is_some) {
+            let mut copied = vec![false; templates.len()];
+            for draw in input.draws.iter().filter(|d| d.shared) {
+                let slot = draw.asset;
+                if input.normal_overrides.get(slot).is_none_or(Option::is_none) {
+                    continue;
+                }
+                let Some(template) = templates.get(slot) else { continue };
+                if copied[slot]
+                    || !Arc::ptr_eq(&document.assets[slot].geometry, &input.source.assets[slot].geometry)
+                    || template.range.len() != draw.range.len()
+                {
+                    continue;
+                }
+                copied[slot] = true;
+                let source = &input.shared_vertices[draw.range.clone()];
+                let target = &mut self.shared_vertices[template.range.clone()];
+                for (v, original) in target.iter_mut().zip(source) {
+                    v.normal = original.normal;
+                    v.material_projection_weights = original.material_projection_weights;
+                }
+            }
+        }
+        Ok(templates)
     }
     /// Per-frame inputs a derived frame (plant, Horizon and proxy paths)
     /// shares with the frame it was built from: the world wind, the plant
@@ -3043,6 +3092,9 @@ impl Frame {
         self.horizon_distance=input.horizon_distance;
         self.weather_sky = input.weather_sky;
         self.water_film.clone_from(&input.water_film);
+        self.perennial.clone_from(&input.perennial);
+        self.current_obstacles.clone_from(&input.current_obstacles);
+        self.channel_materials.clone_from(&input.channel_materials);
     }
     pub(crate) fn set_botanical_instances(&mut self,document:&Document,templates:&[crate::distant::selection::Draw],input:&Frame)->Result<()> {
         self.follow_frame(input);

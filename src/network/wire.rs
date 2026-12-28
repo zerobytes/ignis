@@ -41,12 +41,16 @@ pub enum Hello {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Control {
+    Lobby { action: super::lobby::Action },
     Operation { operation: Operation },
     Ping,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Message {
+    Lobby {
+        view: super::lobby::View,
+    },
     Welcome {
         welcome: Welcome,
     },
@@ -158,7 +162,10 @@ pub fn decompress(data: &[u8]) -> Result<Vec<u8>> {
     flate2::read::DeflateDecoder::new(data)
         .take(MAX_FRAME_BYTES as u64 + 1)
         .read_to_end(&mut out)?;
-    ensure!(out.len() <= MAX_FRAME_BYTES, "Replica frame exceeds capacity");
+    ensure!(
+        out.len() <= MAX_FRAME_BYTES,
+        "Replica frame exceeds capacity"
+    );
     Ok(out)
 }
 #[derive(Clone)]

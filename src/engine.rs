@@ -494,6 +494,9 @@ pub enum Command {
         width: u32,
         height: u32,
     },
+    MultiplayerRoom {
+        operation: crate::service::RoomOperation,
+    },
     StartMultiplayerHost {
         address: String,
         #[serde(default = "default_session_capacity")]
@@ -505,6 +508,18 @@ pub enum Command {
     },
     StopMultiplayerHost,
     InspectMultiplayerHost,
+    FlushMultiplayerProgress,
+    InspectMultiplayerProgress {
+        #[serde(default)]
+        character: Option<String>,
+    },
+    SetMultiplayerProgress {
+        #[serde(default)]
+        character: Option<String>,
+        expected_revision: u64,
+        schema: u32,
+        data: serde_json::Value,
+    },
     ConnectMultiplayer {
         address: String,
         certificate_der: String,
@@ -840,7 +855,13 @@ pub enum Command {
     /// Session-only lighting override. Null restores the environment.
     SetWeatherLighting { settings: Option<crate::weather::Lighting> },
     InspectWeatherLighting,
+    /// Local presentation only. Null restores the authored atmosphere.
+    SetLiveMist { document: Option<std::sync::Arc<crate::mist::Document>> },
+    InspectLiveMist,
+    AddLiveMist { preset: crate::mist::Preset, origin: Option<[f32; 3]> },
     PrimeSurfaceWetness { seconds: f32 },
+    /// Add the current rain or snow to existing stores without advancing gameplay.
+    AccumulateSurfacePrecipitation { seconds: f32 },
     InspectSurfaceWetness { #[serde(default)] point: [f32;3] },
     LoadPlanetEnvironment { path: String },
     QueryPlanetPlacement {
@@ -1239,6 +1260,8 @@ struct Selected {
     index: u16,
 }
 
+#[path = "engine_air.rs"]
+mod air;
 #[path = "engine_wind.rs"]
 mod wind;
 #[path = "engine_creature.rs"]
@@ -1312,6 +1335,8 @@ pub struct Engine {
     /// whichever frame (editor, game, capture) is drawn.
     plant_air: std::sync::Mutex<crate::planet::environment::PlantAirState>,
     weather_lighting: Option<crate::weather::Lighting>,
+    live_mist: Option<std::sync::Arc<crate::mist::Document>>,
+    air: crate::wind::adaptive::State,
     /// The planet anchor render placements are measured from.
     render_reference: std::sync::Mutex<Option<crate::planet::residency::Anchor>>,
 }
@@ -1365,6 +1390,8 @@ impl Engine {
             replaying_runtime: false,
             plant_air: Default::default(),
             weather_lighting: None,
+            live_mist: None,
+            air: Default::default(),
             render_reference: Default::default(),
         };
         for error in crate::massif::refresh_lods(&engine.scene, &mut engine.mesh_lods) {
@@ -1373,6 +1400,7 @@ impl Engine {
         for error in crate::horizon_lod::clusters::refresh_packs(&engine.scene, &mut engine.mesh_lods) {
             eprintln!("Horizon clusters unavailable, drawing full detail: {error}");
         }
+        engine.advance_air(true);
         Ok(engine)
     }
     pub fn new_with_mode(scene: Scene, mode: ExecutionMode) -> Result<Self> {
@@ -1752,6 +1780,8 @@ impl Engine {
     }
     pub fn reset(&mut self) {
         self.weather_lighting = None;
+        self.live_mist = None;
+        self.air = Default::default();
         self.inspection_flight = None;
         self.particle_preview = None;
         self.planet_view = None;
@@ -1843,6 +1873,7 @@ impl Engine {
                     .expect("validated planet view");
             }
         }
+        self.advance_air(true);
     }
     pub fn validate_input(input: Input) -> Result<()> {
         if !input.x.is_finite() || !input.z.is_finite() || input.x.abs() > 1. || input.z.abs() > 1.
@@ -1888,6 +1919,7 @@ impl Engine {
                 inspection_motion,
             );
             self.simulation.transport_planet_after_step();
+            self.advance_air(false);
             self.controls
                 .observe_lifecycle(&self.simulation.actors, &self.simulation.vitality);
             self.consumed_population_inputs = self.population_inputs.len();
@@ -2017,6 +2049,7 @@ impl Engine {
             event = self.planet_precipitation()
                 .map(|p| (p.settings.event, p.settings.enabled, p.local_air_c));
             light.direction = world.local_light();
+            world.align_surface_shadow(&mut light);
             if let Some(horizon) = world.horizon {
                 horizon.apply(&mut light);
             }
@@ -2102,6 +2135,9 @@ impl Engine {
         frame.meshes.plant_wind = None;
         frame.meshes.weather_sky = None;
         frame.meshes.water_film = None;
+        frame.meshes.perennial.clear();
+        frame.meshes.current_obstacles.clear();
+        frame.meshes.channel_materials = None;
         frame.meshes.contact = None;
         frame.suppress_diagnostic_grid = self.planet_active() || self.scene.earthwork.sites.iter().any(|s| s.landscape.is_some());
         if let Some(view) = self.planet_view.as_ref().filter(|v| v.render_ready()) {
@@ -2204,7 +2240,7 @@ impl Engine {
         if let Some(world) = &self.simulation.planet {
             frame
                 .meshes
-                .apply_smooth_normals(&world.normals)
+                .apply_terrain_surface(&world.normals, &world.bed_layers)
                 .expect("validated immutable planet normals");
         }
         let view_actor = resolved_view
@@ -2232,9 +2268,11 @@ impl Engine {
         let contact = self.simulation.planet.as_ref().and_then(|w| w.contact.as_ref());
         if let Some(c) = contact {
             let player = &scene.entities[0];
-            let visible = c.settings.articulated && view_actor.is_none() && player.visible != Some(false);
+            // First person hides the body from the eye only. It still blocks sunlight.
+            let visible = c.settings.articulated && player.visible != Some(false);
+            let draw = visible && (view_actor.is_none() || light.shadow.is_some());
             let solid = self.simulation.contact_emitter(&player.id).collides();
-            frame.meshes.contact = Some(c.frame(visible.then_some(player.color), solid));
+            frame.meshes.contact = Some(c.frame(draw.then_some(player.color), view_actor.is_none(), solid));
         }
         frame.distant_meshes = self.scene.distant_meshes.clone();
         if let Some(world) = &self.simulation.planet {
@@ -2248,13 +2286,19 @@ impl Engine {
             frame.meshes.weather_sky = Some(lighting.effective.sky);
         }
         if let Some(world) = &self.simulation.planet {
+            frame.meshes.channel_materials.clone_from(&world.channel_materials);
+            self.simulation.current_obstacles(&mut frame.meshes.current_obstacles);
+            world.draw_channel_spray(
+                &frame.meshes.current_obstacles, self.simulation.tick, &mut frame.particles,
+            );
+            world.draw_surface_water(&mut frame.earthwork, &mut frame.meshes.perennial);
             frame.meshes.water_film = world.water_frame(self.simulation.tick, lighting.effective.snow);
             frame.meshes.planet_grass = world
                 .grass
                 .as_ref()
                 .map(|g| g.frame(world.anchor, world.terrain_material_count(),
                     world.environment.as_ref().and_then(|e| e.wind_frame(world.anchor))
-                        .map(|w| w.response as f32), world.grass_snow()));
+                        .map(|w| w.response as f32), world.grass_snow(), world.grass_water()));
             if let Some(clip) = self.surface_clip() {
                 frame.meshes.horizon_distance = Some(clip.far);
                 frame.clip = Some(clip);
@@ -3579,12 +3623,25 @@ impl Engine {
                     "Use the project service to prepare grass resources",
                 ));
             }
+            Command::SetLiveMist { document } => {
+                self.control_live_mist(document)?;
+                return Ok(self.inspect_live_mist());
+            }
+            Command::InspectLiveMist => return Ok(self.inspect_live_mist()),
+            Command::AddLiveMist { preset, origin } => {
+                self.add_live_mist(preset, origin)?;
+                return Ok(self.inspect_live_mist());
+            }
             Command::SetWeatherLighting { settings } => {
                 self.control_weather_lighting(settings)?;
                 return Ok(json!({"weather_lighting": self.weather_lighting()}));
             }
             Command::PrimeSurfaceWetness {seconds} => {
                 self.prime_surface_wetness(seconds)?;
+                return Ok(json!({"surface_wetness":self.surface_wetness([0.;3])}));
+            }
+            Command::AccumulateSurfacePrecipitation {seconds} => {
+                self.accumulate_surface_precipitation(seconds)?;
                 return Ok(json!({"surface_wetness":self.surface_wetness([0.;3])}));
             }
             Command::InspectSurfaceWetness {point} => {

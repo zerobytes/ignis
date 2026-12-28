@@ -299,6 +299,7 @@ impl Kernel {
 
 #[derive(Clone, Default)]
 pub struct CompiledField {
+    pub(crate) local: Option<Arc<super::adaptive::Atlas>>,
     scene: Arc<Kernel>,
     history: Arc<History>,
     targets: Arc<Vec<Arc<Kernel>>>,
@@ -330,6 +331,7 @@ impl CompiledField {
         Ok(Self {
             scene: self.scene.clone(),
             history,
+            local: None,
             targets: Arc::new(targets),
             emitters: Default::default(),
         })
@@ -391,6 +393,7 @@ impl CompiledField {
         self.scene.source.is_calm()
             && self.targets.iter().all(|k| k.source.is_calm())
             && self.emitters.live.is_empty()
+            && self.local.is_none()
     }
     /// Emitter rows for the shared GPU wind (see `emitters::Compiled::shader_rows`).
     pub fn shader_emitters(
@@ -431,6 +434,7 @@ impl CompiledField {
             .map(|(i, w)| self.kernel(i).prepare(seconds).sample(x) * w)
             .sum::<DVec3>()
             + self.emitters.sample(&emitters, x)
+            + self.local.as_ref().map_or(DVec3::ZERO, |a| a.delta(x))
     }
 }
 #[derive(Clone, Copy)]
@@ -462,6 +466,14 @@ impl FieldSnapshot<'_> {
     }
 
     pub fn sample(&self, x: DVec3) -> DVec3 {
+        self.background(x)
+            + self
+                .field
+                .local
+                .as_ref()
+                .map_or(DVec3::ZERO, |a| a.delta(x))
+    }
+    pub(crate) fn background(&self, x: DVec3) -> DVec3 {
         self.sample_field(x) + self.field.emitters.sample(&self.emitters, x)
     }
     /// Without the emitters whose bit is set in `skip` (a consumer that

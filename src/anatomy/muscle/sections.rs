@@ -66,6 +66,24 @@ impl Bundle {
             1.
         };
         let volume = mass * edit.volume.unwrap_or(1.);
+        // The authored pectoral fan bows well forward of the ribs.
+        // With little muscle, reduce that bow along with the thickness
+        // so a thin sheet cannot remain suspended ahead of the chest.
+        // Only move interior guides, preserving both joint attachments.
+        let recess = if self.id.starts_with("pec_sternal_") {
+            [0.030, 0.027]
+        } else if self.id.starts_with("pec_costal_") {
+            [0.026, 0.020]
+        } else if self.id.starts_with("pec_clavicular_") {
+            [0.024, 0.016]
+        } else {
+            [0., 0.]
+        };
+        if volume < 1. {
+            for (guide, distance) in self.path[1..3].iter_mut().zip(recess) {
+                guide.p.z += distance * (1. - volume);
+            }
+        }
         self.development = Settings::development(volume);
         let aspect = edit.aspect.unwrap_or(1.);
         let scale = recipe.scale_m;
@@ -79,7 +97,7 @@ impl Bundle {
             // Splitting the extension between centre and radius preserves
             // the medial edge and keeps both attachments in place.
             self.dorsal_reach =
-                recipe.shoulder_ratio * 0.076 * (volume.sqrt() - 1.).clamp(-0.45, 1.45);
+                recipe.trunk_span() * 0.076 * (volume.sqrt() - 1.).clamp(-0.45, 1.45);
         }
         self.radii[0] *= gain[0];
         self.radii[1] *= gain[1];

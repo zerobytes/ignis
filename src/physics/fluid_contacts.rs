@@ -102,6 +102,7 @@ impl Simulation {
                 self.planet.as_deref(),
                 &self.scene.meshes,
                 &self.scene.botany,
+                &self.scene.entities,
             );
             state.picture.tick = 0;
         }
@@ -134,9 +135,6 @@ impl Simulation {
                 }
                 layer.publish(&doc.zones[layer.zone], &terrain[range], out);
             }
-            if doc.interactions {
-                state.wake.update(&placed, &wind, &mut state.picture);
-            }
         }
         // Game events use transported height for dense banks and the authoring
         // envelope for ordinary mist. No optical noise or GPU readback.
@@ -155,8 +153,6 @@ impl Simulation {
                     &climate,
                     time,
                     Some(&wind),
-                    z.center.into(),
-                    1e9,
                 ) {
                     paths.insert(i, m.path);
                 }

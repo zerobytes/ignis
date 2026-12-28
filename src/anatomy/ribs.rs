@@ -38,7 +38,7 @@ impl Body {
             0.176, 0.238, 0.289, 0.335, 0.364, 0.385, 0.397, 0.399, 0.391, 0.368, 0.332, 0.276,
         ];
         let flare = [0., 0., 0., 0., 0., 0.06, 0.22, 0.51, 0.81, 1., 1., 0.9][k];
-        let w = r.shoulder_ratio * r.rib_width * widths[k] * (1. + (r.costal_flare - 1.) * flare);
+        let w = r.rib_span() * widths[k] * (1. + (r.costal_flare - 1.) * flare);
         let out = Vec3::X * side;
         let drop = [
             0.015, 0.018, 0.022, 0.026, 0.030, 0.034, 0.038, 0.041, 0.043, 0.045, 0.041, 0.037,

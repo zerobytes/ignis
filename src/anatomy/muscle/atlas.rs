@@ -66,6 +66,9 @@ impl Body {
             let f = Vec3::NEG_Z;
             let y = Vec3::Y;
             let breadth = h.x.abs();
+            let slope = recipe.shoulder_slope;
+            let drop = recipe.shoulder_drop();
+            let acromion = recipe.acromion(h);
             let pelvis = self.at(self.supports[0].upper);
             let lumbar = self.landmark("spine_03");
             let low = self.landmark("spine_06");
@@ -74,7 +77,7 @@ impl Body {
             let b = |t, x, z| point(fore, e.lerp(w, t) + out * x + f * z);
             let wrist = point(hand, w); // resolved by seat_wrist before branching
             let scap = |x, v, z| point(blade, h + out * x + y * v + f * z);
-            let trunk = |x, v, z| point(chest, vec3(x * breadth * s, v, z));
+            let trunk = |x, v, z| point(chest, vec3(x * recipe.trunk_span() * 0.5 * s, v, z));
             let mut add = |id: &str, zone, form, path, across, radii, peak, tendons, response| {
                 all.push(Bundle {
                     id: format!("{id}_{suffix}"),
@@ -255,8 +258,8 @@ impl Body {
                 Parallel,
                 [
                     trunk(0.115, 0.897, 0.001),
-                    trunk(0.235, 0.865, 0.011),
-                    trunk(0.33, 0.838, 0.032),
+                    trunk(0.235, 0.865 - 0.35 * drop, 0.011),
+                    trunk(0.33, 0.838 - drop, 0.032),
                     scap(-breadth * 0.51, -0.018, -0.062),
                 ],
                 out,
@@ -281,18 +284,25 @@ impl Body {
                 [0.06, 0.09],
                 0.,
             );
+            // Keep the upper fibres close to the cervical column before
+            // fanning out towards the lowered scapular spine. The middle
+            // sheet follows the blade laterally but retains its spinal root.
             add(
                 "trap_upper",
                 "thorax",
                 Pennate,
                 [
                     head(0.009, 0.008, 0.034),
-                    trunk(0.148, 0.851, 0.069),
-                    trunk(0.52, 0.838, 0.066),
-                    scap(-0.009, 0.010, -0.029),
+                    trunk(0.148 - 0.030 * slope, 0.851 - 1.35 * drop, 0.069 - drop),
+                    trunk(0.52 - 0.090 * slope, 0.838 - 2.10 * drop, 0.066 - drop),
+                    point(
+                        blade,
+                        (h - out * 0.009 + y * 0.010 - f * 0.029)
+                            .lerp(acromion - out * 0.007 - f * 0.020, slope),
+                    ),
                 ],
                 out,
-                [0.027, 0.011],
+                [0.027 - 0.012 * slope, 0.011],
                 0.40,
                 [0.06, 0.05],
                 0.,
@@ -303,12 +313,12 @@ impl Body {
                 Convergent,
                 [
                     trunk(0.018, 0.788, 0.087),
-                    trunk(0.22, 0.798, 0.091),
-                    trunk(0.58, 0.814, 0.077),
+                    trunk(0.22, 0.798 - 0.28 * drop, 0.091),
+                    trunk(0.58, 0.814 - 0.90 * drop, 0.077),
                     scap(-0.013, -0.006, -0.039),
                 ],
                 y,
-                [0.042, 0.008],
+                [0.042 - 0.010 * slope, 0.008],
                 0.45,
                 [0.04, 0.05],
                 0.,
@@ -320,7 +330,7 @@ impl Body {
                 [
                     point(low, vec3(s * 0.004, 0.659, 0.064)),
                     trunk(0.105, 0.713, 0.099),
-                    trunk(0.19, 0.749, 0.103),
+                    trunk(0.19, 0.749 - 0.40 * drop, 0.103),
                     scap(-breadth * 0.39, -0.016, -0.077),
                 ],
                 out,
@@ -356,6 +366,7 @@ impl Body {
                 ("subscapularis", 0.771, 0.036, 0.08),
             ] {
                 let back = if id == "subscapularis" { 0.012 } else { -0.012 };
+                let v = v - drop;
                 add(
                     id,
                     "shoulder",
@@ -417,8 +428,8 @@ impl Body {
                 "shoulder",
                 Pennate,
                 [
-                    scap(-0.005, 0.016, 0.),
-                    a(-0.04, 0.029, 0.004),
+                    point(blade, (h - out * 0.005 + y * 0.016).lerp(acromion, slope)),
+                    a(-0.04 - 0.03 * slope, 0.029, 0.004),
                     a(0.25, 0.028, 0.001),
                     a(0.52, 0.015, 0.),
                 ],
@@ -612,7 +623,7 @@ impl Body {
 impl Body {
     /// Extra attachment landmarks for the upper-body study. Preserve the
     /// original skeletal recipe and its pivot order.
-    pub(super) fn refine_girdle(&mut self, girth: f32) {
+    pub(super) fn refine_girdle(&mut self, recipe: &Recipe) {
         for &Arm {
             blade,
             upper,
@@ -626,7 +637,7 @@ impl Body {
             let x = Vec3::X * side;
             let y = Vec3::Y;
             let z = Vec3::Z;
-            let unit = 0.001 * girth;
+            let unit = 0.001 * recipe.bone_girth;
             let r = |a, b, c| vec3(a, b, c) * unit;
             // Scapular spine, acromion and curved anterior coracoid.
             let spine = h - x * h.x.abs() * 0.58 + z * 0.075 - y * 0.021;
@@ -636,8 +647,8 @@ impl Body {
                 [
                     spine,
                     h - x * 0.034 + z * 0.069,
-                    h + z * 0.029 + y * 0.022,
-                    h + y * 0.016,
+                    h + z * 0.029 + y * (0.022 - 0.009 * recipe.shoulder_slope),
+                    recipe.acromion(h),
                 ],
                 unit * 5.3,
                 1.36,

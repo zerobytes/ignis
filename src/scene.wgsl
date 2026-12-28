@@ -38,6 +38,16 @@ struct Globals {
     snow_cells:array<vec4<u32>,64>,
     // Local up and visible depth of retained crown snow in metres.
     crown:vec4<f32>,
+    sky_cover:array<vec4<u32>,64>,
+    runoff_levels:array<vec4<f32>,5>,
+    runoff_cells:array<vec4<u32>,1280>,
+    wave_map:vec4<f32>,
+    wave_light:vec4<f32>,
+    wave_slopes:array<vec4<u32>,1152>,
+    water_color:vec4<f32>,
+    water_lens:vec4<f32>,
+    water_projection:vec4<f32>,
+    channel_metric:vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var shadow_map: texture_depth_2d;
@@ -55,6 +65,20 @@ fn meadow_corner(c:vec2<i32>,seed:u32)->f32{
 // stripes and moire far away, so it fades to its mean there.
 fn meadow_fade(cell:f32,footprint:f32)->f32{
     return 1.0-smoothstep(0.25*cell,0.7*cell,footprint);
+}
+// Use the same cell identity as field_surface. Interpolate cell variation
+// instead of drawing a camera-facing silhouette for a group of plants.
+fn meadow_cell(c:vec2<i32>,seed:u32)->f32 {
+    let id=meadow_hash(bitcast<u32>(c.x)^(bitcast<u32>(c.y)*0x9e3779b9u)^seed);
+    return f32(meadow_hash(id)&65535u)/65536.-0.5;
+}
+fn meadow_grain(q:vec2<f32>,seed:u32)->f32 {
+    let c=vec2<i32>(floor(q));
+    let f=fract(q);
+    let w=f*f*(3.-2.*f);
+    let a=mix(meadow_cell(c,seed),meadow_cell(c+vec2<i32>(1,0),seed),w.x);
+    let b=mix(meadow_cell(c+vec2<i32>(0,1),seed),meadow_cell(c+vec2<i32>(1,1),seed),w.x);
+    return mix(a,b,w.y);
 }
 fn meadow_patch(xz:vec2<f32>,footprint:f32)->f32{
     let seed=bitcast<u32>(globals.grass_far[1].y);
@@ -250,17 +274,88 @@ fn sky_openness(world:vec3<f32>,up:vec3<f32>)->f32{
     }
     return lit/6.0;
 }
-fn outdoor_ambient(world:vec3<f32>,normal:vec3<f32>)->vec3<f32>{
+fn sky_cover_cell(i:vec2<u32>)->f32{
+    let k=i.y*32u+i.x;
+    return unpack4x8unorm(globals.sky_cover[k/16u][(k/4u)%4u])[k%4u];
+}
+// The surface field has a fixed world footprint. Only the direct sun should
+// pick up the high-frequency silhouettes of individual moving needles.
+fn surface_sky(world:vec3<f32>)->f32{
+    if globals.shadow_settings.x<0.5 {return 1.;}
+    let p=vec4<f32>(world,1.);
+    let cell=vec2<f32>(dot(p,globals.film_x),dot(p,globals.film_z))/globals.film_water.x;
+    let uv=(cell-16.)*0.5+15.5;
+    let edge=15.5-max(abs(uv.x-15.5),abs(uv.y-15.5));
+    if edge<=0. {return 1.;}
+    let i=vec2<u32>(floor(uv));
+    let t=fract(uv);
+    let a=mix(sky_cover_cell(i),sky_cover_cell(i+vec2<u32>(1,0)),t.x);
+    let b=mix(sky_cover_cell(i+vec2<u32>(0,1)),sky_cover_cell(i+vec2<u32>(1,1)),t.x);
+    return 1.-mix(a,b,t.y)*smoothstep(0.,6.,edge);
+}
+fn outdoor_ambient(world:vec3<f32>,normal:vec3<f32>,surface:bool)->vec3<f32>{
     if globals.atmosphere.w<=0.0 || globals.environment.x>0.0 {return vec3<f32>(1.0);}
     let up=ambient_up();
     let sky_color=select(globals.atmosphere.xyz,globals.weather_sky.xyz,globals.weather_sky.w>0.);
     let sky=sky_color/max(dot(sky_color,vec3<f32>(0.2126,0.7152,0.0722)),0.05);
     let ground=vec3<f32>(1.12,1.0,0.78);
     let facing=dot(normal,up)*0.5+0.5;
-    let open=sky_openness(world,up);
+    var open:f32;
+    if surface {open=surface_sky(world);} else {open=sky_openness(world,up);}
     // Under cover the sky term fades more than the bounce.
     let light=mix(ground*0.5,sky*1.2,facing);
     return light*mix(vec3<f32>(0.42,0.46,0.44),vec3<f32>(1.0),open);
+}
+// Integrate a five-texel footprint using nine bilinear comparisons. Pair
+// neighbouring texels in light space, including fractional boundary weights,
+// so a moving silhouette never toggles a whole row of samples at once.
+fn ground_visibility(world:vec3<f32>,dx:vec3<f32>,dy:vec3<f32>)->f32 {
+    if globals.shadow_settings.x<0.5 {return 1.;}
+    let m=globals.shadow_projection;
+    let p=m*vec4<f32>(world,1.);
+    let uv=p.xy*vec2<f32>(0.5,-0.5)+0.5;
+    if any(uv<vec2<f32>(0.)) || any(uv>vec2<f32>(1.)) || p.z<0. || p.z>1. {return 1.;}
+    let texel=globals.shadow_settings.z;
+    // Project geometric tangents into UV/depth. A constant comparison
+    // reference across the kernel turns a slope into a striped self-shadow.
+    let scale=vec3<f32>(0.5,-0.5,1.);
+    let plane=cross((m*vec4<f32>(dx,0.)).xyz*scale,(m*vec4<f32>(dy,0.)).xyz*scale);
+    var slope=vec2<f32>(0.);
+    if abs(plane.z)>1e-20 {
+        slope=clamp(-plane.xy*(texel/plane.z),vec2<f32>(-0.01),vec2<f32>(0.01));
+    }
+    let bias=max(globals.shadow_settings.y,abs(slope.x)+abs(slope.y));
+    let f=fract(uv/texel-0.5);
+    let w=array<vec2<f32>,3>(2.-f,vec2<f32>(2.),1.+f);
+    let d=array<vec2<f32>,3>(1./w[0]-2.-f,0.5-f,2.+f/w[2]-f);
+    var sum=0.;
+    for(var y=0;y<3;y++){
+        for(var x=0;x<3;x++){
+            let offset=vec2<f32>(d[x].x,d[y].y);
+            let reference=p.z-bias+dot(slope,offset);
+            sum+=w[x].x*w[y].y*textureSampleCompareLevel(shadow_map,shadow_sampler,uv+offset*texel,reference);
+        }
+    }
+    return sum/25.;
+}
+// The waterline has no caster of its own. A compact bilinear kernel keeps
+// narrow caster silhouettes that the wider terrain filter washes out.
+fn water_sun(world:vec3<f32>)->f32 {
+    if globals.shadow_settings.x<0.5 {return 1.;}
+    let q=globals.shadow_projection*vec4<f32>(world,1.);
+    let uv=q.xy*vec2<f32>(0.5,-0.5)+0.5;
+    if any(uv<vec2<f32>(0.)) || any(uv>vec2<f32>(1.)) || q.z<0. || q.z>1. {return 1.;}
+    let d=vec2<f32>(0.42,0.18)*globals.shadow_settings.z;
+    let e=vec2<f32>(d.y,-d.x);
+    let z=q.z-globals.shadow_settings.y;
+    let visibility=0.25*(textureSampleCompareLevel(shadow_map,shadow_sampler,uv+d,z)
+        +textureSampleCompareLevel(shadow_map,shadow_sampler,uv-d,z)
+        +textureSampleCompareLevel(shadow_map,shadow_sampler,uv+e,z)
+        +textureSampleCompareLevel(shadow_map,shadow_sampler,uv-e,z));
+    // Fade before leaving the directional light's finite projection.
+    let border=min(uv,1.-uv);
+    let edge=min(min(border.x,border.y),min(q.z,1.-q.z));
+    return mix(1.,visibility,smoothstep(0.,0.095,edge));
 }
 fn selected_visibility(world: vec3<f32>, needed: bool) -> f32 {
     if globals.shadow_settings.x < 0.5 { return 1.0; }
@@ -341,6 +436,13 @@ fn hash_cell(p: vec3<i32>, seed: u32) -> f32 {
     h = (h ^ (h >> 13u)) * 3266489917u;
     h = h ^ (h >> 16u);
     return f32(h & 16777215u) / 16777215.0;
+}
+// Accumulation and thaw reveal a nested subset of one fixed support map.
+// Independent of grass settings, camera, elapsed time and vertical relief.
+fn drift_missing(rest:vec3<f32>)->bool {
+    let cover=globals.film_origin.w;
+    if cover>=0.999 {return false;}
+    return cover<value_noise(vec3<f32>(rest.x,0.,rest.z)*2.5,0xb41f583du);
 }
 fn value_noise(p: vec3<f32>, seed: u32) -> f32 {
     let base = vec3<i32>(floor(p));
@@ -727,6 +829,11 @@ fn rock_sample(at:u32,uv:vec2<f32>,footprint:f32,seed:u32)->SurfaceSample {
 fn rock_surface_sample(at:u32,uv:vec2<f32>,footprint:f32,seed:u32)->SurfaceSample {
     let dark=procedural_data.items[at];let light=procedural_data.items[at+1u];let oxide=procedural_data.items[at+2u];let mineral=procedural_data.items[at+3u];
     let blocks=procedural_data.items[at+4u];let finish=procedural_data.items[at+5u];let strata=procedural_data.items[at+6u];let shape=procedural_data.items[at+7u];let detail=procedural_data.items[at+8u];
+    return rock_surface_fields(uv,footprint,seed,dark,light,oxide,mineral,blocks,finish,strata,shape,detail);
+}
+fn rock_surface_fields(uv:vec2<f32>,footprint:f32,seed:u32,
+    dark:vec4<f32>,light:vec4<f32>,oxide:vec4<f32>,mineral:vec4<f32>,blocks:vec4<f32>,
+    finish:vec4<f32>,strata:vec4<f32>,shape:vec4<f32>,detail:vec4<f32>)->SurfaceSample {
     let a=marble_fbm(uv,2,seed+31u,4u,footprint);let b=marble_fbm(uv,3,seed+71u,4u,footprint);
     let q=vec2<f32>(uv.x+shape.x*uv.y,uv.y)+finish.x*(vec2<f32>(a,b)-0.5);
     let fp=footprint*(1.0+finish.x*3.0+abs(shape.x));
@@ -750,6 +857,170 @@ fn rock_surface_sample(at:u32,uv:vec2<f32>,footprint:f32,seed:u32)->SurfaceSampl
     let ao=clamp(1.0-0.12*fissure*blocks.w-0.08*pits,0.85,1.0);
     return SurfaceSample(vec4<f32>(color,roughness),vec4<f32>(0.0,height,1.0,ao),vec4<f32>(0.0));
 }
+
+fn stone_weathering(p:vec3<f32>,variation:vec2<f32>,seed:u32,fp:f32,large_patch:f32)->vec2<f32> {
+    // Coarser joint planes pass through the mass, including where the
+    // projection changes. Break their continuity along weathered faces.
+    let q=p.xz+vec2<f32>(0.68,-0.85)*p.y;
+    let chips=marble_noise(q,47,seed,fp)-0.5;
+    let chips2=marble_noise(q,88,seed+1u,fp)-0.5;
+    let fault=dot(p,vec3<f32>(0.46,0.79,0.38))+0.31*large_patch+
+        0.043*marble_noise(q*0.25,36,seed,fp*0.25)+0.008*chips;
+    let distance_to_joint=abs(fract(fault*1.55+variation.y)-0.5)/1.55;
+    let joint=(1.-smoothstep(0.001,0.008+fp,distance_to_joint))*
+        smoothstep(0.30,0.64,marble_noise(q*0.25,13,seed+7u,fp*0.25))*meadow_fade(0.044,fp);
+    let chipped=chips*0.92+chips2*0.72;
+    return vec2<f32>(chipped,joint);
+}
+
+// The same Rock2 mineral model as authored meshes. Blend in tile space so
+// steep faces retain their scale, with one seed and weathering tint per mass.
+fn river_stone(p:vec3<f32>,n:vec3<f32>,kind:f32,variation:vec2<f32>,fp:f32)->SurfaceSample {
+    var dark=vec3<f32>(0.045,0.045,0.05);
+    var light=vec3<f32>(0.45,0.423,0.385);
+    var banding=0.04;
+    if kind>2.5 {
+        dark=vec3<f32>(0.115,0.053,0.025);light=vec3<f32>(0.56,0.38,0.25);banding=0.45;
+    } else if kind>1.5 {
+        dark=vec3<f32>(0.035,0.027,0.02);light=vec3<f32>(0.405,0.39,0.365);banding=0.85;
+    } else if kind>0.5 {
+        dark=vec3<f32>(0.014,0.016,0.019);light=vec3<f32>(0.145,0.16,0.17);
+    }
+    let seed=u32(round(variation.x))+317u;
+    let tone=mix(vec3<f32>(0.72,0.8,0.89),vec3<f32>(1.22,1.1,0.94),variation.y);
+    let large_patch=meadow_wave_noise(p.xz*0.65+p.y*vec2<f32>(0.52,-0.47));
+    var albedo=mix(dark,light,0.45);
+    var relief=0.;
+    var rough=0.81;
+    let detail=1.-smoothstep(0.023,0.09,fp);
+    if detail>0. {
+        let w=n*n*n*n;
+        let weight=w/max(dot(w,vec3<f32>(1.)),0.00001);
+        var total=0.;
+        var color=vec4<f32>(0.);
+        let uvw=p*0.45;
+        let planes=array<vec2<f32>,3>(uvw.zy,uvw.xz,uvw.xy);
+        for(var j=0u;j<3u;j++){
+            let blend=weight[j]*smoothstep(0.02,0.09,weight[j]);
+            if blend<=0. {continue;}
+            let uv=planes[j]+0.16*(large_patch-0.5)*vec2<f32>(1.,-0.34);
+            let stone=rock_surface_fields(uv,fp*0.45,seed+109u*j,
+                vec4<f32>(dark,0.78),vec4<f32>(light,1.22),
+                vec4<f32>(0.33,0.165,0.072,0.18),vec4<f32>(0.75,0.725,0.63,0.89),
+                vec4<f32>(3.,4.,0.026,0.97),vec4<f32>(0.15,0.66,1.,330.),
+                vec4<f32>(18.,banding,0.28,0.76),vec4<f32>(0.,1.,0.61,0.68),
+                vec4<f32>(0.24,0.9,0.48,0.32));
+            color+=blend*vec4<f32>(stone.color.xyz*stone.response.w,stone.color.w);
+            relief+=blend*(stone.response.y-0.5);
+            total+=blend;
+        }
+        color/=max(total,0.001);
+        let weather=stone_weathering(p,variation,seed,fp,large_patch);
+        let chipped=weather.x;
+        let joint=weather.y;
+        let mineral=max(vec3<f32>(0.01),color.xyz*1.42-albedo*0.42);
+        albedo=mix(albedo,mineral*(1.+chipped)*(1.-0.82*joint),detail);
+        relief+=0.19*chipped-0.48*joint;
+        rough=mix(rough,color.w,detail);
+    }
+    let tint=tone*(0.65+0.68*large_patch);
+    return SurfaceSample(vec4<f32>(tint*albedo,rough),vec4<f32>(1.,0.032*relief*detail,1.,1.),vec4<f32>(0.));
+}
+
+// Partially buried, tilted pebbles. Select the highest exposed cap among
+// overlapping candidates. The smaller fraction fills gaps in the coarse bed.
+fn gravel_caps(p:vec2<f32>,seed:u32,share:f32,aa:f32)->vec3<f32> {
+    let base=vec2<i32>(floor(p));
+    var cap=-1.;
+    var tone=0.;
+    var rise=0.;
+    for(var y=-1;y<=1;y++){for(var x=-1;x<=1;x++){
+        let cell=base+vec2<i32>(x,y);
+        let q=bitcast<vec2<u32>>(cell);
+        var h=(q.x*2654435761u)^(q.y*2246822519u)^seed;
+        h=(h^(h>>15u))*2246822519u;
+        h=(h^(h>>13u))*3266489917u;
+        h=h^(h>>16u);
+        if f32(h&255u)>255.*share {continue;}
+        let random=vec3<f32>(f32((h>>8u)&255u),f32((h>>16u)&255u),f32(h>>24u))/255.;
+        let offset=p-vec2<f32>(cell)-(random.xy*0.96+0.02);
+        let angle=vec2<f32>(f32(h&31u),f32((h>>13u)&31u))-15.5;
+        let axis=normalize(angle);
+        let radius=0.21+0.5*random.z;
+        let v=vec2<f32>(dot(offset,axis),dot(offset,vec2<f32>(axis.y,-axis.x))*(1.+0.98*fract(random.x*19.)))/radius;
+        let dist=mix(dot(v,v),max(v.x*v.x,v.y*v.y),0.57*fract(random.y*17.));
+        let score=radius*(1.-dist+0.17*v.x-0.19*v.x*v.y);
+        if score>cap {
+            cap=score;
+            tone=fract(dot(random,vec3<f32>(12.43,19.91,4.52)));
+            rise=radius*sqrt(clamp(1.-dist,0.,1.));
+        }
+    }}
+    return vec3<f32>(smoothstep(-aa,aa+0.04,cap),rise,tone);
+}
+
+fn mapped_channel(v:VertexOut,fp:f32)->SurfaceSample { return SurfaceSample(); }
+fn channel_surface(v:VertexOut,fp:f32)->SurfaceSample {
+    let p=v.material_projection_weights.yz;
+    if v.chart0.w>3.5 {
+        let n=normalize(v.normal);
+        var rock=SurfaceSample();
+        if globals.channel_metric.x>0. {rock=mapped_channel(v,fp);}
+        else {rock=river_stone(v.chart1.xyz,n,v.chart0.w-4.,p,fp);}
+        let habitat=v.chart1.w*smoothstep(-0.12,0.76,dot(n,ambient_up()));
+        if habitat>0.02 {
+            let q=v.chart1.xz+v.chart1.y*vec2<f32>(0.69,-0.48)+fract(round(p.x)*0.0137);
+            let clump=meadow_wave_noise(q*3.6);
+            let tuft=mix(0.5,meadow_wave_noise(q*19.2),meadow_fade(0.05,fp));
+            let fibre=mix(0.5,meadow_wave_noise(q*94.),meadow_fade(0.01,fp));
+            let fuzz=0.08+min(0.22,fp*1.4);
+            let moss=smoothstep(0.95-fuzz,0.95+fuzz,habitat+0.61*clump+0.25*tuft+0.13*fibre);
+            let green=mix(vec3<f32>(0.025,0.048,0.009),vec3<f32>(0.16,0.225,0.047),tuft*clump);
+            rock.color=mix(rock.color,vec4<f32>(green*(0.48+fibre),0.94),moss);
+            rock.response.y+=moss*(0.005+0.006*tuft+0.003*fibre);
+        }
+        return rock;
+    }
+    if globals.channel_metric.x>0. {return mapped_channel(v,fp);}
+    let field=meadow_wave_noise(p*0.51);
+    let mottling=meadow_wave_noise(p*3.41);
+    let grain=mix(0.5,meadow_wave_noise(p*54.1),meadow_fade(0.018,fp));
+    let cover=smoothstep(0.02,0.97,v.chart0.x+(mottling-0.5)*0.24);
+    let bare=smoothstep(0.1,0.9,v.chart0.y+(mottling-0.5)*0.34);
+    let gravel=clamp(v.chart0.z+(field-0.5)*0.4+(mottling-0.5)*0.28,0.,1.);
+    var sediment=mix(vec3<f32>(0.328,0.244,0.153),vec3<f32>(0.154,0.129,0.102),gravel);
+    sediment*=0.26+0.43*field+0.48*mottling+0.57*grain;
+    var height=0.001*(grain-0.5);
+    if fp<0.056 && bare<0.995 {
+        let q=p+0.038*(vec2<f32>(mottling,meadow_wave_noise(p*4.27))-0.5);
+        let warp=vec2<f32>(grain-0.5,meadow_wave_noise(p*29.)-0.5)*0.004;
+        let uv=q+warp;
+        for(var i=0u;i<2u;i++){
+            let size=select(0.038,0.124,i==1u);
+            let fade=1.-smoothstep(0.11,0.45,fp/size);
+            if fade<=0. {continue;}
+            let coord=select(vec2<f32>(uv.x*0.6-uv.y*0.8,uv.y*0.6+uv.x*0.8),
+                vec2<f32>(uv.x*0.936+uv.y*0.352,uv.y*0.936-uv.x*0.352),i==1u);
+            let share=select(0.35+0.64*gravel,0.04+0.93*gravel,i==1u);
+            let chip=gravel_caps(coord/size,1351u+73u*i,share,max(0.015,fp/size));
+            let warm=fract(7.315*chip.z);
+            let tint=mix(vec3<f32>(0.67,0.78,0.86),vec3<f32>(1.18,0.87,0.58),warm);
+            let albedo=tint*(0.064+0.30*chip.z*chip.z)*(0.61+0.78*grain);
+            let amount=fade*chip.x;
+            sediment=mix(sediment,albedo*(0.62+0.88*chip.y),amount);
+            height=mix(height,0.26*size*chip.y,amount);
+        }
+    }
+    var result=SurfaceSample(vec4<f32>(sediment,0.84),vec4<f32>(1.,height,1.,1.),vec4<f32>(0.));
+    if bare>0.001 {
+        let stone=river_stone(vec3<f32>(p.x,0.,p.y),vec3<f32>(0.,1.,0.),v.chart0.w,vec2<f32>(21000.,0.51),fp);
+        result=sample_mix(result,stone,bare);
+    }
+    result.response.x=cover;
+    result.response.y*=cover;
+    return result;
+}
+
 override fixed_recipe: bool = false;
 override anatomical_material: bool = true;
 fn recipe_tile_sample(info:vec4<u32>,uv:vec2<f32>,footprint:f32)->SurfaceSample {
@@ -1111,7 +1382,7 @@ fn skin_sample(p: vec3<f32>, footprint: f32, material: SurfaceMaterial, region: 
     let roughness = clamp(mix(0.58, 0.32, oil) + 0.15 * pore + 0.06 * k2.x * (1.0 - pore_fade), 0.22, 0.9);
     return SkinSample(albedo, height, roughness, cavity);
 }
-struct ShadedSurface { color: vec3<f32>, normal: vec3<f32>, base: vec3<f32>, };
+struct ShadedSurface { color: vec3<f32>, normal: vec3<f32>, base: vec3<f32>, sun_visibility:f32, };
 // The same material response is used by full meshes, distant tree
 // representations and generated grass. One packed texel per local site.
 fn rain_site(p:vec2<u32>,kind:u32)->vec4<f32> {
@@ -1120,6 +1391,60 @@ fn rain_site(p:vec2<u32>,kind:u32)->vec4<f32> {
     var cell=unpack4x8unorm(packed);
     cell.w=f32((packed>>select(24u,28u,kind==5u))&15u)/15.;
     return cell;
+}
+// Filter shallow rain coverage separately from total column depth. Blending
+// a river cell with a dry bank must never manufacture a few mm of puddle.
+struct Runoff {
+    // Wetness, encoded horizontal velocity and compressed depth for bed lighting.
+    field:vec4<f32>,
+    pool:f32,
+};
+fn runoff_site(level:u32,p:vec2<u32>)->Runoff{
+    let i=level*1024u+p.y*32u+p.x;
+    let bits=globals.runoff_cells[i/4u][i%4u];
+    var field=unpack4x8unorm(bits);
+    field.x=f32(bits&127u)/127.;
+    var pool=0.;
+    if (bits&128u)!=0u {
+        let mm=3.*field.w/max(0.001,1.-field.w);
+        // A thin film wets the receiver. Deeper pools have a free surface.
+        pool=smoothstep(1.,4.5,mm)*(1.-smoothstep(18.,36.,mm));
+    }
+    return Runoff(field,pool);
+}
+fn blend_runoff(a:Runoff,b:Runoff,t:f32)->Runoff{
+    return Runoff(mix(a.field,b.field,t),mix(a.pool,b.pool,t));
+}
+// Use the transported observer, not the snapped tile centre. Both grids
+// cover the entire circular overlap at walking speed. The edge guard also
+// handles a player outrunning a weather update.
+fn runoff_weight(p:vec2<f32>,spacing:f32,edge:f32)->f32{
+    let centre=vec2<f32>(globals.film_x.w,globals.film_z.w)+globals.film_origin.xy;
+    let d=(p-centre)/spacing;
+    return (1.-smoothstep(36.,121.,dot(d,d)))*smoothstep(0.,1.,edge);
+}
+fn runoff_at(p:vec2<f32>)->Runoff{
+    var pool=0.;
+    var sum=vec4<f32>(0.);
+    var left=1.;
+    for(var l=0u;l<5u;l++){
+        let tile=globals.runoff_levels[l];
+        let uv=(p-tile.xy)/tile.z-0.5;
+        let edge=15.5-max(abs(uv.x-15.5),abs(uv.y-15.5));
+        if edge<=0. {continue;}
+        let w=left*runoff_weight(p,tile.z,edge);
+        if w<=0. {continue;}
+        let i=vec2<u32>(floor(uv));
+        let t=fract(uv);
+        let a=blend_runoff(runoff_site(l,i),runoff_site(l,i+vec2<u32>(1,0)),t.x);
+        let b=blend_runoff(runoff_site(l,i+vec2<u32>(0,1)),runoff_site(l,i+vec2<u32>(1,1)),t.x);
+        let value=blend_runoff(a,b,t.y);
+        sum+=w*value.field;
+        pool+=w*value.pool;
+        left-=w;
+        if left<=0. {break;}
+    }
+    return Runoff(sum+left*vec4<f32>(0.,128./255.,128./255.,0.),pool);
 }
 fn rain_field(coord:vec2<f32>,dry:vec4<f32>,kind:u32)->vec4<f32> {
     let uv=coord/globals.film_water.x-0.5;
@@ -1161,9 +1486,10 @@ fn snow_cover(kind:u32,world:vec3<f32>,n:vec3<f32>,rest:vec3<f32>,index:u32)->f3
     }
     let up=dot(n,ambient_up());
     var support=smoothstep(0.24,0.87,up);
-    if kind==3u || kind==4u {
-        // Thin sheets share the same deposit seen from either side.
-        support=select(0.30,0.48,kind==4u)+0.51*smoothstep(0.03,0.72,abs(up));
+    if kind==3u {
+        support=0.81*smoothstep(0.03,0.72,up);
+    } else if kind==4u {
+        support=0.48+0.51*smoothstep(0.03,0.72,abs(up));
     }
     if kind==2u {
         // A raised cap is visible in profile. Keep the trunk and the
@@ -1175,7 +1501,8 @@ fn snow_cover(kind:u32,world:vec3<f32>,n:vec3<f32>,rest:vec3<f32>,index:u32)->f3
     return support*amount;
 }
 fn rain_rings(p:vec2<f32>,clock:f32)->vec2<f32>{
-    let tile=p*2.1;
+    let tile=vec2<f32>(0.86*p.x+0.51*p.y,0.86*p.y-0.51*p.x)*2.1
+        +0.46*vec2<f32>(meadow_wave_noise(p*0.87),meadow_wave_noise(p*1.13+7.));
     let cell=floor(tile);
     let key=meadow_hash(bitcast<u32>(i32(cell.x))^meadow_hash(bitcast<u32>(i32(cell.y))));
     let cycle=clock*1.65+f32(key&65535u)/65536.;
@@ -1185,13 +1512,136 @@ fn rain_rings(p:vec2<f32>,clock:f32)->vec2<f32>{
     let d=length(r);
     let age=fract(cycle);
     let wave=(d-age*0.31)*55.;
-    return r/max(0.01,d)*sin(wave)*exp(-0.17*wave*wave)*(1.-age);
+    let radial=r/max(0.01,d)*sin(wave)*exp(-0.17*wave*wave)*(1.-age)*(1.-smoothstep(0.25,0.32,d));
+    return vec2<f32>(0.86*radial.x-0.51*radial.y,0.51*radial.x+0.86*radial.y);
 }
+// Short gravity waves share the hydraulic coordinate frame. The CPU
+// packet contains two signed slope components per active lattice point.
+fn contact_slope(i:u32)->vec2<f32>{
+    let word=globals.wave_slopes[i/8u][(i/2u)%4u];
+    let slopes=unpack4x8snorm(word);
+    return select(slopes.xy,slopes.zw,(i&1u)!=0u)*0.3;
+}
+fn local_slope(p:vec2<f32>)->vec2<f32>{
+    let grid=globals.wave_map;
+    if grid.w==0. {return vec2<f32>(0.);}
+    let q=(p-grid.xy)/grid.z;
+    if any(q<vec2<f32>(0.)) || any(q>=vec2<f32>(grid.w-1.)) {return vec2<f32>(0.);}
+    let n=u32(grid.w);
+    let i=u32(floor(q.x))+n*u32(floor(q.y));
+    let f=fract(q);
+    return mix(mix(contact_slope(i),contact_slope(i+1u),f.x),
+               mix(contact_slope(i+n),contact_slope(i+n+1u),f.x),f.y);
+}
+
+// Compact radial height kernels at the corners of an equilateral
+// triangle. At its opposite edge the kernel and its derivatives vanish.
+// Return the analytic slope and Laplacian for refraction and bed lighting.
+fn water_kernel(p:vec2<f32>,cell:vec2<i32>,seed:u32)->vec3<f32>{
+    let r2=dot(p,p);
+    let u=max(0.,0.75-r2);
+    let h=2.*meadow_corner(vec2<i32>(cell.x&63,cell.y),seed)-1.;
+    return h*u*u*vec3<f32>(-8.*u*p,48.*r2-16.*u);
+}
+fn water_noise(q:vec2<f32>,seed:u32)->vec3<f32>{
+    let v=vec2<f32>(q.x-q.y*0.57735027,q.y*1.15470054);
+    let cell=vec2<i32>(floor(v));
+    let f=fract(v);
+    let p=vec2<f32>(f.x+0.5*f.y,0.8660254*f.y);
+    let b=vec2<f32>(0.5,0.8660254);
+    var c=water_kernel(p-b,cell+vec2<i32>(0,1),seed)
+         +water_kernel(p-vec2<f32>(1.,0.),cell+vec2<i32>(1,0),seed);
+    if f.x+f.y<1. {return c+water_kernel(p,cell,seed);}
+    return c+water_kernel(p-b-vec2<f32>(1.,0.),cell+vec2<i32>(1,1),seed);
+}
+// A fixed basis for each scale prevents the lake from turning with a gust.
+// Whole periods along the first axis keep advection continuous at 600 s.
+fn water_band(p:vec2<f32>,w:vec2<f32>,axis:vec2<f32>,scale:f32,cycles:f32,seed:u32,foot:f32)->vec3<f32>{
+    let along=dot(w,axis);
+    let strength=(1.-smoothstep(0.18,0.72,foot*scale))*along*along;
+    if strength<0.0001 {return vec3<f32>(0.);}
+    let cross_axis=vec2<f32>(-axis.y,axis.x);
+    let q=vec2<f32>(dot(p,axis),dot(p,cross_axis))*scale
+        -vec2<f32>(sign(along)*cycles*(64./600.)*globals.film_water.y,0.);
+    let s=water_noise(q,seed);
+    return strength*vec3<f32>(axis*s.x+cross_axis*s.y,s.z*scale);
+}
+fn current_ripples(p:vec2<f32>,flow:vec2<f32>,detail:f32)->vec2<f32>{
+    let q=p+vec2<f32>(0.051,-0.044)*detail;
+    // Cross-fade two short advected samples. Spatially varying currents
+    // would stretch one continuously translated field without bound.
+    let phase=fract(globals.film_water.y);
+    let other=fract(phase+0.5);
+    let a=mix(water_noise((q-flow*(phase-0.5))*2.7,7003u).xy,
+              water_noise((q-flow*(other-0.5))*2.7,7003u).xy,
+              smoothstep(0.,0.5,abs(phase-0.5)));
+    return a*length(flow)+flow*dot(a,flow)/max(0.001,length(flow));
+}
+// Fixed wave vectors avoid pivoting distant crests when a gust turns.
+// Wind selects travelling packets. Whole cycles close the shared clock.
+fn lake_packet(p:vec2<f32>,w:vec2<f32>,axis:vec2<f32>,k:f32,cycles:f32,foot:f32)->vec2<f32>{
+    let along=dot(w,axis);
+    let gain=pow(abs(along),6.)*(1.-smoothstep(0.8,3.0,k*foot));
+    if gain<0.002 {return vec2<f32>(0.);}
+    let across=dot(p,vec2<f32>(-axis.y,axis.x));
+    let x=dot(p,axis);
+    let time=sign(along)*6.2831853*globals.film_water.y/600.;
+    let phase=k*x-cycles*time;
+    let envelope=0.55+0.27*sin(1.71*across-0.82*x+47.*time)+0.18*sin(2.3*x-129.*time);
+    let bend=1.18*sin(1.35*across+0.51*x-32.*time)+0.62*sin(3.27*across+11.*time);
+    return axis*gain*envelope*(sin(phase+bend)+0.44*sin(k*x*1.37+2.*bend-round(cycles*1.17)*time));
+}
+fn wind_waves(p:vec2<f32>,world:vec3<f32>,foot:f32,lake:f32)->vec3<f32>{
+    if globals.wave_light.z==0. {return vec3<f32>(0.);}
+    let air=plant_air_at(plant_place(world).xz);
+    let pressure=length(air.now);
+    let speed=sqrt(pressure/max(0.05,1.-pressure/1200.));
+    let v=mix(globals.wave_light.xy,air.now*(speed/max(pressure,0.0001)),air.inside);
+    let w=v/max(2.,length(v));
+    let bands=0.046*water_band(p,w,vec2<f32>(0.982,0.189),0.51,6.,193u,foot)
+             +0.049*water_band(p,w,vec2<f32>(-0.326,0.945),0.82,8.,751u,foot)
+             +0.051*water_band(p,w,vec2<f32>(0.794,0.608),1.73,13.,101u,foot)
+             +0.045*water_band(p,w,vec2<f32>(0.564,-0.826),3.82,18.,391u,foot)
+             +0.033*water_band(p,w,vec2<f32>(0.978,-0.209),8.17,26.,911u,foot)
+             +0.031*water_band(p,w,vec2<f32>(0.134,0.991),12.41,33.,523u,foot);
+    var slope=bands*min(1.,length(v)/8.);
+    if lake>0. && foot<0.40 && length(v)>0.01 {
+        let dir=v/length(v);
+        let packets=lake_packet(p,dir,vec2<f32>(1.,0.),9.3,912.,foot)
+            +lake_packet(p,dir,vec2<f32>(0.707107,0.707107),13.9,1115.,foot)
+            +lake_packet(p,dir,vec2<f32>(0.,1.),8.1,851.,foot)
+            +lake_packet(p,dir,vec2<f32>(-0.707107,0.707107),11.6,1019.,foot)
+            +0.55*lake_packet(p,dir,vec2<f32>(0.924,-0.382),19.5,1321.,foot);
+        slope+=vec3<f32>(packets*(0.106*lake*sqrt(min(1.,length(v)/5.))),0.);
+    }
+    return slope*globals.wave_light.z;
+}
+fn bed_focus(world:vec3<f32>,p:vec2<f32>,depth:f32,light:vec3<f32>)->f32{
+    let distance_m=length(globals.view_position.xyz-world);
+    if depth<0.025 || distance_m>36. || globals.wave_light.w==0. {return 0.;}
+    let sun=vec2<f32>(dot(light,globals.film_x.xyz),dot(light,globals.film_z.xyz));
+    let incident=sun*0.75;
+    let q=p+incident*depth/sqrt(max(0.1,1.-dot(incident,incident)));
+    let waves=wind_waves(q,world,0.001*distance_m,0.);
+    let a=q+depth*0.25*waves.xy;
+    var curvature=waves.z;
+    if globals.wave_map.w>0. {
+        let h=globals.wave_map.z;
+        let v=local_slope(a);
+        curvature+=((local_slope(a+vec2<f32>(h,0.)).x-v.x)
+                   +(local_slope(a+vec2<f32>(0.,h)).y-v.y))/h;
+    }
+    let focus=1./max(0.28,1.-0.32*depth*curvature)-1.;
+    return focus*globals.wave_light.w*exp(-0.85*depth)*smoothstep(0.025,0.12,depth)
+        *(1.-smoothstep(15.,36.,distance_m));
+}
+
 struct RainFilm {
-    dark:f32, weight:f32, roughness:f32, reflection:vec3<f32>, normal:vec3<f32>,
+    dark:f32, weight:f32, roughness:f32, reflection:vec3<f32>, normal:vec3<f32>, water_depth:f32,
 };
-fn rain_film(kind:u32,world:vec3<f32>,n:vec3<f32>,rest:vec3<f32>,index:u32)->RainFilm {
-    let dry=RainFilm(1.,0.,1.,vec3<f32>(0.),n);
+fn rain_film(kind:u32,world:vec3<f32>,n:vec3<f32>,rest:vec3<f32>,index:u32,face:vec3<f32>)->RainFilm {
+    let dry=RainFilm(1.,0.,1.,vec3<f32>(0.),n,0.);
+    var water_depth=0.;
     if kind==0u || globals.film_water.w==0. {return dry;}
     let k=globals.film_profiles[kind-1u];
     let uv=vec2<f32>(dot(globals.film_x.xyz,world)+globals.film_x.w,dot(globals.film_z.xyz,world)+globals.film_z.w);
@@ -1205,10 +1655,30 @@ fn rain_film(kind:u32,world:vec3<f32>,n:vec3<f32>,rest:vec3<f32>,index:u32)->Rai
         let sample=rain_field(uv,vec4<f32>(globals.film_profiles[0].x,globals.film_profiles[3].x,0.,wet),kind);
         if kind==1u {
             wet=sample.x;
-            if sample.z>0.01 {
+            var sheet=sample.z;
+            var flow=vec2<f32>(0.);
+            if globals.runoff_levels[0].w>0. {
+                let region=runoff_at(p);
+                water_depth=0.003*region.field.w/max(0.001,1.-region.field.w);
+                flow=(region.field.yz*255.-128.)/31.;
+                wet=max(wet,region.field.x);
+                sheet=region.pool;
+            }
+            if sheet>0.01 {
+                // Use the actual supporting triangle, independent of the
+                // normal map. Fade the mirror from 1.5 to 4 degrees of tilt.
+                let level=abs(dot(face,up))*inverseSqrt(max(dot(face,face),1e-30));
+                let flat=smoothstep(0.997564,0.999657,level);
                 let detail=meadow_wave_noise(p*1.27)+0.48*meadow_wave_noise(p*4.1)+0.15*meadow_wave_noise(p*11.);
-                pool=smoothstep(0.65,0.86,sqrt(sample.z)*1.08+0.47-detail*0.79);
-                let wave=rain_rings(p,globals.film_water.y)*globals.film_water.z*sample.x;
+                pool=flat*smoothstep(0.04,0.5,sheet)*smoothstep(0.65,0.86,sqrt(sheet)*1.08+0.47-detail*0.79);
+                var wave=rain_rings(p,globals.film_water.y)*globals.film_water.z*wet;
+                let speed=length(flow);
+                if speed>0.03 {
+                    wave+=current_ripples(p,flow,detail*5.)*min(0.55/speed,0.4);
+                }
+                if water_depth>0.001 && water_depth<0.04 && globals.wave_map.w>0. {
+                    wave-=local_slope(p)*2.5*(1.-smoothstep(0.018,0.04,water_depth));
+                }
                 let delta=wave.x*globals.film_x.xyz+wave.y*globals.film_z.xyz;
                 local_n=normalize(mix(n,up+delta*0.34,0.95*pool));
             }
@@ -1245,7 +1715,8 @@ fn rain_film(kind:u32,world:vec3<f32>,n:vec3<f32>,rest:vec3<f32>,index:u32)->Rai
         let incident=mix(sky_radiance,vec3<f32>(sky_luma),0.5);
         light=incident*coat*max(opening,0.40*rim);
     }
-    return RainFilm(mix(1.-wet*k.y,0.28,pool),strength,mix(k.z,0.19,pool),light,local_n);
+    let bed=smoothstep(0.018,0.045,water_depth);
+    return RainFilm(mix(1.-wet*k.y,0.28,pool),strength,mix(k.z,0.19,pool),light*(1.-bed),local_n,water_depth);
 }
 
 fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
@@ -1275,7 +1746,7 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
     material.low.w=sqrt(sqrt(alpha_rough*alpha_rough+min(2.0*normal_variance,0.18)));
     let air = air_transmission(in.world,in.material);
     if air < AIR_SURFACE && material.surface.w <= 0.5 {
-        return ShadedSurface(air_only(in.world), geometric_normal, vec3<f32>(0.0));
+        return ShadedSurface(air_only(in.world), geometric_normal, vec3<f32>(0.0),0.);
     }
     let detailed = !plain_diffuse && !uniform_material && air >= AIR_DETAIL;
     var recipe_color=vec3<f32>(1.0);var recipe_height=0.0;var recipe_shadow=1.0;var recipe_ao=1.0;
@@ -1404,6 +1875,50 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
             hy += material.detail_control.x * dot(projection_weights, projected_dy);
         }
     }
+    // Evaluate relief before lighting. Differentiate outside the branch
+    // and limit the slope across object silhouettes and subpixel grains.
+    var channel=SurfaceSample(vec4<f32>(0.),vec4<f32>(0.),vec4<f32>(0.));
+    if in.material_projection_weights.x < -3.5 && in.chart0.x>0.001 {
+        channel=channel_surface(in,max(length(px),length(py)));
+        material.low.w=mix(material.low.w,channel.color.w,channel.response.x);
+        material.response.w=mix(material.response.w,0.035,channel.response.x);
+    }
+    // The floor between nearby blades is soil and litter. Keep its relief
+    // anchored to the same frame as the roots through planet rebases.
+    var loam=vec4<f32>(0.);
+    var soil_weight=0.;
+    if globals.atmosphere_detail.w>0. && globals.planet_optics.x==0. && in.material>0u && in.material<=u32(globals.planet_space.w) {
+        let fp=max(length(px),length(py));
+        soil_weight=(1.-smoothstep(0.012,0.065,fp))*(1.-smoothstep(8.,42.,distance(in.world,globals.view_position.xyz)));
+        if soil_weight>0. && channel.response.x<1. {
+            let rel=in.world-globals.planet_eye_high.xyz;
+            let q=vec2<f32>(dot(rel,globals.planet_axis0.xyz),dot(rel,globals.planet_axis2.xyz));
+            let salt=bitcast<u32>(globals.grass_far[1].y);
+            let r=vec2<f32>(0.6*q.x-0.8*q.y,0.8*q.x+0.6*q.y);
+            let humus=meadow_grain(q*3.7,salt);
+            let clods=meadow_grain(r*26.+humus,salt^311u)*meadow_fade(0.038,fp);
+            let grit=meadow_grain(q*113.+clods,salt^137u)*meadow_fade(0.009,fp);
+            let straw=meadow_grain(r*vec2<f32>(12.,172.)+humus*3.,salt^109u);
+            let litter=smoothstep(0.23,0.43,straw+0.22*clods)*meadow_fade(0.006,fp);
+            let dirt=vec3<f32>(0.094,0.061,0.033)*(1.+0.74*humus+0.91*clods+0.84*grit);
+            loam=vec4<f32>(mix(dirt,vec3<f32>(0.24,0.164,0.063),litter),
+                (0.006*clods+0.0017*grit+0.001*litter)*soil_weight*(1.-channel.response.x));
+        }
+    }
+    let soil_gradient=vec2<f32>(dpdx(loam.w),dpdy(loam.w));
+    if soil_weight>0. {
+        let cap=0.42*vec2<f32>(length(px),length(py));
+        let bump=clamp(soil_gradient,-cap,cap);
+        hx+=bump.x;
+        hy+=bump.y;
+    }
+    let delta_h=vec2<f32>(dpdx(channel.response.y),dpdy(channel.response.y));
+    if channel.response.x>0. {
+        let limit=0.58*vec2<f32>(length(px),length(py));
+        let relief_slope=clamp(delta_h,-limit,limit);
+        hx=mix(hx,0.,channel.response.x)+relief_slope.x;
+        hy=mix(hy,0.,channel.response.x)+relief_slope.y;
+    }
     hx+=recipe_hx;hy+=recipe_hy;
     if skin_on {hx+=skin_hx;hy+=skin_hy;}
     tint*=recipe_color;
@@ -1421,7 +1936,7 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
     }
     let snow_normal=select(normal,normalize(in.normal),receiver==2u);
     let snow=snow_cover(receiver,in.world,snow_normal,in.rest,in.material);
-    let film=rain_film(receiver,in.world,normal,in.rest,in.material);
+    let film=rain_film(receiver,in.world,normal,in.rest,in.material,cross(px,py));
     if film.weight>0. {
         var roughness=max(film.roughness,0.20);
         if receiver==3u || receiver==4u {
@@ -1451,6 +1966,17 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
         visible = recipe_shadow;
     } else if plain_diffuse && sun_map>=0. {
         visible = sun_map;
+    } else if receiver==1u {
+        visible = ground_visibility(in.world,px,py)*recipe_shadow;
+        // Trace incoming sunlight back through the water to the entry
+        // point. Apply the same visibility to diffuse light and caustics.
+        if film.water_depth>0.025 && dot(light,ambient_up())>0. {
+            let up=ambient_up();
+            let incident=-refract(-light,up,0.7502);
+            let entry=in.world+incident*(film.water_depth/max(0.6,dot(incident,up)));
+            let submerged=smoothstep(0.025,0.16,film.water_depth);
+            visible=mix(visible,water_sun(entry)*recipe_shadow,submerged);
+        }
     } else if cull_zero_light_shadow || plain_diffuse {
         // Test the bumped/flipped normal and retain thin-sheet backlighting.
         let needed = dot(normal, light)>0.0 || (material.response.x>0.0 && dot(-normal,light)>0.0);
@@ -1510,7 +2036,8 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
     if material.glass.w < 0.0 {
         base = material.glass.xyz * clamp(0.55 + dot(base, vec3<f32>(0.2126, 0.7152, 0.0722)) * 3.0, 0.55, 1.4);
     }
-    if !plain_diffuse && globals.atmosphere_detail.w>0.0 && globals.planet_optics.x==0.0 && in.material>0u && in.material<=u32(globals.planet_space.w) {
+    var soil_exposure=1.;
+    if globals.atmosphere_detail.w>0.0 && globals.planet_optics.x==0.0 && in.material>0u && in.material<=u32(globals.planet_space.w) {
         let rel=in.world-globals.planet_eye_high.xyz;
         let p=vec3<f32>(dot(rel,globals.planet_axis0.xyz),dot(rel,globals.planet_axis1.xyz),dot(rel,globals.planet_axis2.xyz));
         let radius=globals.planet_radial.w;
@@ -1536,22 +2063,39 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
         // past the blades, so the field does not end where they thin out.
         let cover=globals.grass_far[1].z;
         if cover>0.0 {
-            // Smooth grain at about a blade's spacing. Near the eye the real
-            // blades stand in front of it, and its cells would read as
-            // squares; far away single blades fade before they alias, and
-            // the tuft scale stays.
-            let grain=meadow_wave_noise(p.xz/0.14+vec2<f32>(3.0,11.0));
-            let d=length(rel);
-            let fine=mix(0.5,grain,smoothstep(6.0,14.0,d)*(1.0-smoothstep(25.0,60.0,d))*meadow_fade(0.14,ground_footprint));
-            let tuft=mix(0.5,meadow_wave_noise(p.xz/1.6+vec2<f32>(31.0,7.0)),meadow_fade(1.6,ground_footprint));
-            meadow*=mix(1.0,(0.42+0.36*fine)*(0.75+0.5*tuft),cover);
+            // Filter each scale toward zero variation, keeping mean coverage
+            // fixed even when the camera looks straight down at the field.
+            let pitch=max(globals.grass_far[1].w,0.001);
+            let seed=bitcast<u32>(globals.grass_far[1].y);
+            let cells=p.xz/pitch;
+            let cell_weight=meadow_fade(pitch,ground_footprint);
+            let leaf_weight=meadow_fade(pitch*0.25,ground_footprint);
+            var variation=0.;
+            if cell_weight>0. {
+                variation+=0.46*cell_weight*meadow_grain(cells-0.5,seed);
+            }
+            if leaf_weight>0. {
+                let fine=vec2<f32>(0.8*cells.x+0.6*cells.y,0.8*cells.y-0.6*cells.x);
+                variation+=0.64*leaf_weight*meadow_grain(fine*4.,seed^0x85ebca6bu);
+            }
+            meadow*=mix(1.,0.60+variation,cover);
+            // Wet turf scatters the highlight. Keep the open water surface intact.
+            let turf=slope*region*height*cover*(1.-snow)*(1.-smoothstep(0.01,0.12,film.water_depth));
+            soil_exposure=1.-0.92*turf;
+            material.low.w=mix(material.low.w,0.82,turf);
         }
+        let floor_mix=soil_weight*clamp(0.86-0.46*channel.response.x,0.,1.);
+        meadow=mix(meadow,loam.xyz,floor_mix);
         base=mix(base,meadow,slope*region*height);
+    }
+    if channel.response.x>0. {
+        base=mix(base,channel.color.xyz,channel.response.x);
+        soil_exposure=mix(soil_exposure,1.,channel.response.x);
     }
     base*=film.dark;
     if snow>0. {base=mix(base,globals.snow_color.xyz*vec3<f32>(0.83,0.87,0.91),snow);}
     let occlusion=world_ambient_visibility(in.world,normalize(in.normal));
-    let ambient_visibility=occlusion*outdoor_ambient(in.world,normal);
+    let ambient_visibility=occlusion*outdoor_ambient(in.world,normal,receiver==1u || receiver==4u);
     var color = base * (globals.light.w * ambient_visibility + (1.0 - globals.light.w) * diffuse_rgb * visible);
     if hair_on {
         let view=normalize(globals.view_position.xyz-in.world);let h=normalize(light+view);
@@ -1623,13 +2167,20 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
             color += globals.environment.x * environment_light(vec3<f32>(0.0), normal, in.world, material);
         }
     }
+    if receiver==1u && film.water_depth>0.025 && visible>0. && globals.wave_light.w>0. {
+        let q=vec2<f32>(dot(globals.film_x.xyz,in.world)+globals.film_x.w,
+                        dot(globals.film_z.xyz,in.world)+globals.film_z.w)+globals.film_origin.xy;
+        let focus=bed_focus(in.world,q,film.water_depth,light);
+        color=max(vec3<f32>(0.),color+base*globals.direct_light.xyz*
+            ((1.-globals.light.w)*visible*max(dot(normal,light),0.)*focus));
+    }
     // The sky reflection already carries the incident colour. Applying the
     // diffuse sky tint a second time can turn leaf highlights violet.
     if receiver==3u || receiver==4u {
         let open=clamp(dot(ambient_visibility,vec3<f32>(0.2126,0.7152,0.0722)),0.,1.);
         color+=(1.-snow)*film.reflection*open;
     } else {
-        color+=(1.-snow)*film.reflection*ambient_visibility;
+        color+=(1.-snow)*film.reflection*ambient_visibility*soil_exposure;
     }
     if any(material.emissive.xyz > vec3<f32>(0.0)) { color += material.emissive.xyz; }
     // World-space metre grid on the floor, generated by the renderer.
@@ -1649,7 +2200,7 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
             color = atmosphere_through(color, in.world, air);
         }
     }
-    return ShadedSurface(color, normal, base);
+    return ShadedSurface(color, normal, base, visible);
 }
 fn surface_opacity(rest: vec3<f32>, material: SurfaceMaterial) -> f32 {
     if uniform_material { return material.surface.y; }
@@ -1852,25 +2403,260 @@ fn transparent_surface(in: VertexOut, front: bool, multiplier:f32, tint:vec3<f32
 }
 
 @fragment fn fs_transparent(in:VertexOut,@builtin(front_facing) front:bool)->TransparentOut {return transparent_surface(in,front,1.,vec3<f32>(1.));}
-// Earthwork water: coverage per vertex (projection weight x), lit like the ground.
-@fragment fn fs_water(in:VertexOut,@builtin(front_facing) front:bool)->TransparentOut {
-    let shaded = shade_surface(in, front);
-    if outside_horizon(in.world) { discard; }
-    let coverage = clamp(in.material_projection_weights.x, 0.0, 1.0);
-    var out: TransparentOut;
-    out.additive = vec4<f32>(0.0);
-    let weight = clamp(1.0/(1.0+0.01*length(in.world-globals.view_position.xyz)), 0.01, 1.0);
-    var surface = shaded.color;
-    if globals.atmosphere_up.w > 0.0 {
-        let t = globals.atmosphere_up.w;
-        let p = in.world.xz;
-        let ripple = sin(9.0*p.y - 4.0*t + 2.0*sin(p.x*3.7+t)) * cos(4.0*p.x + 11.0*p.y - 2.5*t);
-        let eye = normalize(globals.view_position.xyz - in.world);
-        let glancing = pow(1.0-abs(eye.y), 3.0);
-        surface = mix(surface, globals.atmosphere.xyz, glancing*0.58) + vec3<f32>(0.13,0.17,0.18)*pow(max(0.0,ripple), 6.0);
+// The opaque pass has finished. No transparent drawing reads its own output.
+@group(1) @binding(0) var water_background:texture_2d<f32>;
+@group(1) @binding(1) var water_depth_map:texture_depth_2d;
+fn water_z(uv:vec2<f32>)->f32 {
+    let size=vec2<i32>(textureDimensions(water_depth_map));
+    let pixel=clamp(vec2<i32>(uv*vec2<f32>(size)),vec2<i32>(0),size-1);
+    let z=textureLoad(water_depth_map,pixel,0);
+    return abs(globals.water_projection.y)/max(1e-9,abs(globals.water_projection.x-z));
+}
+fn water_uv(clip:vec4<f32>)->vec2<f32>{
+    return clip.xy*vec2<f32>(0.5,-0.5)/max(0.001,clip.w)+0.5;
+}
+fn water_screen_weight(uv:vec2<f32>)->f32{
+    let d=min(uv,1.-uv);
+    return smoothstep(0.005,0.075,min(d.x,d.y));
+}
+fn water_scene(uv:vec2<f32>)->vec3<f32>{
+    return textureSampleLevel(water_background,environment_sampler,uv,0.).rgb;
+}
+// March the reflected ray in homogeneous camera coordinates. Refine a
+// crossing and reject foreground silhouettes and off-screen samples.
+fn bank_reflection(start:vec4<f32>,ray:vec3<f32>,fallback:vec3<f32>,weight:f32)->vec3<f32>{
+    let steps=u32(globals.water_lens.y);
+    if steps==0u || weight<0.005 {return fallback;}
+    let dir=globals.view_projection*vec4<f32>(ray,0.);
+    if dir.w<0.05 {return fallback;}
+    var previous=0.;
+    var shift=vec2<f32>(0.);
+    var probe=0.003;
+    let reach=clamp(12.+2.2*start.w,18.,95.);
+    for(var i=1u;i<=steps;i++){
+        let u=f32(i)/f32(steps);
+        let t=0.07+reach*u*u;
+        let q=start+dir*t;
+        let origin=water_uv(q);
+        let uv=origin+shift;
+        if water_screen_weight(uv)<=0. {break;}
+        var z=water_z(uv);
+        // Move the remaining ray beside a foreground occluder. Spend at
+        // most six pairs of probes per ray, then require a real crossing.
+        // Copying colour here would reflect the bed under the occluder.
+        while z<=start.w+0.03 && probe<0.10 {
+            let d=vec2<f32>(probe,0.);
+            probe*=2.;
+            let a=water_z(origin-d);
+            let b=water_z(origin+d);
+            let left=a>start.w+0.03 && water_screen_weight(origin-d)>0.;
+            let right=b>start.w+0.03 && water_screen_weight(origin+d)>0.;
+            if left || right {
+                let use_left=left && (!right || a<b);
+                shift=select(d,-d,use_left);
+                z=select(b,a,use_left);
+            }
+        }
+        if z<q.w && z>start.w+0.03 {
+            var lo=previous;
+            var hi=t;
+            for(var j=0;j<3;j++){
+                let mid=0.5*(lo+hi);
+                let at=start+dir*mid;
+                let scene_z=water_z(water_uv(at)+shift);
+                if scene_z<at.w && scene_z>start.w+0.03 {hi=mid;} else {lo=mid;}
+            }
+            let h=start+dir*hi;
+            let hit=water_uv(h)+shift;
+            let depth=water_z(hit);
+            let tolerance=0.09+0.015*h.w+(t-previous)*0.16;
+            let near=smoothstep(0.025,0.18,depth-start.w);
+            let confidence=near*(1.-smoothstep(0.25*tolerance,tolerance,abs(h.w-depth)));
+            return mix(fallback,water_scene(hit),confidence*weight*water_screen_weight(hit));
+        }
+        previous=t;
     }
-    out.accumulation = vec4<f32>(min(surface*coverage, vec3<f32>(64.0))*weight, coverage*weight);
-    out.transmission = vec4<f32>(vec3<f32>(1.0-coverage), 1.0-coverage);
+    return fallback;
+}
+// Two independently born parcels overlap. A new parcel enters at zero
+// weight, and its domain changes at every birth over the 600 s water clock.
+fn air_parcel(q:vec2<f32>,birth:u32,foot:f32)->vec4<f32> {
+    let spin=mat2x2<f32>(vec2<f32>(0.8,0.6),vec2<f32>(-0.6,0.8));
+    let r=spin*q+vec2<f32>(f32(meadow_hash(birth)&65535u),
+                             f32(meadow_hash(birth+91u)&65535u))/1024.;
+    let bend=vec2<f32>(meadow_wave_noise(r),meadow_wave_noise(spin*r*1.7+5.3))-0.5;
+    let cloud=meadow_wave_noise(r*1.43+0.52*bend)-0.5;
+    let jet=spin*(r+0.24*bend);
+    let ripple=water_noise(jet*3.6,birth+8251u).xy;
+    let trail=spin*(jet+vec2<f32>(-ripple.y,ripple.x)*0.043);
+    let roll=meadow_wave_noise(trail*4.3)-0.5;
+    let fine=meadow_fade(0.085,foot)*(meadow_wave_noise(spin*trail*11.8)-0.5);
+    let gradient=transpose(spin*spin*spin)*water_noise(trail*12.7,birth+631u).xy;
+    return vec4<f32>(0.26*cloud+0.42*roll+0.32*fine,0.12*cloud+0.46*roll+0.78*fine,gradient);
+}
+fn river_air(p:vec2<f32>,flow:vec2<f32>,power:vec2<f32>,foot:f32)->vec4<f32> {
+    if max(power.x,power.y)<0.001 {return vec4<f32>(0.);}
+    let clock=globals.film_water.y*2.+0.23*meadow_wave_noise(p*0.78);
+    let birth=u32(floor(clock));
+    let phase=fract(clock);
+    let drift=flow*(0.41*min(1.,5./max(0.01,length(flow))));
+    let old=air_parcel(p-drift*phase,birth%1200u,foot);
+    let new_field=air_parcel(p+drift*(1.-phase),(birth+1u)%1200u,foot);
+    let blend=smoothstep(0.,1.,phase);
+    let advected=mix(old,new_field,blend)*inverseSqrt(1.-2.*blend*(1.-blend));
+    // The mesh supplies the crest and bubble fields separately. Advection
+    // only frays the edges of a cap and varies the suspended bubble density.
+    let density=power.x*max(0.,0.68+1.14*advected.x*meadow_fade(0.24,foot));
+    let edge=advected.y*meadow_fade(0.18,foot);
+    let cap=smoothstep(0.045,0.32,power.y*(1.+0.95*edge));
+    let foam=min(0.88,1.9*power.y)*cap*clamp(0.82+0.88*edge,0.,1.);
+    return vec4<f32>(density,foam,advected.zw);
+}
+fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
+    let to_eye=globals.view_position.xyz-in.world;
+    let dist=max(0.001,length(to_eye));
+    let eye=to_eye/dist;
+    let up=ambient_up();
+    let p=vec2<f32>(dot(globals.film_x.xyz,in.world)+globals.film_x.w,
+                    dot(globals.film_z.xyz,in.world)+globals.film_z.w)+globals.film_origin.xy;
+    let foot=max(length(dx),length(dy));
+    let uv=in.clip.xy/vec2<f32>(textureDimensions(water_background));
+    let start=globals.view_projection*vec4<f32>(in.world,1.);
+    let z=water_z(uv);
+    let gap=max(0.,z-start.w)*dist/max(0.001,start.w);
+    // Project the visible gap onto the local water plane, then convert to
+    // vertical depth. A horizontal ray can still hit sloping water. Limit
+    // foreshortening to 8:1 near tangency, where screen depth alone cannot
+    // resolve the bed. The hydraulic column bounds long rays into the lake.
+    let base=normalize(in.normal);
+    let column=max(0.,in.material_projection_weights.y);
+    let projection=abs(dot(eye,base))/max(0.125,abs(dot(base,up)));
+    let depth=min(column,gap*clamp(projection,0.125,1.));
+    let shore_depth=globals.water_lens.z;
+    let surface=select(1.,smoothstep(0.,max(0.001,shore_depth),depth),shore_depth>0.);
+    let coverage=smoothstep(0.,1.,in.material_projection_weights.x)*smoothstep(0.,0.035,depth);
+    let fine=1.-smoothstep(0.025,0.16,foot);
+    let stream=vec2<f32>(dot(in.color,globals.film_x.xyz),dot(in.color,globals.film_z.xyz));
+    let lake=select(0.,1.-smoothstep(0.03,0.55,length(stream)),in.material_projection_weights.z>1.5);
+    var slope=wind_waves(p,in.world,foot,lake).xy+local_slope(p);
+    let power=max(vec2<f32>(0.),in.material_projection_weights.zx-vec2<f32>(2.,1.));
+    let entrained=river_air(p,stream,power,foot)*smoothstep(0.005,0.09,depth);
+    let foam=entrained.y;
+    if fine>0. {
+        var flow=(runoff_at(p).field.yz*255.-128.)/31.;
+        if in.material_projection_weights.z>1.5 {
+            // Permanent streams carry their own world velocity in the colour
+            // attribute, preserving slow currents below the rain atlas quantum.
+            flow=stream;
+            // Render shear in reflected and transmitted light, without an
+            // opaque white layer. The larger pressure gradient is geometric.
+            if in.rest.y>0. {
+                slope+=fine*in.rest.y*0.083*current_ripples(p,flow,1.7)/max(0.7,length(flow));
+            }
+        }
+        slope+=fine*(current_ripples(p,flow,meadow_wave_noise(p)*4.)*min(0.025/max(0.001,length(flow)),0.034)
+            +0.105*globals.film_water.z*rain_rings(p,globals.film_water.y));
+    }
+    // Turbulent surface detail follows shear. Air below the interface
+    // cannot change the gloss or tilt a mirror on a calm patch.
+    let churn=select(0.,smoothstep(0.08,0.95,in.rest.y),in.material_projection_weights.z>1.5);
+    slope+=churn*meadow_fade(0.075,foot)*0.095*entrained.zw;
+    slope*=mix(0.24,1.,smoothstep(0.,0.22,depth));
+    let pressure=select(vec3<f32>(0.),vec3<f32>(in.rest.x,0.,in.rest.z),in.material_projection_weights.z>1.5);
+    // The river normal carries its background grade. Add the wake and
+    // ripples as height derivatives in the same unit-up frame.
+    let n=normalize(base-dot(base,up)*(pressure+globals.film_x.xyz*slope.x+globals.film_z.xyz*slope.y));
+    let facing=clamp(abs(dot(n,eye)),0.,1.);
+    let ray=reflect(-eye,n);
+    let light=-normalize(globals.light.xyz);
+    let sun=water_sun(in.world);
+    let direct=globals.direct_light.xyz*(1.-globals.light.w)*sun;
+    let ambient=globals.light.w*outdoor_ambient(in.world,up,true);
+    let illumination=ambient+direct*max(0.,dot(light,up));
+    // Dielectric water. Fresnel is about two percent at normal incidence.
+    // Unresolved capillary waves broaden the highlight at the horizon.
+    let rough=0.065+0.085*smoothstep(0.025,0.38,foot)+0.095*churn;
+    // Taper the coherent reflection over the wet bank independently of
+    // absorption. Even a very shallow, muddy pool can obscure the bed.
+    let fresnel=0.0204+surface*(0.9796-rough)*pow(1.-facing,5.);
+    var sky=atmosphere_color(ray);
+    if globals.atmosphere_sky.w>0. {sky=mix(sky,globals.atmosphere_sky.xyz,smoothstep(0.,0.28,dot(ray,up)));}
+    if globals.environment.x>0. {
+        sky=textureSampleLevel(environment_specular,environment_sampler,ray,rough*globals.environment.y).rgb*globals.environment.x;
+    }
+    let opening=smoothstep(-0.12,0.16,dot(ray,up));
+    let scatter=globals.water_color.rgb*illumination;
+    let environment=mix(scatter,sky,0.25+0.75*opening);
+    let reflected=bank_reflection(start,ray,environment,smoothstep(0.024,0.105,fresnel));
+    let gloss=2./(rough*rough);
+    let sun_lobe=pow(clamp(dot(ray,light),0.,1.),gloss)*min(6.,gloss*0.024);
+    // Refract towards the bed and limit the sample to adjacent visible
+    // background. Rejected samples use the original, undistorted pixel.
+    let refracted=refract(-eye,n,0.7502);
+    let path=min(gap,depth/max(0.55,abs(dot(refracted,up))));
+    let offset=water_uv(start+globals.view_projection*vec4<f32>(refracted*min(path,2.),0.))-uv;
+    let through=uv+offset*min(0.045/max(0.00001,length(offset)),0.42*globals.water_lens.x);
+    var bend=0.;
+    var bed=vec3<f32>(0.);
+    if globals.water_lens.x>0. && dot(offset,offset)>1e-10 {
+        let behind=water_z(through)-start.w;
+        let valid=smoothstep(0.003,0.06,behind)*(1.-smoothstep(0.25,1.5,abs(behind-(z-start.w))/(0.25+gap)));
+        bend=0.86*valid*water_screen_weight(through)*smoothstep(0.,0.12,depth);
+        bed=water_scene(through);
+    }
+    // Beer-Lambert through the column. The floor and submerged objects
+    // keep their own colour at short paths. The water tint emerges with depth.
+    // Keep the transmitted hue consistent with the authored deep colour.
+    // Equal RGB channels give neutral extinction at the chosen clarity.
+    let tint=globals.water_color.rgb;
+    let mean=dot(tint,vec3<f32>(1./3.));
+    let peak=max(0.001,max(tint.r,max(tint.g,tint.b)));
+    let extinction=max(vec3<f32>(0.5),1.+(mean-tint)/peak)/globals.water_color.w;
+    let transmission=exp(-path*extinction);
+    let air=air_path_transmission(in.world);
+    let volume=atmosphere_through(scatter,in.world,air)*(1.-transmission);
+    let sparkle=sun_lobe*direct*air;
+    // Entrained air scatters along the refracted ray below the interface.
+    // Preserve the reflected scene above it. Only surface foam covers both.
+    let bubbly_path=min(path,0.34/max(0.55,abs(dot(refracted,up))));
+    let clear=exp(-3.4*bubbly_path*entrained.x);
+    let diffuse=mix(illumination,ambient+direct*max(0.,dot(light,n)),0.32+0.5*churn);
+    let whitewater=atmosphere_through(vec3<f32>(0.52,0.68,0.69)*diffuse,in.world,air);
+    let below=mix(whitewater,volume+transmission*bed*bend,clear);
+    let froth=atmosphere_through(vec3<f32>(0.76,0.83,0.84)*diffuse,in.world,air);
+    let source=mix(mix(below,reflected+sparkle,fresnel),froth,foam);
+    let remaining=(1.-foam)*(1.-fresnel)*clear*transmission*(1.-bend);
+    let tr=mix(vec3<f32>(1.),remaining,coverage);
+    let alpha=1.-dot(tr,vec3<f32>(1./3.));
+    let weight=clamp(1./(1.+0.01*dist),0.01,1.);
+    var out:TransparentOut;
+    out.accumulation=vec4<f32>(max(vec3<f32>(0.),source)*coverage,alpha)*weight;
+    out.transmission=vec4<f32>(tr,1.-alpha);
+    out.additive=vec4<f32>(0.);
+    return out;
+}
+@fragment fn fs_water(in:VertexOut,@builtin(front_facing) front:bool)->TransparentOut {
+    let dx=dpdx(in.world);
+    let dy=dpdy(in.world);
+    if outside_horizon(in.world) { discard; }
+    if in.material_projection_weights.z>0.5 {
+        return lake_surface(in,dx,dy);
+    }
+    var water=in;
+    if globals.atmosphere_up.w>0. {
+        let t=globals.atmosphere_up.w;
+        let p=in.world.xz;
+        let ripple=sin(9.*p.y-4.*t+2.5*sin(p.x*3.7+t))*cos(4.*p.x+11.*p.y-2.5*t);
+        water.normal=normalize(in.normal+vec3<f32>(0.13,0.,0.17)*ripple);
+    }
+    let shaded=shade_surface(water,front);
+    let coverage=clamp(in.material_projection_weights.x,0.,1.);
+    let dist=length(globals.view_position.xyz-in.world);
+    let weight=clamp(1./(1.+0.01*dist),0.01,1.);
+    var out:TransparentOut;
+    out.accumulation=vec4<f32>(min(shaded.color,vec3<f32>(64.))*coverage*weight,coverage*weight);
+    out.transmission=vec4<f32>(vec3<f32>(1.-coverage),1.-coverage);
+    out.additive=vec4<f32>(0.);
     return out;
 }
 
@@ -2330,20 +3116,27 @@ fn beam_vertex(i:StaticInstance,p:vec3<f32>,base:u32,code:u32)->BeamVertex{
     let t=f32(code>>20u)/4095.;
     let a=beam_fetch(j,0u);let b=beam_fetch(j+1u,0u);
     let u=beam_fetch(j,1u);let v=beam_fetch(j+1u,1u);
-    let local=mix(beam_rotate(a,p)+u.xyz,beam_rotate(b,p)+v.xyz,t);
+    let m=mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz);
+    let rest=i.translation.xyz+m*p;
+    let sway=plant_sway(i,p,rest);
+    // Uniform-scale instances. Apply only the residual bend in tree space.
+    let w=p+transpose(m)*(sway-rest)/max(dot(i.y.xyz,i.y.xyz),1e-12);
+    let delta=mix((beam_rotate(a,w)-w)+u.xyz,(beam_rotate(b,w)-w)+v.xyz,t);
     let rot=normalize(mix(a,select(-b,b,dot(a,b)>=0.),t));
     let weight=u.w;
     out.rotation=normalize(mix(out.rotation,select(-rot,rot,rot.w>=0.),weight));
-    let m=mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz);
-    let rest=i.translation.xyz+m*p;
-    var moved=i.translation.xyz+m*local;
-    if weight<1. {moved=mix(plant_sway(i,p,rest),moved,weight);}
+    var moved=sway+(m*delta)*weight;
     if globals.contact[1].y>0. && (u32(materials.items[i.material].wind2.w)&255u)>0u{
         // Bound joints already resolve the path. Project residual overlap only.
         moved=plant_boundary(moved,moved);
     }
     out.world=moved;
     return out;
+}
+// See planet::hydrography::bed_vertex. Decode before raster interpolation.
+fn channel_layers(packed:f32)->vec4<f32> {
+    let v=u32(-packed-4.);
+    return vec4<f32>(f32(v&127u)/127.,f32((v>>7u)&127u)/127.,f32((v>>14u)&127u)/127.,f32(v>>21u));
 }
 @vertex fn vs_shared(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) color: vec3<f32>,
     @location(3) rest: vec3<f32>, @location(4) material: u32, @location(5) weights: vec3<f32>, i: StaticInstance) -> VertexOut {
@@ -2352,6 +3145,14 @@ fn beam_vertex(i:StaticInstance,p:vec3<f32>,base:u32,code:u32)->BeamVertex{
     out.clip = globals.view_projection * vec4<f32>(out.world,1.0);
     out.normal = normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz) * normal);
     out.color = color*i.tint.xyz*foliage_light(position,i.material); out.rest = rest; out.material = i.material; out.material_projection_weights = weights;
+    if weights.x<=-8388616. {
+        out.chart0=vec4<f32>(1.,1.,0.,4.+(-weights.x-8388616.));
+        out.chart1=vec4<f32>(position,0.);
+        if weights.z>=2. {
+            out.material_projection_weights.z=(floor(weights.z)-2.)/255.;
+            out.chart1.w=fract(weights.z)*2.;
+        }
+    } else if weights.x<=-4. {out.chart0=channel_layers(weights.x);}
     return out;
 }
 fn shared_shadow(normal:vec3<f32>, position: vec3<f32>, rest: vec3<f32>, material: u32, i: StaticInstance) -> ShadowOut {
@@ -2378,6 +3179,14 @@ fn shared_shadow(normal:vec3<f32>, position: vec3<f32>, rest: vec3<f32>, materia
     out.clip = globals.view_projection * vec4<f32>(out.world,1.0);
     out.normal = normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz) * normal);
     out.color = i.tint*foliage_light(position,i.material); out.rest = rest; out.material = i.material; out.material_projection_weights = weights;
+    if weights.x<=-8388616. {
+        out.chart0=vec4<f32>(1.,1.,0.,4.+(-weights.x-8388616.));
+        out.chart1=vec4<f32>(position,0.);
+        if weights.z>=2. {
+            out.material_projection_weights.z=(floor(weights.z)-2.)/255.;
+            out.chart1.w=fract(weights.z)*2.;
+        }
+    } else if weights.x<=-4. {out.chart0=channel_layers(weights.x);}
     return out;
 }
 @vertex fn vs_shared_distant(@location(0) position: vec3<f32>, i: StaticInstance) -> DistantOut {

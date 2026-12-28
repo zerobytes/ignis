@@ -6,6 +6,7 @@ use super::Vertex;
 pub(crate) struct Core<'a> {
     pub device: &'a wgpu::Device,
     pub shader: &'a wgpu::ShaderModule,
+    pub water: &'a wgpu::PipelineLayout,
     pub scene: &'a wgpu::PipelineLayout,
     pub depth: &'a wgpu::PipelineLayout,
     pub format: wgpu::TextureFormat,
@@ -21,7 +22,9 @@ pub(crate) enum Kind {
         uniform: bool,
     },
     Transparent,
-    Water,
+    Water {
+        reversed: bool,
+    },
     Distant,
     Atmosphere {
         reversed: bool,
@@ -29,7 +32,7 @@ pub(crate) enum Kind {
     Guide,
 }
 impl Kind {
-    pub const ALL: [Kind; 11] = [
+    pub const ALL: [Kind; 12] = [
         Kind::Shadow,
         Kind::Scene {
             reversed: false,
@@ -48,7 +51,8 @@ impl Kind {
             uniform: true,
         },
         Kind::Transparent,
-        Kind::Water,
+        Kind::Water { reversed: false },
+        Kind::Water { reversed: true },
         Kind::Distant,
         Kind::Atmosphere { reversed: false },
         Kind::Atmosphere { reversed: true },
@@ -154,15 +158,15 @@ impl Core<'_> {
                 &transparent,
                 depth(false, C::Less),
             ),
-            Kind::Water => (
+            Kind::Water { reversed } => (
                 "earthwork water",
-                self.scene,
+                self.water,
                 "vs_main",
                 &mesh,
                 "fs_water",
                 &constants_water,
                 &transparent,
-                depth(false, C::Less),
+                depth(false, if reversed { C::Greater } else { C::Less }),
             ),
             Kind::Distant => (
                 "compiled distant fill, no material evaluation",

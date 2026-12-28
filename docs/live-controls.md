@@ -70,17 +70,24 @@ to game presentations. The controls never change the game's resolution.
 - **Clima → Superfícies e poças** reports local saturation by material,
   canopy exposure, water depth and distance to the deepest sampled pool.
   **Neve acumulada e degelo** controls density, canopy capacity, visible
-  relief on wood and the temperature response. **Limpar água e neve**
-  clears both stores. **Aplicar precipitação anterior** replaces them with
-  a preview for the duration in **Acúmulo e cobertura** at current conditions.
-  Pause to hold the preview. For gradual drying or thaw, turn off **Ativa**
+  relief on wood and the temperature response. In **Acumular precipitação**,
+  set hours, minutes and seconds per click. Each click adds that interval at
+  the current rate to the existing surface state. Two clicks of **Acumular
+  +10 h** add 20 hours. The manual total excludes scene pre-roll and normal
+  gameplay. **Limpar água e neve** clears both stores and the manual total.
+  Pause to hold the result. For gradual drying or thaw, turn off **Ativa**
   under precipitation, leave **Receber chuva e neve** enabled and resume.
   **Resposta dos materiais** controls
   capture, retention, drying, darkening, roughness and sky reflection.
   Choose **Visual** or **Fluidos · Earthwork** under **Poças nas depressões**.
-  Apply the same prior precipitation after each switch for a fresh comparison.
-  The experimental option shows local flow, displaced volume and total water
-  in the moving window. It exposes reference evaporation in mm/h.
+  Clear and apply the same interval after each switch for a fresh comparison.
+  Earthwork is the default. **Ondas e luz na água** adjusts the local
+  wave resolution, spacing, damping, player displacement, wind ripples
+  and bed caustics. Turn off **Simular marolas locais** to keep the
+  regional water alone with its lighting. [Wave settings and limits](weather.md#player-waves-and-water-lighting).
+  **Armazenamento no solo e nas copas** sets
+  storage, infiltration, seepage and drip rates. The panel separates
+  material wetness from physical soil saturation and local water volume.
   See [precipitation receivers](weather.md#precipitation-receivers) and
   [snow on branches](weather.md#snow-on-branches).
 - **Clima → Vento** adjusts the same horizontal mean as the **Vento** tab.
@@ -89,6 +96,29 @@ to game presentations. The controls never change the game's resolution.
   gusts and turbulence. The local wind readout includes those variations.
   In this shortcut, **Calmo** clears the base field immediately and
   **Restaurar vento** restores the scene wind immediately.
+- **Vento → Interferência no vento** controls the shared
+  [local velocity field](wind.md#local-refinement-around-obstacles).
+  Configure spacing, reach, resistance and priority by category or by
+  selected body. **Controles avançados → Exibir vetores de vento** shows
+  the local velocity arrows. Restore the scene settings to resume automatic
+  activation with interactive mist.
+- **Neblina** controls [volumetric mist](mist.md). In an empty scene, turn
+  on **Exibir neblina e gases** for a morning bank or choose **Densa** for
+  thicker fog. Each preset button adds a bank at the current location.
+  **Floresta** and **Água** also enable automatic formation. Select a bank
+  to tune its density, colour, height, footprint and response to wind.
+  **Centralizar aqui** moves its horizontal centre to your current location.
+  The bank stays there as you walk. Use **Vento** to change the airflow.
+  **Deslocar gás com os corpos** previews the wake of nearby moving bodies.
+  Adding the first bank turns this on. To inspect the wake, choose **Calmo**
+  in the wind controls, set a bank height of 1.5 m, switch to third person
+  and walk across the bank. Stop to watch the trail fill back in. The
+  preview leaves authored gas volumes and contact events unchanged.
+  **Luz e sombras**, **Estrutura dos bancos**, **Formação automática** and
+  **Qualidade da neblina** apply across the document. To compare with the
+  original scene, choose **Restaurar neblina da cena**. This discards only
+  the session's mist adjustments. The global visibility switch also hides
+  smoke and gas but leaves physical interactions running.
 - **Vento** edits the [world wind](wind.md) used by the vegetation and the
   precipitation. Dragging an input directly retargets the live field. The
   transition time applies to presets and restoring the wind on this tab.
@@ -105,9 +135,8 @@ to game presentations. The controls never change the game's resolution.
 
 Adjustments are local to the running session. Reopening the project loads
 the authored values. All controls use the same gameplay commands as MCP.
-Planetary rain drives a local film and splash response. The optional Earthwork
-mode meters water in the local window. Soil infiltration, gas forcing and the
-player's movement remain unchanged.
+Planetary rain drives local films and splashes. Earthwork exchanges water
+across five resolutions. Switching to Visual clears the regional inventory.
 
 ## Gameplay and MCP
 

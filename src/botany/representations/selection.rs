@@ -701,7 +701,7 @@ impl Selector {
         frame.route_guides.clone_from(&input.route_guides);
         frame.truncated_navigation_paths = input.truncated_navigation_paths;
         if self.templates.is_empty() {
-            self.templates = frame.meshes.prepare_botanical_catalog(&self.doc)?;
+            self.templates = frame.meshes.prepare_botanical_catalog(&self.doc, &input.meshes)?;
             let normals = self
                 .packs
                 .iter()

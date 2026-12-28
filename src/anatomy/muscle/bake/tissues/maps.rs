@@ -428,14 +428,17 @@ impl Bust {
     ) -> Result<()> {
         let xf = sample.xf[body.landmark("spine_10")];
         let inv = xf.inverse();
-        let half = r.shoulder_ratio * r.rib_width * 0.43;
+        let half = r.rib_span() * 0.43;
         let rx = 0.5 * half * self.breadth;
-        let ry = 0.026 + 0.36 * rx;
-        let cy = 0.75 - self.drop_mm / 1800.;
+        let lower = 0.012 + 0.66 * rx;
+        // The root stays on the chest as the point of maximum
+        // projection descends. Leave a medial margin before deposition.
+        let cy = 0.743 - self.drop_mm / 1800.;
+        let upper = 0.791 - cy;
         let projection = self.projection_mm / 1800.;
-        let rz = (projection + 0.030) * 0.5;
+
         for side in [-1., 1.] {
-            let cx = side * half * 0.525;
+            let cx = side * (half * 0.56).max(rx + 0.005);
             let mut front = f32::INFINITY;
             for (bundle, (_, _, poses)) in atlas.iter().zip(studies) {
                 if bundle.side != side || !bundle.id.starts_with("pec_") {
@@ -456,12 +459,23 @@ impl Bust {
             sources.sweep(
                 (-12..=12).map(|j| {
                     let (sn, cs) = (j as f32 * TAU / 48.).sin_cos();
-                    let dy = sn * ry * if j > 0 { 1.48 } else { 1. };
-                    let z = front - projection + rz + dy.max(0.) * 0.48;
+                    // Round lower pole and a longer, receding upper slope.
+                    // The posterior half stays embedded in pectoral tissue
+                    // even when the anterior profile becomes shallow.
+                    let rise = sn.max(0.);
+                    let dy = sn * if j > 0 { upper } else { lower };
+                    let width = rx * cs.max(0.01) * (1. - 0.18 * rise * rise);
+                    let taper = smooth(rise);
+                    let depth = (projection + 0.022) * 0.5;
+                    let rz = depth * cs.max(0.01) * (1. - 0.30 * taper);
+                    let z = front - projection + depth + taper * (projection - depth + 0.009);
+                    // Follow the rib curvature laterally. Keep the broad
+                    // attachment slightly more lateral than the lower pole.
+                    let x = cx + side * width * 0.12 * taper;
                     Ring {
-                        centre: xf.transform_point3(vec3(cx, cy + dy, z)),
-                        u: xf.transform_vector3(vec3(rx, 0., side * 0.006) * cs.max(0.01)),
-                        v: xf.transform_vector3(Vec3::Z * rz * cs.max(0.01)),
+                        centre: xf.transform_point3(vec3(x, cy + dy, z)),
+                        u: xf.transform_vector3(vec3(width, 0., side * width * 0.28)),
+                        v: xf.transform_vector3(Vec3::Z * rz),
                     }
                 }),
                 label.side(side),

@@ -7,18 +7,55 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PuddleModel {
-    #[default]
     Visual,
+    #[default]
     Earthwork,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
+pub struct WaterOptics {
+    /// Linear RGB radiance of deep water under white illumination.
+    pub color: [f32; 3],
+    pub clarity_m: f32,
+    /// Depth at which the full surface reflection returns. Zero disables the taper.
+    pub shore_depth_m: f32,
+    pub refraction: f32,
+    pub reflection_steps: u32,
+}
+impl Default for WaterOptics {
+    fn default() -> Self {
+        Self {
+            color: [0.032, 0.135, 0.128],
+            clarity_m: 1.65,
+            shore_depth_m: 0.35,
+            refraction: 1.,
+            reflection_steps: 10,
+        }
+    }
+}
+impl WaterOptics {
+    fn valid(self) -> bool {
+        self.color.iter().all(|c| (0. ..=1.).contains(c))
+            && (0.05..=100.).contains(&self.clarity_m)
+            && (0. ..=2.).contains(&self.shore_depth_m)
+            && (0. ..=2.).contains(&self.refraction)
+            && self.reflection_steps <= 24
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
 pub struct Surfaces {
+    pub water_optics: WaterOptics,
     pub enabled: bool,
     pub pre_rain_s: f32,
     pub puddles: bool,
     pub puddle_model: PuddleModel,
+    pub waves: crate::earthwork::water::waves::Waves,
+    pub soil_storage: crate::earthwork::weather::Reservoir,
+    pub canopy_storage_mm: f64,
+    pub canopy_drip_mm_h: f64,
     pub evaporation_mm_h: f32,
     pub puddle_capacity_mm: f32,
     pub drain_seconds: f32,
@@ -33,7 +70,12 @@ impl Default for Surfaces {
             enabled: true,
             pre_rain_s: 300.,
             puddles: true,
-            puddle_model: PuddleModel::Visual,
+            puddle_model: PuddleModel::Earthwork,
+            waves: Default::default(),
+            water_optics: Default::default(),
+            soil_storage: Default::default(),
+            canopy_storage_mm: 1.5,
+            canopy_drip_mm_h: 3.,
             evaporation_mm_h: 4.,
             puddle_capacity_mm: 3.,
             drain_seconds: 720.,
@@ -50,7 +92,12 @@ impl Surfaces {
     pub const POOL: std::ops::RangeInclusive<f32> = 0.1..=100.;
     pub(crate) fn valid(self) -> bool {
         self.snow.valid()
+            && self.waves.valid()
+            && self.water_optics.valid()
             && Self::LEAD.contains(&self.pre_rain_s)
+            && self.soil_storage.valid()
+            && (0. ..=1000.).contains(&self.canopy_storage_mm)
+            && (0. ..=1000.).contains(&self.canopy_drip_mm_h)
             && Self::DRAIN.contains(&self.drain_seconds)
             && Self::POOL.contains(&self.puddle_capacity_mm)
             && (0. ..=1000.).contains(&self.evaporation_mm_h)

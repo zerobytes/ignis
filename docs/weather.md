@@ -59,7 +59,10 @@ event first and preserve unrelated fields. Defaults apply when absent.
   "enabled": true,
   "pre_rain_s": 300,
   "puddles": true,
-  "puddle_model": "visual",
+  "puddle_model": "earthwork",
+  "soil_storage": {"capacity_mm": 60, "infiltration_mm_h": 12, "seepage_mm_h": 0.2},
+  "canopy_storage_mm": 1.5,
+  "canopy_drip_mm_h": 3,
   "evaporation_mm_h": 4,
   "puddle_capacity_mm": 3,
   "drain_seconds": 720,
@@ -112,56 +115,260 @@ use open-air wetness. The profiles describe how much of each material's
 capacity is filled at a place. Surface orientation and crown position
 modulate the rendered result. The dry materials remain shared and unchanged.
 
-Excess soil film feeds the selected puddle model exactly once.
-Water reflects the sky and develops procedural rings
-while rain falls. A falling sample below a contact can spend the rest of
-its slot on a short ballistic splash. Ground height, grass height and crown
-coverage are approximations. Individual leaves, roofs and overhangs are
-not traced. Both models shade the terrain without changing its geometry,
-friction or plant height.
+Material films describe appearance. Rain impacts sample local grass, ground,
+canopy and pool height. Individual leaves, roofs and overhangs are not traced.
 
 ### Puddle models
 
-- `visual` (default) retains local overflow according to slope and concavity.
-  `puddle_capacity_mm` and `drain_seconds` control this model only.
-- `earthwork` (experimental) runs Earthwork's shallow-water solver on the
-  sampled terrain with open edges. The first millimetre stays immobile.
-  Shallow film reflects the sky in low parts of the sub-cell detail.
-  This shading consumes the measured depth without changing the inventory.
-  Head differences drive the remaining water between cells. A colliding
-  player's footprint displaces the water via a sphere at the base of the
-  body. This is a one-way approximation. Wind, humidity and temperature
-  scale the reference `evaporation_mm_h` (0–1000), including after rain stops.
-  The grid receives plain water. It does not instantiate editable sites,
-  liquid mixtures, erosion or groundwater on the planet.
+- `earthwork` (default) sends rain and meltwater through the shared Earthwork
+  soil and shallow-water code. Rain can fill the local crown reservoir up to
+  `canopy_storage_mm` times projected interception. Water drips at
+  `canopy_drip_mm_h`. Melt bypasses the crown. Material film capture and
+  drying never subtract from the physical inventory.
+- `visual` uses slope and concavity to retain local film overflow.
+  `puddle_capacity_mm` and `drain_seconds` apply only here. Switching out
+  of Earthwork discards regional history. Clear before comparing models.
 
-Switching carries current depths across and resets flow history. For a
-matched comparison select a model and apply the same rain duration to each.
-The preview deposits an estimated net dose and settles it for up to four
-seconds. It does not replay the entire history. Normal play advances the
-solver every 0.1 s. Recentring preserves depth and flux in the overlap.
-New sites estimate retained film. Water leaving the window is discarded.
-The local balance covers a solver step, excluding changes of window,
-material interception, preview losses before injection and atmosphere.
+`soil_storage` sets one planetary topsoil profile. Standing water and
+throughfall share the same infiltration rate and remaining pore capacity.
+A zero capacity seals the surface. Seepage returns to the surface.
+Wind, humidity and temperature scale a single `evaporation_mm_h` budget.
+Surface water evaporates first, then stored soil water. The first millimetre
+resists lateral flow but can infiltrate or evaporate. A player's foot
+displaces local water. This coupling is one-way.
+
+Five nested hydraulic grids have independent storage and display windows.
+The closest two keep extra columns on every side. The surface material
+patch still spans 24 m. Moving this patch by 3 m changes which columns
+it reads while the nearest hydraulic domain advances in 12 m increments.
+
+| Spacing | Hydraulic columns | Hydraulic width | Display samples |
+| --- | --- | --- | --- |
+| 0.75 m | 96 × 96 | 72 m | 32 × 32 |
+| 3 m | 64 × 64 | 192 m | 32 × 32 |
+| 12 m | 32 × 32 | 384 m | 32 × 32 |
+| 48 m | 32 × 32 | 1536 m | 32 × 32 |
+| 192 m | 32 × 32 | 6144 m | 32 × 32 |
+
+New fine columns sample the collision triangles where available. Resident
+columns keep their bed elevation. Elsewhere the planetary sampler supplies
+the bed. Crown interception and snowmelt use local samples inside the
+material patch and the open-air reference beyond it.
+
+A shared edge transfers cubic metres in both directions. Covered parent
+cells retain their terrain elevations. The ownership mask excludes them
+from precipitation and blocks local flow on both sides of each covered
+face, leaving transfers to the shared edge. When ownership changes, groups of
+16 columns merge by area. Refinement fills the lowest children first.
+The solver sums signed discharge along the four child faces that form each
+parent face. Refinement interpolates between opposite face discharges and
+splits them by width. Unchanged local pipes keep their history. Pressure
+corrections at shared faces are limited separately from existing current.
+Velocity readings and the render atlas include those shared faces.
+
+Different terrain samples can put the same volume at different elevations.
+After a resolution change, flooded columns move towards their previous
+surface elevation. Only transferred columns connected across submerged
+faces share a volume correction. Resident columns keep their original
+depth through the transfer. The adjustment is bounded by
+the available mobile depth and cell size. A shallow bank can therefore
+retain some height error. Dry faces and the stationary film do not supply
+compensation. This preserves liquid inventory, not exact kinetic energy.
+Soil, canopy storage and liquid survive changes in resolution. The regional
+boundary is closed and spans 6144 m per side. Outside it, previously visited
+coarse cells retain their session inventory and exchange water vertically.
+Unvisited columns start from open-air history. Lateral flow there is suspended.
+This tangent grid is a regional approximation without global watershed routing,
+erosion, groundwater layers or save-file persistence.
+
+### Player waves and water lighting
+
+Use **Clima → Superfícies e poças → Fluidos · Earthwork → Ondas e luz na água**.
+In a planet environment, edit `visual_precipitation.surfaces.waves`. In gameplay,
+read `Engine::planet_precipitation()`, edit `settings.event.surfaces.waves`
+and apply the retained settings with `Engine::control_planet_precipitation`.
+MCP uses the same event in `set_planet_precipitation`. An omitted `waves`
+object uses the following defaults.
+
+```json
+{
+  "resolution": 64,
+  "cell_m": 0.08,
+  "contact": 1.0,
+  "damping_per_s": 1.8,
+  "wind": 1.0,
+  "caustics": 0.6
+}
+```
+
+| Field | Range | Effect |
+|---|---|---|
+| `resolution` | 0 or 8–96 | Samples per side in the moving window. Zero disables the local solver. |
+| `cell_m` | 0.02–1 | Sample spacing in metres. The span is `(resolution - 1) × cell_m`. |
+| `contact` | 0–2 | Scales the player's displaced head and short waves. Zero disables both. |
+| `damping_per_s` | 0.1–12 | Larger values dissipate the local wave sooner. |
+| `wind` | 0–2 | Strength of visible wind waves. Zero leaves flow, rain and contact independent. |
+| `caustics` | 0–2 | Light focusing on submerged terrain. Zero disables it. |
+
+For a deliberately coarse view, set `resolution` to 12 and `cell_m` to
+0.45. That gives a 4.95 m span with 144 sites, close to the default 5.04 m
+span with 4,096 sites. Decreasing spacing at a fixed resolution shrinks
+the window and can increase the required substeps. Changing resolution
+or spacing clears only the short wave. The regional grid, retained water,
+canopy and snow keep their state. These controls do not change the five
+regional spacings or the cell size of an authored local Earthwork site.
+
+The submerged part of an equivalent leg cylinder produces a distributed
+head on the inner hydraulic grid, capped at a quarter of local depth.
+The player must emit contact force. On the 60 Hz physics clock, changes
+in the immersed moving footprint excite a damped nine-point wave equation.
+The window translates in whole samples. A circular band centred on the
+contact absorbs outgoing waves and tapers their visible slopes before
+they reach the storage boundary.
+It sleeps after motion decays. Dry cells block propagation. Wave speed
+uses up to 0.6 m of depth and signed deflection is bounded by 5 cm and
+a quarter of the local depth. The high-frequency field perturbs shading
+normals. It holds no liquid and does not affect buoyancy or collisions.
+
+Regional water uses several scales of irregular wind ripples in world
+coordinates. The projected pixel footprint filters fine detail as the view
+recedes. Local current, rain and contact add slopes independently. Bed
+lighting approximates focusing from wind and contact slopes, projected along
+refracted sunlight and attenuated by depth, distance and shadows. The ground
+receiver suppresses its own wet reflection under standing water.
+
+The live panel's **Aparência da água** section and `surfaces.water_optics`
+control the same regional material. Changes preserve stored water and waves.
+
+| Field | Range | Default | Effect |
+| --- | --- | --- | --- |
+| `color` | Linear RGB in 0–1 | [0.032, 0.135, 0.128] | Deep water under white illumination. |
+| `clarity_m` | 0.05–100 m | 1.65 | Larger values let the bottom show through deeper water. |
+| `shore_depth_m` | 0–2 m | 0.35 | Depth where the full grazing reflection returns. Zero disables this taper. |
+| `refraction` | 0–2 | 1 | Scales distortion of the visible bed. Zero skips the displaced sample. |
+| `reflection_steps` | 0–24 | 10 | Ray steps for bank reflections. Zero keeps sky and environment reflections only. |
+
+The water shader reads opaque colour and depth during the transparency pass.
+It projects the distance to the visible bed onto the local surface normal
+and converts it to vertical depth. At grazing angles it limits foreshortening
+to 8:1 so that a horizontal view across a slope cannot erase the water. The
+regional water column bounds this estimate. The refracted direction then
+determines the optical path. Submerged objects can shorten that path.
+Transmission decays per channel according to the chosen water colour and
+clarity. A neutral colour gives equal attenuation in all three channels.
+
+Fresnel weighting increases reflection at grazing angles. **Transição da
+margem** softens that increase in shallow water while retaining the weak
+normal-incidence reflection. Its value is a depth, so the transition
+extends farther across gentle slopes. Lower **Clareza** for turbid water.
+This shortens the distance at which the bed disappears without moving the
+bank or changing the simulation. Refraction rejects foreground
+samples. Reflections refine a detected depth crossing with three bisections.
+Where an object in front of the water hides the bank, the shader can shift
+the remaining ray sideways using up to six pairs of depth samples. It
+checks the shifted ray for an intersection before taking colour from the scene.
+Unresolved rays and screen edges use the environment. This
+screen-space approximation cannot recover hidden or off-screen objects or
+reflect other transparent layers. Lowering the step budget reduces GPU work
+without changing the hydraulic grid.
+The capture field `adapter.transparency.spatial_refraction` describes the
+generic transparency compositor. For the water shader, inspect
+`precipitation.settings.event.surfaces.water_optics` in
+`inspect_planet_runtime`.
+
+The water surface samples the directional shadow map with a compact
+four-tap filter and fades at the boundary of the light projection.
+Direct highlights and sunlight scattered in the water
+respond to occlusion. Sky and bank reflections still show their incoming
+radiance. Within the Earthwork depth atlas, submerged ground estimates the
+sunlight entry point by refraction through a locally horizontal interface.
+The bed and its caustics use that visibility, blending from ordinary terrain
+shadows between 2.5 and 16 cm of depth. Elsewhere, ordinary opaque shadows
+remain visible through transmission. Shadow coverage depends on the
+directional light volume, caster settings and map resolution. The articulated
+planet player casts into this map even when hidden by the first-person view.
+
+Inspect `hydraulics.waves` with `inspect_surface_wetness`. It reports
+`active`, `resolution`, `cell_m`, peak absolute displacement in `peak_m`,
+nearest signed sample in `height_m` (null outside the active window) and
+`step_us` for the last local solve. This excludes surface packing, GPU
+shading and frame presentation. The renderer reserves 18 KiB for packed
+slopes plus two vec4 uniforms even when the field sleeps.
+
+### Regional water readings
+
+During normal play the solver runs every 0.1 s. Ground, water and grass
+sample the flow atlas through a radial overlap centred on the player.
+Each coarser display window includes the entire footprint of the finer
+one. It averages depth and soil by area, and surface height and current by
+mobile water volume. These samples never feed back into the solver.
+
+The terrain shader classifies shallow rain pools before filtering adjoining
+cells or blending resolutions. The first byte of each runoff texel stores
+seven bits of wetness and one bit for mobile water above 1 mm on ground
+without perennial water. Depth and velocity remain available for lighting
+and immersion. A dry cell beside a river therefore contributes no pool
+reflection, even when the coarser grid also covers the river.
+
+On level ground the rain-pool response builds between 1 and 4.5 mm, then
+fades between 18 and 36 mm as the free surface takes over. The ground
+reflection fades between 1.5 and 4 degrees of geometric slope. These are
+material settings in the shader. They leave wet soil, hydraulic storage,
+and reflections on the actual river or lake surface independent of this
+shallow-pool effect.
+
+At each of the first two detail transitions the renderer subdivides the
+actual parent triangles. Vertex height, normal, depth and coverage approach
+the parent interpolation from 6 to 11 cell widths, before the edge of the
+moving window. Each area draws once. The third sheet fades into the wet
+ground. At every spacing, coverage rises from zero at 18 mm of water to
+full coverage at 36 mm. The last wet surface extends into neighbouring dry
+cells with zero coverage at their dry corners. Opaque terrain cuts the
+visible shoreline and shallow intersections fade with depth. Disconnected
+surfaces fade separately across high banks. Manual doses use a limited
+settle time.
 
 Read `inspect_planet_runtime.surface_wetness` or call
-`Engine::surface_wetness(point)`. The point uses metres in the active
-surface anchor. The lookup uses its horizontal position. Outside the patch,
-before the first sample or with the feature disabled the result is null.
-The report includes saturation fractions, local exposure, liquid rate,
-pool depth in mm, cell count above 0.1 mm (1 mm for Earthwork) and the
-deepest cell position. `hydraulics` reports window volume and displaced
-volume in litres, local flow velocity in m/s and the last Earthwork balance
-in cubic metres. It is null in visual mode.
+`Engine::surface_wetness(point)` in metres relative to the active anchor.
+Points outside active coverage return null. Film and snow beyond the material
+patch use open-air estimates. Pool count, deepest point and `hydraulics.volume_l`
+refer to the 24 m material patch. `hydraulics.cell_m`, `soil_mm`, `soil_saturation`,
+`intercepted_mm`, `velocity_m_s` and `puddle_mm` describe the sampled column.
+The regional `hydraulics.balance` reports the most recent batch in m³,
+including each interface's inward and outward volumes, ordered finest first.
+The residual covers the active area after remapping. Two cumulative
+counters distinguish display window shifts (`view_shifts`) from hydraulic
+ownership changes (`remaps`). They reset with the hydraulic state.
+`last_remap_residual_m3` measures inventory drift at the latest resolution
+change, accounting for arrivals and departures. Parked storage is
+reported separately. `step_ms` excludes grid construction and rendering.
 Capture metadata reports rebounding samples in `adapter.particles.rain_impacts`.
 
 ```json
 {"op":"inspect_surface_wetness","point":[0,0,0]}
 ```
 
+**Clima → Superfícies e poças → Acumular precipitação** and
+`Engine::accumulate_surface_precipitation(seconds)` add an interval to the
+existing stores. Enable surface reception and use an active event with
+positive intensity. Each call applies up to 86,400 seconds at the current
+conditions without advancing the game clock. The total can exceed 24 hours.
+Calling this command twice adds 20 hours to whatever was already present.
+
+```json
+{"op":"accumulate_surface_precipitation","seconds":36000}
+```
+
+`added_precipitation_s` counts manually added time only. Changing temperature
+or intensity affects the next interval. The existing film, puddles, snow and
+canopy continue from their current state. Saturation, thaw and drying still
+apply. Earthwork settles flow for up to four seconds per interval, so the
+result approximates long rainfall. The button leaves `pre_rain_s` unchanged.
+
 For a paused comparison, `Engine::prime_surface_wetness(seconds)` replaces
 the water and snow stores using 0–86,400 seconds at the current conditions.
-Gameplay time stays fixed. Zero clears both stores.
+Gameplay time stays fixed. Replacing the stores resets the manual total.
+Zero clears both stores.
 
 ```json
 {"op":"prime_surface_wetness","seconds":300}
@@ -307,8 +514,7 @@ Projected crowns intercept the configured fraction of incoming snow up to
 cover). Excess falls to the ground. Surface temperature equals local air
 temperature plus `surface_offset_c` (−100 to 100 °C). Each degree above
 zero melts up to `melt_mm_h_per_c` (0–100) per hour even after precipitation
-stops. Both stores share that budget. Melt reaches the soil film once,
-bypassing crown interception. Overflow uses the selected puddle model.
+stops. Both stores share that budget. Melt bypasses crown interception and reaches the selected surface model once.
 Disabling the surface feature suspends the stores. Disabling precipitation
 alone lets existing snow thaw.
 
@@ -325,6 +531,22 @@ them from the precipitation history and projected cover.
 `prime_surface_wetness` replaces both snow and water history with an
 exposure at current conditions. Zero seconds clears both.
 
+### Shadows on weather surfaces
+
+With planetary surface reception and directional shadows enabled, soil
+and grass estimate diffuse sky cover from the projected foliage used for
+interception. The 32 × 32 samples span 48 m, share the rolling patch centre
+and fade to open sky at its edges. They are rebuilt with the patch and cost
+1 KiB in the scene uniform. This approximates overhead foliage only. Objects
+such as roofs can still cast direct shadows.
+
+Wind continues to move direct shadows. The light raster follows the patch
+in whole texels as the local planet frame moves. Soil integrates a five-texel
+footprint with nine filtered comparisons and corrects depth for the ground
+slope. The light's extent, resolution and authored bias remain in effect.
+These lighting changes also apply during thaw and on dry weather surfaces.
+They leave precipitation, interception and snow depth unchanged.
+
 ### Snow on branches
 
 Generated wood uses the same canopy history as foliage. In the current
@@ -333,7 +555,52 @@ cover. Dividing by that area gives the same depth as the full crown column.
 The renderer sends that depth and local up once per frame. Detailed branch
 vertices raise the upper surface after wind and contact, with less relief
 on steep sides and inside the crown. The shadow uses the same displacement.
-Needles and distant plant images retain material coverage only.
+Set `settings.canopy_snow` in the botanical recipe to choose how the
+generator prepares the crown. With `true` the plant render package stores
+the indexed snow surfaces, their branch bindings and covered shoot lists.
+With `false` the leaves keep only material coverage. Omitting the field
+preserves existing recipes and packages, which prepare the surfaces when
+uploading foliage. Changing this option changes the recipe hash.
+
+Shoots contribute from above to a single upper envelope on each primary
+branch. Without a branch binding, height bands separate different tiers.
+A column needs at least three shoots, sufficient weighted support and
+neighbouring columns. The lower skin dips into the supporting needles.
+Three passes move excess relief to supported neighbours. This bounded
+approximation borrows the settling principle from Earthwork. The weather
+column remains the sole inventory of snow.
+
+Both camera and shadow passes use a single 20 cm support grid. Within
+12 m of the tree origin, the mesh subdivides edges where the loaded surface
+turns by more than about 24 degrees. The generator uses the Loop edge
+stencil to round the lips and relaxes the resulting mesh once. The coarser mesh skips subdivision and the interior
+fans of the cells. Both levels share the original boundary anchors.
+Accumulation reveals a growing subset of a fixed threshold field in the
+plant's horizontal rest coordinates. The weather controls relief separately.
+The generator records per-shoot minimum depth and coverage. For each
+vertex, vertical intersections with both meshes bound the relief needed
+to maintain 8 mm clearance from the upper and lower skins. Coverage is
+bounded by the maximum noise lattice value over the shoot footprint.
+Thresholds round up to millimetres and 32nds of coverage. The GPU skips
+enclosed shoots before selecting cards or geometry in both passes and
+restores them as snow melts. Both snow meshes must fit the buffer budget.
+Legacy data without thresholds requires full coverage and 30 mm relief.
+These are rest-pose estimates and can differ after deformation. Shared
+geometry remains resident for exposed copies and thaw.
+
+With precomputed snow enabled, the generator also projects the loaded
+surface into the tree's cropped octahedral frames. An RG8 layer retains
+coverage and depth at each mip. The image uses the tree's existing frame
+blend and geometry transition for both camera and shadow. It approximates
+the full relief at distance, with live coverage and no separate distance
+fade. Recipes without baked surfaces retain material coverage on distant
+images. Geometry remains subject to the shared buffer budget.
+Capture statistics under `plant_foliage` report `snow_ready_templates`,
+`deposit_triangles` and `buried_shoots` across templates. These are source
+counts, independent of how many placements are visible this frame.
+`snow_culled_copies` counts camera copies meeting the current thresholds
+before frustum rejection, using template prefix sums without GPU readback.
+It does not measure how many copies would have been visible.
 
 Use **Relevo máximo nos galhos** (`branch_relief_mm`, 0–100 mm) to limit
 the silhouette change. Zero keeps colour coverage. Changing this limit
@@ -365,9 +632,9 @@ organ, the renderer retains its buffers and skips block selection, grass
 drawing and grass shadows. Capture metadata exposes
 `adapter.planet_grass.buried_by_snow`, `draws` and `shadow_blocks`.
 
-Use **Aplicar precipitação anterior** for an accelerated preview. At
-24 mm/h of solid precipitation and 100 kg/m³, 12,000 seconds give 0.8 m
-in the open. The preview replaces the previous stores. To observe thaw
+Use **Acumular precipitação** for an accelerated preview. At
+24 mm/h of solid precipitation and 100 kg/m³, each ten-hour interval
+adds 2.4 m of snow in the open below freezing. To observe thaw
 instead, disable precipitation and raise the surface temperature.
 
 There are no new collision shapes, individual branch loads, footprints,

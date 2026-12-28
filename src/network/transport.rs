@@ -54,11 +54,13 @@ pub struct Counters {
 }
 #[derive(Default)]
 pub struct Inbox {
+    pub lobby: VecDeque<super::lobby::Action>,
     pub operations: VecDeque<Operation>,
     pub movement: Option<(Movement, u64)>,
 }
 #[derive(Default)]
 pub struct Outbox {
+    pub lobby: Option<super::lobby::View>,
     pub results: VecDeque<OperationResult>,
     pub owner: Option<OwnerView>,
 }
@@ -84,10 +86,12 @@ impl Link {
     pub fn new() -> Self {
         Self {
             inbox: Mutex::new(Inbox {
+                lobby: VecDeque::new(),
                 operations: VecDeque::with_capacity(OPERATIONS),
                 movement: None,
             }),
             outbox: Mutex::new(Outbox {
+                lobby: None,
                 results: VecDeque::with_capacity(RESULTS),
                 owner: None,
             }),
@@ -400,6 +404,11 @@ async fn session(
             ensure!(rate.admit(), "Control rate exceeded");
             match control {
                 Control::Ping => {}
+                Control::Lobby { action } => {
+                    let mut inbox = link.inbox.lock().unwrap();
+                    ensure!(inbox.lobby.len() < 8, "Lobby mailbox full");
+                    inbox.lobby.push_back(action);
+                }
                 Control::Operation { operation } => {
                     let mut inbox = link.inbox.lock().unwrap();
                     ensure!(
@@ -448,13 +457,20 @@ async fn session(
                 !link.closed.load(Ordering::Relaxed),
                 "Session no longer current"
             );
-            let (results, owner) = {
+            let (results, owner, lobby) = {
                 let mut out = link.outbox.lock().unwrap();
-                (out.results.drain(..).collect::<Vec<_>>(), out.owner.take())
+                (
+                    out.results.drain(..).collect::<Vec<_>>(),
+                    out.owner.take(),
+                    out.lobby.take(),
+                )
             };
+            if let Some(view) = lobby {
+                wire::write_message(&mut send, &Message::Lobby { view }).await?;
+            }
             if !results.is_empty() || owner.is_some() {
-                let bytes = wire::write_message(&mut send, &Message::Update { results, owner })
-                    .await?;
+                let bytes =
+                    wire::write_message(&mut send, &Message::Update { results, owner }).await?;
                 counters
                     .owner_bytes
                     .fetch_add(bytes as u64, Ordering::Relaxed);
@@ -608,7 +624,8 @@ async fn frame_loop(
                         counters
                             .sent_bytes
                             .fetch_add(fragment.len() as u64, Ordering::Relaxed);
-                        link.sent.fetch_add(fragment.len() as u64, Ordering::Relaxed);
+                        link.sent
+                            .fetch_add(fragment.len() as u64, Ordering::Relaxed);
                     }
                     counters.delta_frames.fetch_add(1, Ordering::Relaxed);
                 }

@@ -17,6 +17,8 @@ pub const MAX_SOURCES: usize = 16;
 pub const HYDRAULICS_VERSION: u32 = 163;
 mod hydraulics;
 pub(crate) mod mix;
+pub(crate) mod regional;
+pub mod waves;
 pub(crate) use hydraulics::displace;
 pub use hydraulics::{Axis, Displacer, discharge, rates};
 pub use mix::Liquid;
@@ -348,15 +350,6 @@ pub struct Field {
 }
 
 impl Field {
-    /// Transport a column between aligned moving windows of the same medium.
-    /// Exclusion is rebuilt from current bodies, never transported as liquid.
-    pub(crate) fn copy_flow(&mut self, dst: usize, source: &Self, src: usize) {
-        self.depth[dst] = source.depth[src];
-        self.flux[dst] = source.flux[src];
-        for (to, from) in self.parts.iter_mut().zip(&source.parts) {
-            to[dst] = from[src];
-        }
-    }
     pub fn new(site: &Site, nx: usize, nz: usize, chunks: usize) -> Result<Self> {
         Self::allocate(site, nx, nz, chunks, true, true, false)
     }
@@ -573,6 +566,18 @@ pub fn drain(grid: &mut Grid, shape: &Shape) -> f32 {
 
 /// Advances the water of one site by `dt` seconds.
 pub fn step(grid: &mut Grid, params: &Water, materials: &[super::Material], dt: f32) {
+    step_columns(grid, params, materials, dt, None);
+}
+
+/// Covered parent columns have no local faces. The finer grid owns their
+/// inventory and exchanges water across its perimeter separately.
+fn step_columns(
+    grid: &mut Grid,
+    params: &Water,
+    materials: &[super::Material],
+    dt: f32,
+    owned: Option<&[bool]>,
+) {
     const G: f32 = 9.81;
     let (nx, nz, cell) = (grid.nx, grid.nz, grid.cell);
     let (cxn, czn) = (grid.chunks_x, grid.chunks_z);
@@ -649,7 +654,7 @@ pub fn step(grid: &mut Grid, params: &Water, materials: &[super::Material], dt: 
                             let d = depth[c];
                             // A film of WET stays: it wets the ground but does
                             // not flow, so a puddle does not spread forever.
-                            if d <= WET {
+                            if d <= WET || owned.is_some_and(|mask| !mask[c]) {
                                 *slot = [0.; 4];
                                 continue;
                             }
@@ -664,16 +669,11 @@ pub fn step(grid: &mut Grid, params: &Water, materials: &[super::Material], dt: 
                             let damping = if parts.is_empty() {
                                 damping
                             } else {
-                                let viscosity = 1.
-                                    + parts
-                                        .iter()
-                                        .zip(&params.liquids)
-                                        .map(|(p, l)| p[c] / d * (l.viscosity - 1.))
-                                        .sum::<f32>();
-                                damping.powf(viscosity.max(0.05))
+                                damping.powf(mix::flow_viscosity(parts, c, d, params))
                             };
                             for (face, n) in around.into_iter().enumerate() {
                                 let other = match n {
+                                    Some(n) if owned.is_some_and(|mask| !mask[n]) => None,
                                     Some(n) => Some(heights[n] + depth[n]),
                                     None if open => Some(heights[c]),
                                     None => None,
@@ -823,15 +823,25 @@ pub fn step(grid: &mut Grid, params: &Water, materials: &[super::Material], dt: 
 }
 
 /// Mean water velocity in column `c` from the flux through its faces.
-fn velocity(grid: &Grid, c: usize) -> glam::Vec2 {
-    let (nx, i, k) = (grid.nx, c % grid.nx, c / grid.nx);
+pub(crate) fn velocity(grid: &Grid, c: usize) -> glam::Vec2 {
+    column_velocity(grid, c, c % grid.nx, c / grid.nx)
+}
+
+#[inline]
+fn column_velocity(grid: &Grid, c: usize, i: usize, k: usize) -> glam::Vec2 {
+    let nx = grid.nx;
     let f = &grid.water.flux;
     let east = f[c][0] - if i + 1 < nx { f[c + 1][1] } else { 0. };
     let west = if i > 0 { f[c - 1][0] } else { 0. } - f[c][1];
     let south = f[c][2] - if k + 1 < grid.nz { f[c + nx][3] } else { 0. };
     let north = if k > 0 { f[c - nx][2] } else { 0. } - f[c][3];
+    face_velocity(grid, c, [east, -west, south, -north])
+}
+
+#[inline]
+fn face_velocity(grid: &Grid, c: usize, q: [f32; 4]) -> glam::Vec2 {
     let section = grid.water.depth[c].max(WET) * grid.cell;
-    glam::Vec2::new(east + west, south + north) * 0.5 / section
+    glam::Vec2::new(q[0] - q[1], q[2] - q[3]) * 0.5 / section
 }
 
 /// Carries sediment with the water, then trades it with the ground: a flow
@@ -1227,6 +1237,65 @@ pub fn mark_meshed(grid: &mut Grid, cx: usize, cz: usize) {
     grid.water.stale[cz * grid.chunks_x + cx] = false;
 }
 
+// The vertex at k touches columns k-1 and k. Keep the upper bound exclusive
+// so the first and last vertices each include their one incident column.
+fn incident_columns(k: usize, count: usize) -> std::ops::Range<usize> {
+    k.saturating_sub(1)..(k + 1).min(count)
+}
+
+// Use the same wet neighbours and face slopes for authored water
+// and the read-only planetary detail views.
+fn surface_corner(
+    [a, b]: [usize; 2],
+    [nx, nz]: [usize; 2],
+    cell: f32,
+    threshold: f32,
+    at: impl Fn(usize) -> (f32, f32),
+) -> (f32, glam::Vec3, f32, bool) {
+    let mut sum = 0.;
+    let mut count = 0.;
+    let mut corner_depth = 0.;
+    let (mut low, mut high) = (f32::INFINITY, f32::NEG_INFINITY);
+    let (mut dx, mut dz) = (0., 0.);
+    let (mut pairs_x, mut pairs_z) = (0., 0.);
+    for k in incident_columns(b, nz) {
+        for i in incident_columns(a, nx) {
+            let c = k * nx + i;
+            if at(c).1 <= threshold {
+                continue;
+            }
+            let y = at(c).0;
+            low = low.min(y);
+            high = high.max(y);
+            sum += y;
+            corner_depth += at(c).1;
+            count += 1.;
+            if i == a && i > 0 && at(c - 1).1 > threshold {
+                dx += y - at(c - 1).0;
+                pairs_x += 1.;
+            }
+            if k == b && k > 0 && at(c - nx).1 > threshold {
+                dz += y - at(c - nx).0;
+                pairs_z += 1.;
+            }
+        }
+    }
+    let y = sum / f32::max(1., count);
+    let normal = glam::Vec3::new(
+        -dx / f32::max(1., pairs_x),
+        cell,
+        -dz / f32::max(1., pairs_z),
+    )
+    .normalize_or(glam::Vec3::Y);
+
+    (
+        y,
+        normal,
+        corner_depth / f32::max(1., count),
+        (high - y).max(y - low) > cell * 0.5,
+    )
+}
+
 /// Triangles of the water surface over one chunk: one quad per wet column,
 /// corners at the mean surface of the wet columns around them.
 pub fn chunk_vertices(
@@ -1235,24 +1304,29 @@ pub fn chunk_vertices(
     cz: usize,
     params: &Water,
 ) -> Vec<crate::render::Vertex> {
+    let threshold = WET;
     let (x0, x1, z0, z1) = chunk_range([grid.nx as u32, grid.nz as u32], cx, cz);
     let (nx, nz) = (grid.nx, grid.nz);
     let w = &grid.water;
-    let surface = |c: usize| grid.origin.y + grid.columns[c].height + w.depth[c] + w.exclusion(c);
-    // Corner (a, b) is shared by columns (a-1..a, b-1..b).
-    let corner = |a: usize, b: usize| {
-        let (mut sum, mut n) = (0., 0.);
-        for k in b.saturating_sub(1)..b.min(nz) {
-            for i in a.saturating_sub(1)..a.min(nx) {
-                let c = k * nx + i;
-                if w.depth[c] > WET {
-                    sum += surface(c);
-                    n += 1.;
-                }
-            }
+    let surface = |c: usize| grid.column_top(c) + w.depth[c] + w.exclusion(c);
+    // Share height and shading normal at every wet corner, including
+    // corners on a chunk boundary. Only differences across wet faces
+    // contribute slope. A dry neighbour is not a drop to the ground.
+    let stride = x1 - x0 + 1;
+    let mut corners = Vec::with_capacity(stride * (z1 - z0 + 1));
+    for b in z0..=z1 {
+        for a in x0..=x1 {
+            let (y, normal, _, _) = surface_corner([a, b], [nx, nz], grid.cell, threshold, |c| {
+                (surface(c), w.depth[c])
+            });
+            let position = [
+                grid.origin.x + a as f32 * grid.cell,
+                y,
+                grid.origin.z + b as f32 * grid.cell,
+            ];
+            corners.push((position, normal.to_array()));
         }
-        (n > 0.).then(|| sum / n)
-    };
+    }
     let mut out = Vec::new();
     let shallow = glam::Vec3::from(params.shallow_color);
     let deep = glam::Vec3::from(params.deep_color);
@@ -1260,34 +1334,22 @@ pub fn chunk_vertices(
         for i in x0..x1 {
             let c = k * nx + i;
             let d = w.depth[c];
-            if d <= WET {
+            if d <= threshold {
                 continue;
             }
-            let own = surface(c);
-            let y = |a, b| corner(a, b).unwrap_or(own);
-            let x = |a: usize| grid.origin.x + a as f32 * grid.cell;
-            let z = |b: usize| grid.origin.z + b as f32 * grid.cell;
-            let p = [
-                [x(i), y(i, k), z(k)],
-                [x(i + 1), y(i + 1, k), z(k)],
-                [x(i + 1), y(i + 1, k + 1), z(k + 1)],
-                [x(i), y(i, k + 1), z(k + 1)],
-            ];
-            let du = glam::Vec3::from(p[1]) - glam::Vec3::from(p[0]) + glam::Vec3::from(p[2])
-                - glam::Vec3::from(p[3]);
-            let dv = glam::Vec3::from(p[3]) - glam::Vec3::from(p[0]) + glam::Vec3::from(p[2])
-                - glam::Vec3::from(p[1]);
-            let normal = dv.cross(du).normalize_or(glam::Vec3::Y);
-            let colour = shallow.lerp(deep, 1. - (-d / params.clarity_m).exp());
-            let coverage =
-                params.opacity + (1. - params.opacity) * (1. - (-d / params.clarity_m).exp());
+            let first = (k - z0) * stride + i - x0;
+            let quad = [first, first + 1, first + stride + 1, first + stride];
+            let absorb = 1. - (-d / params.clarity_m).exp();
+            let colour = shallow.lerp(deep, absorb);
+            let coverage = params.opacity + (1. - params.opacity) * absorb;
             let (colour, coverage) = if w.parts.is_empty() {
                 (colour, coverage)
             } else {
                 w.tint(c, params, colour, coverage)
             };
             for t in [0, 2, 1, 0, 3, 2] {
-                let mut v = super::vertex(p[t], normal.to_array(), colour.to_array());
+                let (position, normal) = corners[quad[t]];
+                let mut v = super::vertex(position, normal, colour.to_array());
                 v.material_projection_weights = [coverage, 0., 0.];
                 out.push(v);
             }
@@ -1304,21 +1366,15 @@ pub fn at(grid: &Grid, p: glam::Vec3) -> Option<(f32, f32, glam::Vec3)> {
     }
     let i = (((p.x - grid.origin.x) / grid.cell) as usize).min(grid.nx - 1);
     let k = (((p.z - grid.origin.z) / grid.cell) as usize).min(grid.nz - 1);
-    let (nx, c) = (grid.nx, k * grid.nx + i);
+    let c = grid.index(i, k);
     let w = &grid.water;
     let d = w.depth[c];
     if d <= WET {
         return None;
     }
-    let ground = grid.origin.y + grid.columns[c].height;
-    // Mean of the flux through opposite faces, over the column's cross-section.
-    let f = &w.flux;
-    let east = f[c][0] - if i + 1 < nx { f[c + 1][1] } else { 0. };
-    let west = if i > 0 { f[c - 1][0] } else { 0. } - f[c][1];
-    let south = f[c][2] - if k + 1 < grid.nz { f[c + nx][3] } else { 0. };
-    let north = if k > 0 { f[c - nx][2] } else { 0. } - f[c][3];
-    let section = d * grid.cell;
-    let flow = glam::Vec3::new((east + west) * 0.5, 0., (south + north) * 0.5) / section;
+    let ground = grid.column_top(c);
+    let v = column_velocity(grid, c, i, k);
+    let flow = glam::Vec3::new(v.x, 0., v.y);
     Some((ground + d + w.exclusion(c), ground, flow))
 }
 

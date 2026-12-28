@@ -245,6 +245,9 @@ pub struct Impostor {
     /// `z / radius * 0.5 + 0.5` (B) and thin-surface transmission (A), RGBA8.
     #[serde(with = "bytes")]
     pub surface: Arc<Vec<u8>>,
+    /// Optional coverage and depth, cropped and mipmapped like the dry tree.
+    #[serde(default, with = "bytes", skip_serializing_if = "Vec::is_empty")]
+    pub snow: Arc<Vec<u8>>,
     /// Per frame, the rectangle its pixels cover on the frame's plane, in
     /// the plant's units: centre along the frame's right and up axes from
     /// the bounding-sphere centre, then half width and half height. Each
@@ -267,6 +270,7 @@ impl Impostor {
             && u32::from(self.mips) <= self.frame_px.ilog2() - 2
             && self.albedo.len() == self.mip_bytes().sum::<usize>()
             && self.surface.len() == self.albedo.len()
+            && (self.snow.is_empty() || self.snow.len() == self.albedo.len()/2)
             && self.rects.len() == usize::from(self.grid).pow(2)
             && self
                 .rects
@@ -316,6 +320,8 @@ pub struct Pack {
     /// Leaf geometries copied over the plant in place of source part
     /// `foliage_part` at every geometry level the renderer draws up close.
     pub foliage: Vec<Foliage>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub(crate) snow: Option<Arc<Vec<[super::canopy_deposit::Surface; 2]>>>,
     pub foliage_part: Option<usize>,
     /// Source parts drawn as cluster hierarchies up close.
     pub clustered: Vec<Clustered>,
@@ -361,6 +367,27 @@ impl Pack {
         self.validate()
     }
     pub fn validate(&self) -> Result<()> {
+        if self.snow.as_ref().is_some_and(|snow| {
+            (!snow.is_empty() && snow.len() != self.foliage.len())
+                || snow.iter().zip(&self.foliage).any(|(levels, foliage)| {
+                    levels.iter().any(|level| {
+                        !level.indices.len().is_multiple_of(3)
+                            || level.indices.iter().any(|&i| i as usize >= level.samples.len())
+                            || (!level.burial.is_empty() && level.burial.len() != level.buried.len())
+                            || level.burial.iter().any(|[depth, coverage]| {
+                                !(1..=30).contains(depth) || !(1..=32).contains(coverage)
+                            })
+                            || level.buried.iter().any(|&i| i as usize >= foliage.placements.len())
+                            || level.samples.iter().any(|sample| {
+                                !sample.base.is_finite()
+                                    || !sample.normal.is_finite()
+                                    || !sample.relief.is_finite()
+                            })
+                    })
+                })
+        }) {
+            return Err(invalid("Invalid canopy snow surface"));
+        }
         if self.version != 6 {
             return Err(invalid("Plant render package version is not 6"));
         }
@@ -469,7 +496,7 @@ impl Pack {
         Ok(())
     }
     pub fn inspect(&self) -> serde_json::Value {
-        serde_json::json!({"prefix":self.prefix,"format":"IGPLANT8","automatic":true,"groups":self.groups.len(),"source_triangles":self.source_triangles,"geometric_lod_triangles":self.levels[0].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"card_triangles":self.levels[1].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"near_triangles":self.levels.get(2).map(|l|l.iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>()),"near_maximum_diameter_px":self.limits_px[0]*NEAR_FACTOR,"impostor":self.impostor.as_ref().map(|i|serde_json::json!({"layout":"hemi_octahedral","frames":u32::from(i.grid).pow(2),"frame_px":i.frame_px,"cropped_frames":true,"atlas_px":i.atlas_px(),"mips":i.mips,"bytes":i.albedo.len()+i.surface.len()})),"maximum_diameter_px":self.limits_px,"texture_sample_bytes":self.materials.iter().filter_map(|m|m.procedural.as_ref()?.fixed.as_ref()).map(|f|f.samples.len()*std::mem::size_of::<materials::recipe::Sample>()).sum::<usize>(),"foliage":self.foliage.iter().map(|f|serde_json::json!({"triangles":self.assets[f.asset].geometry.triangles.len(),"copies":f.placements.len()})).collect::<Vec<_>>(),"clustered":self.clustered.iter().map(|c|serde_json::json!({"part":c.part,"clusters":c.dag.clusters.len(),"levels":c.dag.levels(),"stored_triangles":c.dag.triangles.len()})).collect::<Vec<_>>(),"preview":self.preview,"warnings":self.warnings,"physics":"source_unchanged","image_error_is_certified":false})
+        serde_json::json!({"prefix":self.prefix,"format":"IGPLANT8","automatic":true,"groups":self.groups.len(),"source_triangles":self.source_triangles,"geometric_lod_triangles":self.levels[0].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"card_triangles":self.levels[1].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"near_triangles":self.levels.get(2).map(|l|l.iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>()),"near_maximum_diameter_px":self.limits_px[0]*NEAR_FACTOR,"impostor":self.impostor.as_ref().map(|i|serde_json::json!({"layout":"hemi_octahedral","frames":u32::from(i.grid).pow(2),"frame_px":i.frame_px,"cropped_frames":true,"atlas_px":i.atlas_px(),"mips":i.mips,"bytes":i.albedo.len()+i.surface.len()+i.snow.len()})),"maximum_diameter_px":self.limits_px,"texture_sample_bytes":self.materials.iter().filter_map(|m|m.procedural.as_ref()?.fixed.as_ref()).map(|f|f.samples.len()*std::mem::size_of::<materials::recipe::Sample>()).sum::<usize>(),"foliage":self.foliage.iter().map(|f|serde_json::json!({"triangles":self.assets[f.asset].geometry.triangles.len(),"copies":f.placements.len()})).collect::<Vec<_>>(),"clustered":self.clustered.iter().map(|c|serde_json::json!({"part":c.part,"clusters":c.dag.clusters.len(),"levels":c.dag.levels(),"stored_triangles":c.dag.triangles.len()})).collect::<Vec<_>>(),"preview":self.preview,"warnings":self.warnings,"physics":"source_unchanged","image_error_is_certified":false})
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
         self.validate()?;
@@ -742,6 +769,7 @@ pub(crate) fn compile_placed(
         impostor: None,
         limits_px,
         warnings,
+        snow: None,
         foliage: vec![],
         foliage_part: None,
         clustered: vec![],
@@ -962,6 +990,43 @@ pub(crate) fn compile_placed(
                 .into(),
         );
     }
+    if let Some(enabled) = recipe.settings.canopy_snow {
+        let mut variants = Vec::new();
+        if enabled && !p.foliage.is_empty() {
+            let mut wood = super::contact::wood::Forest::default();
+            wood.insert(p.prefix.clone(), recipe)?;
+            let tree = wood.rig(&p.prefix);
+            for f in &p.foliage {
+                let bindings: Vec<_> = f.placements.iter().map(|point| {
+                    tree.as_ref().map_or(0, |t| t.bind(Vec3::from_slice(point)))
+                }).collect();
+                variants.push(super::canopy_deposit::bake(
+                    tree.as_deref(), &f.placements, &bindings, MAX_BYTES / 4096, &p.assets[f.asset].geometry.positions,
+                ));
+            }
+            if let Some(image) = &mut p.impostor {
+                let mut geometry = meshes::Geometry {
+                    positions: vec![], triangles: vec![], material_coordinates: None, material_edge: None,
+                };
+                for [fine, _] in &variants {
+                    let offset = geometry.positions.len() as u32;
+                    geometry.positions.extend(fine.samples.iter().map(|v| (v.base + Vec3::Y * v.relief).to_array()));
+                    geometry.triangles.extend(fine.indices.chunks_exact(3).map(|t| [offset+t[0], offset+t[1], offset+t[2]]));
+                }
+                if !geometry.triangles.is_empty() {
+                    let mut layer = local.clone();
+                    layer.instances.truncate(1);
+                    layer.assets.truncate(1);
+                    layer.instances[0].asset = layer.assets[0].id.clone();
+                    layer.assets[0].geometry = Arc::new(geometry);
+                    image.snow = crate::horizon_lod::compiler::canopy_atlas(
+                        &layer, Vec3::from(p.center), p.radius, &image.rects,
+                    )?;
+                }
+            }
+        }
+        p.snow = Some(Arc::new(variants));
+    }
     p.bind(doc)?;
     Ok(p)
 }
@@ -1033,6 +1098,9 @@ pub fn recipe_hash(r: &Recipe) -> Result<[u8; 32]> {
     let mut sink = Sink(ring::digest::Context::new(&ring::digest::SHA256));
     // Bumped when the generator changes how levels are derived from a recipe.
     sink.0.update(b"ignis-plant-levels-39");
+    if r.settings.canopy_snow == Some(true) {
+        sink.0.update(b"supported-canopy-6");
+    }
     serde_json::to_writer(&mut sink, r).map_err(|e| invalid(e.to_string()))?;
     Ok(sink.0.finish().as_ref().try_into().unwrap())
 }
@@ -1109,6 +1177,7 @@ pub(crate) fn compile_landmark(
         impostor: None,
         limits_px: [600., 140., 40., 10.],
         warnings: vec![],
+        snow: None,
         foliage: vec![],
         foliage_part: None,
         clustered: vec![],

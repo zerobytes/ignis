@@ -38,10 +38,11 @@ fn foliage_copy(instance:u32)->FoliageCopy {
     out.scale=bitcast<f32>(item.y);
     out.placement=entry&((1u<<FOLIAGE_PLACEMENT_BITS)-1u);
     out.placed=foliage_placements[out.placement];
+    out.placed.position_scale.w=abs(out.placed.position_scale.w);
     let plant=foliage_plants[entry>>FOLIAGE_PLACEMENT_BITS];
     out.instance=foliage_instance(plant);
     out.beam=plant.material.w;
-    out.code=foliage_template_of[2u*out.placement+1u];
+    out.code=foliage_template_of[3u*out.placement+1u];
     out.image_share=1.0-plant.tint.w;
     out.shadow_share=bitcast<f32>(plant.material.z);
     return out;
@@ -75,7 +76,7 @@ fn foliage_local(c:FoliageCopy,p:vec3<f32>)->vec3<f32> {
 const FOLIAGE_CORNERS=array<vec2<f32>,6>(vec2<f32>(0.0,0.0),vec2<f32>(1.0,0.0),vec2<f32>(0.0,1.0),vec2<f32>(0.0,1.0),vec2<f32>(1.0,0.0),vec2<f32>(1.0,1.0));
 struct FoliageCardCorner {local:vec3<f32>,uv:vec2<f32>,layer:u32};
 fn foliage_card_corner(c:FoliageCopy,vertex:u32)->FoliageCardCorner {
-    let card=foliage_cards[foliage_template_of[2u*c.placement]];
+    let card=foliage_cards[foliage_template_of[3u*c.placement]];
     let plane=vertex/6u;let q=FOLIAGE_CORNERS[vertex%6u];
     var p=vec3<f32>(mix(card.low.x,card.high.x,q.x),0.0,0.0);
     if plane==0u {p.y=mix(card.low.y,card.high.y,q.y);} else {p.z=mix(card.low.z,card.high.z,q.y);}
@@ -149,4 +150,67 @@ struct FoliageCardShadow {
 @fragment fn fs_plant_foliage_card_shadow(in:FoliageCardShadow) {
     if in.image_share>0.0 && plant_image_pixel(in.clip.xy,in.image_share) {discard;}
     if textureSampleLevel(foliage_card_image,foliage_card_sampler,in.uv,in.layer,0.0).a<0.5 {discard;}
+}
+
+// The canopy grid stores rest support, relief, smooth normal and beam
+// address. Both passes deform the same continuous surface after settling.
+fn crown_deposit(c:FoliageCopy,vertex:u32)->VertexOut {
+    let i=c.instance;
+    let v=foliage_vertices[vertex];
+    var out:VertexOut;
+    if u32(materials.items[i.material].detail_domain.w)!=3u {return out;}
+    let growth=clamp(globals.crown.w/0.03,0.,1.8);
+    let local=v.position.xyz;
+    let posed=beam_vertex(i,local,c.beam,bitcast<u32>(v.normal.w));
+    let up=globals.crown.xyz;
+    let m=mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz);
+    // Interpolate the dry, light and loaded profiles. The base settles
+    // into the needles, then only the exposed top keeps growing.
+    let relief=v.position.w;
+    let rise=select(relief*min(1.,sqrt(growth)),relief*growth,relief>0.);
+    out.world=posed.world+up*(rise*length(i.y.xyz));
+    out.clip=globals.view_projection*vec4<f32>(out.world,1.);
+    out.normal=normalize(m*beam_rotate(posed.rotation,v.normal.xyz));
+    let sky=smoothstep(-0.8,0.65,dot(out.normal,up));
+    out.color=globals.snow_color.xyz*mix(vec3<f32>(0.55,0.65,0.78),vec3<f32>(1.),sky)*mix(0.78,1.,foliage_light(local,i.material));
+    out.rest=local;
+    out.material=0u;
+    out.image_share=c.image_share;
+    return out;
+}
+@vertex fn vs_crown_deposit(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->VertexOut {
+    return crown_deposit(foliage_copy(instance),vertex);
+}
+@vertex fn vs_crown_deposit_shadow(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->ShadowOut {
+    let c=foliage_copy(instance);
+    let v=crown_deposit(c,vertex);
+    var out:ShadowOut;
+    out.clip=globals.shadow_projection*vec4<f32>(v.world,1.);
+    out.rest=v.rest;
+    out.material=v.material;
+    out.image_share=c.shadow_share;
+    return out;
+}
+
+@fragment fn fs_crown_deposit_shadow(in:ShadowOut) {
+    if drift_missing(in.rest) {discard;}
+    if in.image_share>0. && plant_image_pixel(in.clip.xy,in.image_share) {discard;}
+}
+
+// Short-range scattering inside snow softens the needle shadows. Keep
+// directional contrast and the scene air path at the cluster boundary.
+@fragment fn fs_crown_deposit(in:VertexOut)->@location(0) vec4<f32> {
+    let n=normalize(in.normal);
+    let sky=smoothstep(-0.85,0.65,dot(n,globals.crown.xyz));
+    let direct=max(0.,dot(n,-normalize(globals.light.xyz)));
+    let sun=visibility(in.world+n*0.008);
+    let fill=mix(0.46,0.74,sky);
+    // Diffuse skylight under the rolled edge and broad, soft direct light.
+    let light=mix(fill,0.85+0.15*sky,globals.light.w)
+        +(1.-globals.light.w)*(1.-fill)*sun*(0.16+0.84*direct);
+    let color=atmosphere_surface(in.color*light,in.world);
+    if drift_missing(in.rest) {discard;}
+    if in.image_share>0. && plant_image_pixel(in.clip.xy,in.image_share) {discard;}
+    if outside_horizon(in.world) {discard;}
+    return vec4<f32>(color,1.);
 }

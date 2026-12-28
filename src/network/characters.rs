@@ -97,6 +97,7 @@ impl Slot {
 
 const MAX_BYTES: u64 = 2 * 1024 * 1024;
 struct Storage {
+    room: bool,
     path: PathBuf,
     _lock: File,
     manifest: Manifest,
@@ -109,26 +110,38 @@ pub struct FileCharacters {
 }
 impl FileCharacters {
     pub fn open(path: &Path) -> Result<Self> {
-        let path = path.canonicalize()?;
-        let mut lock_name = path.as_os_str().to_os_string();
-        lock_name.push(".lock");
-        let mut options = OpenOptions::new();
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            options.share_mode(0);
+        Self::open_inner(path, None)
+    }
+    pub fn room(path: &Path, owner: [u8; 32], players: Vec<String>) -> Result<Self> {
+        ensure!(!players.is_empty(), "No Player in scene");
+        if !path.try_exists()? {
+            let manifest = Manifest {
+                version: 1,
+                slots: players
+                    .iter()
+                    .enumerate()
+                    .map(|(i, player)| Slot {
+                        player: player.clone(),
+                        public_key: if i == 0 {
+                            STANDARD.encode(owner)
+                        } else {
+                            String::new()
+                        },
+                        character: None,
+                    })
+                    .collect(),
+            };
+            let mut temp =
+                tempfile::NamedTempFile::new_in(path.parent().context("Missing directory")?)?;
+            serde_json::to_writer(&mut temp, &manifest)?;
+            temp.as_file().sync_all()?;
+            temp.persist_noclobber(path)?;
         }
-        let lock = options
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(lock_name)?;
-        #[cfg(unix)]
-        rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)
-            .context("Character store is in use")?;
-        #[cfg(not(any(unix, windows)))]
-        anyhow::bail!("Character store requires file locking");
+        Self::open_inner(path, Some((owner, players)))
+    }
+    fn open_inner(path: &Path, room: Option<([u8; 32], Vec<String>)>) -> Result<Self> {
+        let path = path.canonicalize()?;
+        let lock = lock_file(&path)?;
         let mut data = Vec::new();
         File::open(&path)?
             .take(MAX_BYTES + 1)
@@ -139,10 +152,24 @@ impl FileCharacters {
             manifest.version == 1 && !manifest.slots.is_empty(),
             "Invalid character store"
         );
+        if let Some((owner, expected)) = &room {
+            ensure!(
+                manifest.slots[0].public_key == STANDARD.encode(owner)
+                    && manifest.slots.iter().map(|s| &s.player).eq(expected.iter()),
+                "Room owner or Player list changed"
+            );
+        }
         let mut players = BTreeSet::new();
         let mut ids = BTreeSet::new();
         let mut counts = std::collections::BTreeMap::new();
         for slot in &manifest.slots {
+            if room.is_some() && slot.public_key.is_empty() {
+                ensure!(
+                    slot.character.is_none() && players.insert(slot.player.clone()),
+                    "Invalid unclaimed slot"
+                );
+                continue;
+            }
             let key = STANDARD.decode(&slot.public_key)?;
             ensure!(
                 key.len() == 32 && players.insert(slot.player.clone()),
@@ -166,6 +193,7 @@ impl FileCharacters {
             storage: Arc::new(tokio::sync::Mutex::new(Storage {
                 path,
                 _lock: lock,
+                room: room.is_some(),
                 manifest,
             })),
         })
@@ -250,6 +278,14 @@ impl Storage {
                         .any(|s| s.character.as_ref().is_some_and(|c| c.id == id)),
                     "Duplicate ID"
                 );
+                if self.room && !next.slots.iter().any(|s| s.belongs(account)) {
+                    let free = next
+                        .slots
+                        .iter_mut()
+                        .find(|s| s.public_key.is_empty())
+                        .context("Room full")?;
+                    free.public_key = STANDARD.encode(account.as_bytes());
+                }
                 let slot = next
                     .slots
                     .iter_mut()
@@ -264,6 +300,7 @@ impl Storage {
                 Response::Created { character }
             }
             Operation::Retire { id } => {
+                ensure!(!self.room, "Room characters cannot retire");
                 let character = next
                     .slots
                     .iter_mut()
@@ -323,4 +360,27 @@ pub fn execute(address: std::net::SocketAddr, operation: Operation) -> Result<Re
             .characters(operation)
             .await
     })
+}
+
+pub(super) fn lock_file(path: &Path) -> Result<File> {
+    let mut lock_name = path.as_os_str().to_os_string();
+    lock_name.push(".lock");
+    let mut options = OpenOptions::new();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(0);
+    }
+    let lock = options
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(lock_name)?;
+    #[cfg(unix)]
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)
+        .context("Character store is in use")?;
+    #[cfg(not(any(unix, windows)))]
+    anyhow::bail!("Character store requires file locking");
+    Ok(lock)
 }

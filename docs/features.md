@@ -97,7 +97,7 @@ Build editable planar landscapes and landforms, or explore the opt-in planetary 
 
 | Capability | What you can do | Technical contracts |
 | --- | --- | --- |
-| Planetary weather | Adjust wind-driven rain and snow, storm light, humidity haze, wet surfaces and puddles in Play. Optional shallow water runs in a bounded moving window. | [Weather](weather.md) · [Live controls](live-controls.md) |
+| Planetary weather | Adjust wind-driven rain and snow, storm light, humidity haze, wet surfaces and puddles in Play. Control soil storage and infiltration. Follow shallow water across five terrain resolutions. | [Weather](weather.md) · [Live controls](live-controls.md) |
 | Snow and thaw | Tune tumbling flakes separately from deposition. Inspect local ground and canopy stores, meltwater and snow depth. | [Snow on planetary surfaces](weather.md#snow-on-planetary-surfaces) |
 | Local precipitation | Inspect snow, meltwater and discharge at ordinary Earthwork sites. | [Earthwork](earthwork.md) |
 | Editable terrain and ridges | Fixed sampled and procedural sources use one sampler. Raising, lowering, leveling, noise and anisotropic Ridge generate native topography with editable recipes and a defined datum. | [Terrain](terrain.md) · [Representative world](representative-world.md) · [Terrain collision](terrain-collision.md) |
@@ -318,6 +318,7 @@ Networking is optional. Authoritative sessions, scoped client operations and rep
 | Capability | What you can do | Technical contracts |
 | --- | --- | --- |
 | Multi-actor load scenarios | Identity, queues, per-actor controls, local transactions and delivery pools were scaled beyond the initial laboratory. Continuous mode does not depend on an endless replay history. | [Scalable actor runtime](scalable-actor-runtime.md) · [Frame admission](frame-admission.md) · Joint runtime load |
+| Persistent multiplayer worlds | Save typed gameplay state, character ownership and versioned game fields in one revision. Configure a local file or supply a storage provider. | [Persistence](multiplayer-persistence.md) |
 | Account and character access | Use the built-in key and JSON adapters or supply authentication, character authorization and client credentials from a Rust game. | [Accounts](multiplayer-accounts.md) · [Persistent characters](multiplayer-characters.md) · [Architecture and roadmap](multiplayer-architecture.md) |
 | QUIC/TLS sessions and authority | Real QUIC transport with TLS, scoped ownership, deduplication, monotonic ACKs and resumption. Clients send allowed operations; connection does not grant administrative world access. | [Quic transport](quic-transport.md) · [Network session runtime](network-session-runtime.md) · Joint network load |
 | Remote client controls and presentation | Public content, poses and remote controls reach a native window/capture without replicating private decision state. Picking, aiming, program slots and camera use the same ownership contracts. | [Remote controls](remote-controls.md) · [Remote presentation](remote-presentation.md) |

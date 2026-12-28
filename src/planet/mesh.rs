@@ -123,6 +123,9 @@ pub(super) fn compile_prepared(
             .map_err(|e| invalid(e.to_string()))?,
         _ => document.center,
     };
+    let hydro = sampler.hydro.as_ref().filter(|_| faces == 1 && basis.is_some());
+    let mut units = Vec::new();
+    let mut banks = Vec::new();
     let mut positions = Vec::with_capacity(count);
     let mut triangles = Vec::with_capacity(faces * 2 * usize::from(n).pow(2));
     let mut welded = BTreeMap::new();
@@ -130,6 +133,27 @@ pub(super) fn compile_prepared(
     let mut min_height = f64::INFINITY;
     let mut max_height = f64::NEG_INFINITY;
     let mut max_error = 0f64;
+    let mut project = |d| -> Result<([f32; 3], f64)> {
+        let h = sampler.height(d);
+        min_height = min_height.min(h);
+        max_height = max_height.max(h);
+        let p = projection.project(d, h, document.radius(), basis);
+        let pf = p.map(|x| x as f32);
+        if p.iter().any(|x| !x.is_finite() || x.abs() > 10000.) {
+            return Err(invalid(
+                "Planet publication exceeds resident +/-10000m; use a smaller tile and a local surface frame",
+            ));
+        }
+        for (a, b) in p.into_iter().zip(pf) {
+            max_error = max_error.max((a - f64::from(b)).abs());
+        }
+        if max_error > 0.001 {
+            return Err(invalid(
+                "Planet local projection exceeds1mm f32 error; use a closer local surface frame",
+            ));
+        }
+        Ok((pf, h))
+    };
     let all = [
         Face::PositiveX,
         Face::NegativeX,
@@ -154,23 +178,10 @@ pub(super) fn compile_prepared(
                     i
                 } else {
                     let d = DVec3::new(key[0] as f64, key[1] as f64, key[2] as f64).normalize();
-                    let h = sampler.height(d);
-                    min_height = min_height.min(h);
-                    max_height = max_height.max(h);
-                    let p = projection.project(d, h, document.radius(), basis);
-                    let pf = p.map(|x| x as f32);
-                    if p.iter().any(|x| !x.is_finite() || x.abs() > 10000.) {
-                        return Err(invalid(
-                            "Planet publication exceeds resident +/-10000m; use a smaller tile and a local surface frame",
-                        ));
-                    }
-                    for (a, b) in p.into_iter().zip(pf) {
-                        max_error = max_error.max((a - f64::from(b)).abs());
-                    }
-                    if max_error > 0.001 {
-                        return Err(invalid(
-                            "Planet local projection exceeds1mm f32 error; use a closer local surface frame",
-                        ));
+                    let (pf, h) = project(d)?;
+                    if let Some(map) = hydro {
+                        units.push(d);
+                        banks.push(map.bank_sample(d, h));
                     }
                     let i = positions.len() as u32;
                     positions.push(pf);
@@ -190,6 +201,14 @@ pub(super) fn compile_prepared(
                 ]);
             }
         }
+    }
+    if let Some(map) = hydro {
+        hydrography::refine(map, units, banks, &mut triangles, |d| {
+            let (pf, h) = project(d)?;
+            positions.push(pf);
+            Ok(map.bank_sample(d, h))
+        })?;
+        document.orbit_tile_budget(positions.len())?;
     }
     let geometry = Arc::new(Geometry {
         positions,

@@ -810,6 +810,20 @@ pub(crate) fn plant_octahedral(
     center: Vec3,
     radius: f32,
 ) -> Result<crate::botany::representations::Impostor> {
+    plant_frames(doc, center, radius, None)
+}
+
+pub(crate) fn canopy_atlas(
+    doc: &meshes::Document, center: Vec3, radius: f32, rects: &[[f32;4]],
+) -> Result<Arc<Vec<u8>>> {
+    let layer = plant_frames(doc, center, radius, Some(rects))?;
+    Ok(Arc::new(layer.albedo.chunks_exact(4).zip(layer.surface.chunks_exact(4))
+        .flat_map(|(a,s)| [a[3],s[2]]).collect()))
+}
+
+fn plant_frames(
+    doc: &meshes::Document, center: Vec3, radius: f32, fixed: Option<&[[f32;4]]>,
+) -> Result<crate::botany::representations::Impostor> {
     if !radius.is_finite() || radius <= 0. || !center.is_finite() {
         return Err(invalid("Invalid botanical image bounds"));
     }
@@ -823,7 +837,7 @@ pub(crate) fn plant_octahedral(
                         .step_by(threads)
                         .map(|k| {
                             let forward = hemi_octahedral(k % n, k / n, n);
-                            let rect = frame_rect(doc, center, radius, forward)?;
+                            let rect = match fixed { Some(r) => r[k], None => frame_rect(doc, center, radius, forward)? };
                             impostor_frame(doc, center, rect, forward).map(|t| (k, t, rect))
                         })
                         .collect::<Result<Vec<_>>>()
@@ -841,7 +855,7 @@ pub(crate) fn plant_octahedral(
         Ok::<_, crate::model::Error>((frames, rects))
     })?;
     let (mut frames, rects) = frames;
-    crown_light(&mut frames, &rects, n, f);
+    if fixed.is_none() { crown_light(&mut frames, &rects, n, f); }
     let mut albedo = vec![];
     let mut surface = vec![];
     let mut level = frames;
@@ -934,6 +948,7 @@ pub(crate) fn plant_octahedral(
         mips: IMPOSTOR_MIPS as u8,
         albedo: Arc::new(albedo),
         surface: Arc::new(surface),
+        snow: Arc::default(),
         rects,
     })
 }

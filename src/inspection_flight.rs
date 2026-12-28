@@ -49,10 +49,14 @@ impl Engine {
     }
     pub(super) fn set_inspection_flight(&mut self, config: Option<Config>) -> Result<Value> {
         if let Some(c) = config {
-            if self.execution_mode != ExecutionMode::Continuous || self.planet_active() {
+            if self.execution_mode != ExecutionMode::Continuous || self.planet_view_active() {
                 return Err(invalid(
-                    "Inspection flight requires offline continuous local-world execution",
+                    "Inspection flight requires offline continuous execution with a player camera",
                 ));
+            }
+            // The planetary residence plan reserves one step of up to 17 metres.
+            if self.planet_active() && c.fast_speed > 1000. {
+                return Err(invalid("Planet inspection flight is limited to 1000 m/s"));
             }
             if !c.speed.is_finite()
                 || !(0.1..=5000.).contains(&c.speed)
@@ -92,7 +96,7 @@ impl Engine {
         Ok(self.inspect_inspection_flight())
     }
     pub(super) fn inspect_inspection_flight(&self) -> Value {
-        json!({"active":self.inspection_flight_active(),"config":self.inspection_flight.as_ref().map(|f|f.config),"vertical":self.inspection_flight.as_ref().map(|f|f.vertical),"session_only":true,"collision":"noclip","gameplay_flight":false})
+        json!({"active":self.inspection_flight_active(),"config":self.inspection_flight.as_ref().map(|f|f.config),"vertical":self.inspection_flight.as_ref().map(|f|f.vertical),"session_only":true,"collision":if self.planet_active() {"terrain_floor"} else {"noclip"},"gameplay_flight":false})
     }
     pub(crate) fn inspection_motion(&mut self) -> Option<Motion> {
         if !self.inspection_flight_active() {
@@ -120,9 +124,22 @@ impl Engine {
         let entity = self.simulation.actors.entity(a as u16);
         let id = &self.simulation.definitions().entities[entity].id;
         let p = glam::Vec3::from_array(self.simulation.position(id)?);
-        let target = p + velocity * speed * crate::model::FIXED_DT;
+        let mut target = p + velocity * speed * crate::model::FIXED_DT;
+        let actor = f.reference;
+        if let Some(world) = &self.simulation.planet {
+            let player = &self.simulation.definitions().entities[entity];
+            let half = player.transform.size[1] * 0.5;
+            // The anchor is transported after every step. Limit descent against
+            // the resident collision mesh, including incised river beds.
+            if world.limit_flight_descent(&mut target, half) && velocity.y <= 0. {
+                // Finish this clamped step with zero momentum. The next tick
+                // consumes the held walking input through the normal KCC.
+                self.inspection_flight = None;
+                self.view_revision += 1;
+            }
+        }
         Some(Motion {
-            actor: f.reference,
+            actor,
             target: target.to_array(),
         })
     }

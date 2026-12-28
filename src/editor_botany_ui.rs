@@ -283,6 +283,17 @@ pub(super) fn properties(
                             ui.horizontal(|ui|{ui.label(name);ui.add(egui::DragValue::new(&mut r.min).speed(0.01));ui.add(egui::DragValue::new(&mut r.max).speed(0.01));});
                         }
                         for (name,v) in [("Curvatura ",&mut rule.curvature),("Torção ",&mut rule.torsion),("Tropismo vertical ",&mut rule.tropism),("Passo angular (rad) ",&mut rule.azimuth_step),("Variação angular ",&mut rule.azimuth_jitter),("Variação das inserções ",&mut rule.insertion_jitter)] {ui.add(egui::DragValue::new(v).speed(0.01).prefix(name));}
+                        if rule.whorl.is_some() && profile.version >= 2 {
+                            for (label,value,limit) in [
+                                ("Variação do giro entre andares (rad)", &mut rule.whorl_step_jitter, std::f64::consts::TAU),
+                                ("Dispersão vertical no andar", &mut rule.whorl_spread, 1. - rule.insertion_jitter.clamp(0.,1.)),
+                            ] {
+                                let mut v=value.unwrap_or_default();
+                                if ui.add(egui::Slider::new(&mut v,0. ..=limit).text(label)).changed(){
+                                    *value=(v>0.).then_some(v);
+                                }
+                            }
+                        }
                     });
                 }
                 for (label,preview) in [("Prévia de novo indivíduo",true),("Gerar novo indivíduo",false)] {

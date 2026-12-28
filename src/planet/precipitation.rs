@@ -22,6 +22,15 @@ impl State {
 }
 
 impl World {
+    pub(crate) fn align_surface_shadow(&self, light: &mut crate::model::Light) {
+        if let Some(state) = &self.precipitation
+            && state.settings.event.surfaces.enabled
+            && let Some(patch) = &state.patch
+        {
+            patch.align_shadow(self.anchor, light);
+        }
+    }
+
     pub(crate) fn precipitation_environment(&self) -> Result<&super::environment::State> {
         self.environment
             .as_deref()
@@ -117,24 +126,61 @@ impl World {
                 self.precipitation.as_mut().unwrap().patch = Some(patch);
             }
         }
+        if let Some(state) = &mut self.precipitation
+            && state.settings.event.surfaces.enabled
+            && let Some(patch) = &mut state.patch
+        {
+            patch.step_waves(self.anchor, body_radius, &state.settings.event.surfaces);
+        }
     }
 
     pub(crate) fn prime_wetness(&mut self, tick: u64, seconds: f32) -> Result<()> {
+        self.expose_surface(tick, Exposure::Preview(seconds))
+    }
+
+    pub(crate) fn accumulate_precipitation(&mut self, tick: u64, seconds: f32) -> Result<()> {
+        self.expose_surface(tick, Exposure::Accumulate(seconds))
+    }
+
+    fn expose_surface(&mut self, tick: u64, exposure: Exposure) -> Result<()> {
         let state = self
             .precipitation
-            .as_ref()
+            .as_mut()
             .ok_or_else(|| invalid("No surface precipitation"))?;
-        if !weather::surface::Surfaces::LEAD.contains(&seconds) {
-            return Err(invalid("Exposure must be 0..86400 seconds"));
-        }
-        let mut patch = Box::new(super::wet::Patch::new(self.anchor));
+        let settings = state.settings;
+        let new_patch = || Box::new(super::wet::Patch::new(self.anchor));
+        let mut patch = match exposure {
+            Exposure::Preview(seconds) => {
+                if !weather::surface::Surfaces::LEAD.contains(&seconds) {
+                    return Err(invalid("Exposure must be 0..86400 seconds"));
+                }
+                new_patch()
+            }
+            Exposure::Accumulate(seconds) => {
+                if !weather::surface::Surfaces::LEAD.contains(&seconds) || seconds <= 0. {
+                    return Err(invalid(
+                        "Add more than 0 and at most 86400 seconds per interval",
+                    ));
+                }
+                if !settings.event.surfaces.enabled
+                    || !settings.enabled
+                    || settings.event.intensity_at(tick as f64 / 60.) <= 0.
+                {
+                    return Err(invalid(
+                        "Accumulation requires enabled surfaces and active rain or snow",
+                    ));
+                }
+                state.patch.take().unwrap_or_else(new_patch)
+            }
+            Exposure::Batch => unreachable!("simulation batches use advance_precipitation"),
+        };
         let wind = state.motion.wind;
         patch.step(
             self,
-            state.settings,
+            settings,
             tick,
             wind.x.hypot(wind.z) as f32,
-            Exposure::Preview(seconds),
+            exposure,
             None,
         );
         self.precipitation.as_mut().unwrap().patch = Some(patch);
@@ -155,6 +201,15 @@ impl World {
         }
         Some(reading)
     }
+    pub(crate) fn grass_water(&self) -> Option<std::sync::Arc<super::wet::GrassWater>> {
+        let state = self.precipitation.as_ref()?;
+        let settings = &state.settings.event.surfaces;
+        if !settings.enabled || !settings.puddles {
+            return None;
+        }
+        state.patch.as_ref()?.grass_water()
+    }
+
     pub(crate) fn grass_snow(&self) -> Option<std::sync::Arc<super::wet::SnowField>> {
         let state = self.precipitation.as_ref()?;
         let settings = &state.settings.event.surfaces;
@@ -168,18 +223,36 @@ impl World {
             .map(std::sync::Arc::new)
     }
 
+    pub(crate) fn draw_surface_water(&self, out: &mut Vec<crate::render_earthwork::Chunk>, perennial: &mut Vec<super::hydrography::Draw>) {
+        let patch = self.precipitation.as_ref()
+            .filter(|state| state.settings.event.surfaces.enabled)
+            .and_then(|state| state.patch.as_deref());
+        self.draw_hydrography(patch, perennial);
+        if let Some(state) = &self.precipitation
+            && state.settings.event.surfaces.enabled
+            && let Some(patch) = &state.patch
+        {
+            patch.draw_water(self.anchor, out);
+        }
+    }
+
     pub(crate) fn water_frame(
         &self,
         tick: u64,
         snow: [f32; 3],
     ) -> Option<std::sync::Arc<super::wet::Gpu>> {
-        let state = self.precipitation.as_ref()?;
-        let settings = &state.settings.event.surfaces;
-        if !settings.enabled {
-            return None;
-        }
-        let mut gpu = state.patch.as_ref()?.gpu(self.anchor, settings, tick);
+        let state = self.precipitation.as_ref();
+        let settings = state.map(|s| s.settings.event.surfaces).unwrap_or_default();
+        let Some((state, patch)) = state.filter(|_| settings.enabled)
+            .and_then(|s| Some((s, s.patch.as_ref()?))) else {
+            return self.sampler.hydro.as_ref().map(|_| {
+                std::sync::Arc::new(super::wet::Gpu::perennial(tick, &settings))
+            });
+        };
+        let mut gpu = patch.gpu(self.anchor, &settings, tick);
         gpu.snow_color[..3].copy_from_slice(&snow);
+        gpu.wave_light[0] = state.motion.wind.x as f32;
+        gpu.wave_light[1] = state.motion.wind.z as f32;
         if !state.settings.enabled {
             gpu.water[2] = 0.;
         }

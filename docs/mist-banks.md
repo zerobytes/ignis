@@ -53,8 +53,14 @@ Example fragment for the mist document in a scene or the SetMist command.
   ranges from zero to one. The surface cache samples static earthwork or the
   planet's terrain sampler and estimates drag from ecological tree placements
   or recognized local tree roots. Imported local tree IDs can be supplied in
-  automatic.canopy_assets. Small obstructions can fall between samples.
-  Air diversion, wake and edge acceleration affect visual gas only.
+  automatic.canopy_assets. Trunks have a solid core at ground level.
+  Local fixed box bodies also contribute their footprints to the resistance
+  atlas. Narrow obstacles can expand to a grid cell or fall between samples.
+  The coarse resistance atlas affects gas transport. With interactions
+  enabled, [shared wind tiles](wind.md#local-refinement-around-obstacles)
+  supply fine velocity and displacement. The shader fades its coarse
+  estimate of deflection where local currents resolve it. Solid masks
+  continue to prevent gas transport through blocked cells.
   This approximation does not solve pressure, conserve mass exactly or
   modify gameplay, vegetation wind, collision or water.
 - Up to six banks and 128 barriers per document. A fixed 128 × 128 atlas
@@ -64,8 +70,11 @@ Example fragment for the mist document in a scene or the SetMist command.
   when the simulation crosses a six-tick boundary. Interpolation and fine
   detail run in the normal fog integration pass. No history pass is needed
   for static zones, paused redraws or disabled mist.
-- History belongs to a renderer. A new view target, document edit, rewind
-  or gap over one second seeds the current source again. Short gaps use a
+- History belongs to a renderer. Zoom, a viewport resize or a change of
+  sampling tier can reuse both transport textures, their wind phases and
+  sunlight history. A new renderer, an incompatible bank layout, changing
+  the presence of the sunlight volume, a rewind or a gap over one second
+  seeds the current source again. Short gaps use a
   single longer transport step. Captures at the same tick may differ after a
   seek and continuous playback. Optical history stays local to the renderer.
   [Dense currents and body contacts](fluid-contacts.md) have separate CPU
@@ -109,12 +118,36 @@ A single 64³ RGBA8 texture holds periodic gradient noise, two cellular
 frequencies and the difference between the two closest feature distances.
 Each bank samples it at three related scales using the wind phase. Its 1 MiB
 allocation is shared across zones and survives viewport resizes. The
-highest frequency fades with distance. There is a one-time CPU bake when
+erosion pattern is shared between the camera and light and stays fixed
+for the same parcel of gas at the same time. There is a one-time CPU bake when
 enabling clouds in a renderer.
 
-Sunlight reads the scene's directional shadow depth at the integration
-points, in the same projection as the visible geometry. This also works
-for ordinary fog and plumes. Shadows fade near the edge of the light map.
+When cloud structure is active, the GPU builds seven levels of a 64³
+periodic texture of optical density and edge shape. The density curve is
+evaluated before averaging. Each integration sample uses its projected size
+in metres to filter the moving pattern. Fine detail remains procedural up
+close. The extra texture uses about 1.14 MiB across the whole view. The
+levels are generated when the cache is created or the cloud controls
+change. Moving the camera or walking does not rebuild them.
+
+For shallow fog, a depth interval can intersect the bank well away from
+its midpoint. The renderer reads concentration at the same crossing as
+the cloud detail. When a view sample approaches the width of a transport
+cell, four bilinear taps spread out smoothly over the surrounding area.
+This limits aliasing without changing the transport grid or adding a
+per-frame pass. The view grid still limits very small visible features,
+including a distant body's wake.
+
+Sunlight uses the same directional shadow projection as visible geometry.
+Each integration interval projects to a segment in the shadow map. A segment
+up to one texel long uses a single filtered comparison. Longer segments use
+two comparisons, then four beyond two texels. The samples spread continuously
+as the segment grows, reaching the midpoints of four equal parts at four
+texels. Each comparison uses the depth at its own position along the ray.
+This reduces repeated silhouettes from fine branches without jitter between
+frames or extra density evaluations. Very fine details can still alias when
+the projected interval is much wider than four texels. This also works for
+ordinary fog and plumes. Shadows fade near the edge of the light map.
 If the scene has no shadow, direct light is unobstructed by geometry.
 The strength of forward scattering controls the glow looking toward the sun.
 
@@ -122,7 +155,8 @@ With transported banks and positive self-shadow strength, one extra
 compute pass integrates optical depth through the combined media along
 sunlight columns. It runs with transport at 10 Hz. Two 96 × 56 × 48 RGBA8
 volumes retain transmission at two attenuation rates. They use 1.97 MiB
-in total. Between updates the camera samples both in world space and
+in total. The volume is centred on the combined bank bounds. Widely
+separated banks can extend outside it. Between updates the camera samples both in world space and
 interpolates. The more transmissive channel supplies approximate
 indirect fill. This is a bounded local approximation. Shadow detail depends
 on the scene shadow map, the light volume fades toward its boundary and

@@ -71,6 +71,35 @@ pub(crate) fn valid_columns(parts: &[Vec<f32>], depth: &[f32]) -> bool {
                 .all(|(i, d)| parts.iter().map(|p| p[i]).sum::<f32>() <= *d * 1.00001))
 }
 
+// Preserve the f32 addition order: flow adds the carrier after summing
+// component offsets, while mechanics and sampling start with the carrier.
+#[inline]
+fn column_properties<const FLOW: bool>(
+    parts: &[Vec<f32>],
+    c: usize,
+    depth: f32,
+    w: &Water,
+) -> (f32, f32) {
+    let mut density = w.medium.density;
+    let mut viscosity = if FLOW { 0. } else { 1. };
+    for (v, l) in parts.iter().zip(&w.liquids) {
+        let f = v[c] / depth;
+        if !FLOW {
+            density += f * (l.density - w.medium.density);
+        }
+        viscosity += f * (l.viscosity - 1.);
+    }
+    if FLOW {
+        viscosity += 1.;
+    }
+    (density.max(1.), viscosity.max(0.05))
+}
+
+#[inline]
+pub(super) fn flow_viscosity(parts: &[Vec<f32>], c: usize, depth: f32, w: &Water) -> f32 {
+    column_properties::<true>(parts, c, depth, w).1
+}
+
 impl Field {
     pub(crate) fn mixture_bytes(&self) -> usize {
         (self.parts.iter().map(Vec::capacity).sum::<usize>()
@@ -129,14 +158,7 @@ impl Field {
         Ok(())
     }
     pub(crate) fn properties(&self, c: usize, w: &Water) -> (f32, f32) {
-        let mut density = w.medium.density;
-        let mut viscosity = 1.;
-        for (v, l) in self.parts.iter().zip(&w.liquids) {
-            let f = v[c] / self.depth[c].max(1e-8);
-            density += f * (l.density - w.medium.density);
-            viscosity += f * (l.viscosity - 1.);
-        }
-        (density.max(1.), viscosity.max(0.05))
+        column_properties::<false>(&self.parts, c, self.depth[c].max(1e-8), w)
     }
     pub(crate) fn sample(&self, c: usize, w: &Water) -> serde_json::Value {
         let (density, viscosity) = self.properties(c, w);

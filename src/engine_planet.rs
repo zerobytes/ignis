@@ -3,6 +3,32 @@ impl Engine {
     pub fn planet_active(&self) -> bool {
         self.simulation.planet.is_some()
     }
+    pub(crate) fn player_location_label(&self) -> String {
+        let ([x, y, z], kind) = if let Some(world) = &self.simulation.planet {
+            if let Some(xyz) = world.chart_xyz_m() {
+                let water = world.perennial_water().unwrap_or_default();
+                let kind = if water.depth_m <= 0.001 {
+                    "Solo"
+                } else if water.discharge_m3_s > 0. {
+                    "Rio"
+                } else {
+                    "Lago"
+                };
+                (xyz, kind)
+            } else {
+                let p = glam::DVec3::from(world.actor_pose.direction)
+                    * (world.config.document.radius() + world.actor_pose.altitude_meters);
+                (p.to_array(), "Planeta")
+            }
+        } else if let Some(position) = self.player_view_config()
+            .and_then(|v| self.simulation.position(&v.actor))
+        {
+            (position.map(f64::from), "Jogador")
+        } else {
+            return String::new();
+        };
+        format!(" | {kind} · X {x:.1} Y {y:.1} Z {z:.1} m")
+    }
     pub(crate) fn set_plant_contact(
         &mut self,
         settings: crate::planet::contact::Settings,
@@ -54,13 +80,31 @@ impl Engine {
         self.view_revision += 1;
         Ok(())
     }
+    /// Add an interval at the current precipitation rate, retaining the surface and game clock.
+    pub fn accumulate_surface_precipitation(&mut self, seconds: f32) -> Result<()> {
+        self.simulation.planet.as_mut()
+            .ok_or_else(|| invalid("Surface precipitation requires an active planet"))?
+            .accumulate_precipitation(self.simulation.tick, seconds)?;
+        self.view_revision += 1;
+        Ok(())
+    }
     /// Sample a precipitation receiver at local metres relative to the current surface anchor.
     pub fn surface_wetness(&self, point: [f32; 3]) -> Option<crate::planet::SurfaceWetness> {
         self.simulation.planet.as_ref()?.surface_wetness(point)
     }
+    /// Regional watershed in the source chart. The report is prepared once.
+    pub fn planet_hydrography(&self) -> Option<&Value> {
+        self.simulation.planet.as_ref()?.sampler.hydrography()
+    }
     pub fn inspect_planet_runtime(&self) -> Value {
         if let Some(world) = &self.simulation.planet {
             let mut report = world.inspect();
+            let mut obstacles = Vec::new();
+            self.simulation.current_obstacles(&mut obstacles);
+            report["local_current_obstacles"] = json!(obstacles.len());
+            report["nearest_current_obstacle"] = json!(obstacles.iter()
+                .min_by(|a,b| a.center.length_squared().total_cmp(&b.center.length_squared()))
+                .map(|b|json!({"center":b.center.to_array(),"radius_m":b.radius,"velocity_m_s":b.velocity.to_array(),"current_m_s":b.current.to_array(),"head_scale_m":b.head*b.blockage,"blockage":b.blockage})));
             let actor = &world.config.actor;
             let emitter = self.simulation.contact_emitter(actor);
             report["plant_contact"] = world

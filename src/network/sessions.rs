@@ -632,6 +632,14 @@ impl Authority {
             });
         }
     }
+    pub(super) fn reserved(&self, id: u64) -> bool {
+        self.sessions.contains_key(&id)
+    }
+    pub(super) fn revoke(&mut self, id: u64) {
+        if let Some(s) = self.sessions.remove(&id) {
+            self.owners.remove(&s.reference.instance);
+        }
+    }
     pub(super) fn expire(&mut self, now_ms: u64) {
         let expired: Vec<_> = self
             .sessions

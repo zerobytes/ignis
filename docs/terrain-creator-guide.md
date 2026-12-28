@@ -1,5 +1,7 @@
 # Terrain creator guide
 
+See [Regional hydrography](hydrography.md) for spring catchments, stream beds, spill elevations and water queries.
+
 [Português: início rápido e controles](terrain-creator-guide.pt-BR.md).
 
 Use `terrain_workshop` through MCP `engine_command`. `operation.kind="describe"`

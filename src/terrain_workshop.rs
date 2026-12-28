@@ -9,6 +9,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 mod erosion;
+pub mod hydrography;
 mod materials;
 mod reference_walls;
 mod surface_distance;
@@ -17,6 +18,10 @@ pub use erosion::Settings as Erosion;
 pub(crate) fn drainage_potential(heights: &[f64], width: usize, step: f64) -> (Vec<f64>, Vec<f64>) {
     let drain = erosion::drainage(heights, width, step);
     (drain.area, drain.filled)
+}
+pub(crate) fn watershed(h: &mut [f64], w: usize, step: f64, settings: hydrography::Settings, origin: [f64; 2], gravity: f64) -> Result<hydrography::Network> {
+    let mut drain = erosion::drainage(h, w, step);
+    hydrography::generate(h, w, step, settings, origin, gravity, &mut drain)
 }
 pub use materials::{Climate, Layer, MaterialSet, Window};
 pub use volume::{RockSurface, TileWindow};
@@ -32,6 +37,8 @@ pub struct Recipe {
     pub warp: Option<DomainWarp>,
     #[serde(default)]
     pub erosion: Option<Erosion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hydrography: Option<hydrography::Settings>,
     pub climate: Climate,
     pub materials: MaterialSet,
     #[serde(default)]
@@ -105,6 +112,7 @@ pub(crate) struct Raster {
     heights: Vec<f64>,
     gradients: Vec<[f64; 2]>,
     drain: erosion::Drainage,
+    network: Option<hydrography::Network>,
 }
 impl Raster {
     fn width(&self) -> usize {
@@ -229,6 +237,7 @@ impl Recipe {
         if let Some(e) = &self.erosion {
             e.validate()?;
         }
+        if let Some(s) = self.hydrography { s.validate(self.patch.spacing_meters)?; }
         self.climate.validate()?;
         self.materials.validate()?;
         if let Some(r) = &self.rocks {
@@ -268,7 +277,10 @@ impl Recipe {
         } else {
             serde_json::json!({"erosion":false})
         };
-        let drain = erosion::drainage(&heights, width, step);
+        let mut drain = erosion::drainage(&heights, width, step);
+        let network = self.hydrography.map(|s| {
+            hydrography::generate(&mut heights, width, step, s, [0.; 2], 9.81, &mut drain)
+        }).transpose()?;
         let gradients = (0..heights.len())
             .map(|i| {
                 let x = i % width;
@@ -304,13 +316,14 @@ impl Recipe {
             .sum::<f64>()
             * step
             * step;
-        let report = serde_json::json!({"samples":heights.len(),"height_range_meters":[lo,hi],"maximum_catchment_area_m2":max_area,"depression_storage_m3":pond_volume,"processing":processing,"warp":self.warp,"regional_hydrology":true,"streaming":false,"warnings":self.warnings()});
+        let report = serde_json::json!({"samples":heights.len(),"height_range_meters":[lo,hi],"maximum_catchment_area_m2":max_area,"depression_storage_m3":pond_volume,"processing":processing,"warp":self.warp,"hydrography":network.as_ref().map(|v|&v.report),"regional_hydrology":true,"streaming":false,"warnings":self.warnings()});
         Ok((
             Raster {
                 patch: self.patch.clone(),
                 heights,
                 gradients,
                 drain,
+                network,
             },
             report,
         ))
@@ -413,7 +426,7 @@ pub fn sample_surface(recipe: &Recipe, points: Vec<[f64; 2]>) -> Result<serde_js
             .zip(weights)
             .map(|(l, weight)| serde_json::json!({"name":l.name,"weight":weight}))
             .collect::<Vec<_>>();
-        samples.push(serde_json::json!({"position":p.to_array(),"normal":normal.to_array(),"slope_degrees":slope,"moisture":moisture,"temperature_celsius":temperature,"layer_weights":layers,"catchment_area_m2":g.drain.area[i],"outlet_index":g.drain.basin[i],"downstream_distance_meters":g.drain.distance[i],"depression_water_level_meters":g.drain.filled[i]}));
+        samples.push(serde_json::json!({"position":p.to_array(),"normal":normal.to_array(),"slope_degrees":slope,"moisture":moisture,"temperature_celsius":temperature,"layer_weights":layers,"catchment_area_m2":g.drain.area[i],"water":g.network.as_ref().map(|n|n.water[i]),"outlet_index":g.drain.basin[i],"downstream_distance_meters":g.drain.distance[i],"depression_water_level_meters":g.drain.filled[i]}));
     }
     Ok(
         serde_json::json!({"samples":samples,"fluid_simulation":false,"surface_stage":"processed_height_field_before_volumetric_detail","normal_kind":"interpolated_source_gradient","navigation_proof":false}),
@@ -448,7 +461,7 @@ pub fn warped_volume(
     Ok((edits, report))
 }
 pub fn describe() -> serde_json::Value {
-    serde_json::json!({"version":1,"guide":"docs/terrain-creator-guide.md","stages":["source","domain_warp","thermal_transport","fluvial_transport","drainage_and_climate","optional_volumetric_fractures","geographic_material_bake","plane_or_sphere_publication"],"units":"metres, degrees, square metres; explicit dimensionless rates","source_of_truth":"recipe, not the generated scene","control_help":{"rocks.reference_walls":"template and placements are authoritative (legacy rocks shape controls unused); same prepared field as publish_fractured_rock; derive_reference_walls emits editable drafts; fine geometry required","materials.mode":"baked blends geographic samples; layer_groups chooses dominant layer per face and retains procedural shading without per-triangle atlas","rocks.edge_wear":"optional metric convex-edge chamfers and seeded chips; see docs/terrain-creator-guide.pt-BR.md; keep width/chip size at least two sampling intervals","ridge.width_meters":"full longitudinal length along the azimuth axis","ridge.depth_meters":"full transverse span across the ridge","sample_surface":"processed raster and interpolated source gradients, before volumetric detail; query_ground_traversal inspects final actor traversal"},"operations":["derive_reference_walls","describe","inspect","process","publish","save_recipe","load_recipe","inspect_accesses","sample_warped_volume","publish_warped_volume","sample_surface"],"budgets":{"recipe_bytes":MAX_RECIPE_BYTES,"erosion_work":64000000,"volume_samples_per_tile":2200000,"volume_samples_per_publication":16000000,"texture_samples_per_publication":4000000},"warning":"No planet runtime or global watershed streaming is inferred from a local publication."})
+    serde_json::json!({"version":1,"guide":"docs/terrain-creator-guide.md","stages":["source","domain_warp","thermal_transport","fluvial_transport","hydrography","drainage_and_climate","optional_volumetric_fractures","geographic_material_bake","plane_or_sphere_publication"],"units":"metres, degrees, square metres; explicit dimensionless rates","source_of_truth":"recipe, not the generated scene","control_help":{"rocks.reference_walls":"template and placements are authoritative (legacy rocks shape controls unused); same prepared field as publish_fractured_rock; derive_reference_walls emits editable drafts; fine geometry required","materials.mode":"baked blends geographic samples; layer_groups chooses dominant layer per face and retains procedural shading without per-triangle atlas","rocks.edge_wear":"optional metric convex-edge chamfers and seeded chips; see docs/terrain-creator-guide.pt-BR.md; keep width/chip size at least two sampling intervals","ridge.width_meters":"full longitudinal length along the azimuth axis","ridge.depth_meters":"full transverse span across the ridge","sample_surface":"processed raster and interpolated source gradients, before volumetric detail; query_ground_traversal inspects final actor traversal"},"operations":["derive_reference_walls","describe","inspect","process","publish","save_recipe","load_recipe","inspect_accesses","sample_warped_volume","publish_warped_volume","sample_surface"],"budgets":{"recipe_bytes":MAX_RECIPE_BYTES,"erosion_work":64000000,"volume_samples_per_tile":2200000,"volume_samples_per_publication":16000000,"texture_samples_per_publication":4000000},"warning":"No planet runtime or global watershed streaming is inferred from a local publication."})
 }
 pub fn publication(
     p: Publication,

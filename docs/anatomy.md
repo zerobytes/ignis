@@ -66,6 +66,14 @@ vertical reach between thigh and shin. Girth scales selected bone radii.
 Templates are editable starting points. There is no sex switch or inferred
 ancestry, and any parameter can be changed independently of template name.
 
+Humanoid `shoulder_slope` (0…1, default 0) sets the resting slope of the
+shoulder girdle independently of joint separation (`shoulder_ratio`).
+At 1, both sockets and scapulae sit 1.4% of the reference height lower.
+The elbow and wrist follow the socket, preserving segment lengths.
+The medial clavicle stays at the sternum while the lateral end approaches
+the acromion. Zero keeps the original construction. The muscle atlas
+uses the same landmarks for the [neck and shoulder](anatomy-muscles.md#body-types).
+
 For humanoids, `hand_scale` (0.90…1.45, default 1) scales palm, joints,
 digits and their supporting anatomy about the wrist. `arm_clearance`
 (0…0.045, default 0) moves the elbow and wrist laterally by a fraction
@@ -74,6 +82,38 @@ For wrist motion, opposition and individual finger controls, see
 [hand motion](anatomy-muscles.md#hand-motion).
 Quadrupeds use the defaults. For complete body recipes see
 [body types](anatomy-muscles.md#body-types).
+
+## Humanoid bind proportions
+
+Use the recipes under `anatomy.templates.physiques` for these examples.
+The table gives distances in millimetres from `anatomy.compile` with
+`detailed: true`, before muscle pose or tissue generation. Spans use both
+sides. Segment lengths use the left side and all three coordinates.
+
+| Physique | Shoulder span | Hip span | Upper arm | Forearm | Thigh | Lower leg |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| male_standard | 378.8 | 185.8 | 327.8 | 278.1 | 422.9 | 425.8 |
+| female_standard | 290.5 | 192.6 | 307.5 | 260.8 | 405.4 | 395.5 |
+| bodybuilder | 450.2 | 205.0 | 354.5 | 287.5 | 431.8 | 434.8 |
+| bodybuilder with arm_clearance set to zero | 450.2 | 205.0 | 339.0 | 287.5 | 431.8 | 434.8 |
+
+The arm chain uses `humerus`, `forearm`, and `wrist`. The leg chain uses
+`femur`, `shin`, and `ankle`. Append `_left` or `_right` to each name.
+The spans measure joint centers. Surface widths also depend on the bony
+landmarks outside the joints and the overlying tissues.
+
+Version 1 couples several dimensions when editing a physique:
+
+- Upper-arm length depends on stature and lateral clearance. Forearm length
+  is a fixed fraction of stature. To isolate muscular development, keep the
+  recipe and pose fixed and vary the muscle settings.
+- Rib lateral reach scales with the product of shoulder ratio and rib width.
+  Keeping this product fixed preserves the lateral rib stations at a given
+  stature and flare, subject to recipe limits.
+- Raising the hip changes lumbar spacing below the fixed thoracic base at
+  65.8% of stature. It also increases hip-to-ankle reach. The ankle stays
+  at 4.5% of stature. Knee offset in depth makes the thigh fraction of 3D
+  segment length differ from the vertical fraction.
 
 ## Humanoid shape
 
@@ -197,3 +237,46 @@ Read the new revision from `anatomy.templates`. Compile the
 fresh publish id. The floor rises 5 cm per metre of forward travel.
 Inspect the `walk.root_m` samples, which give root displacement in metres
 every 15 ticks relative to the bind pose, then step through the clip.
+
+## Humanoid recipe v2
+
+Start with `physiques.orc_v2` or `physiques.ape_humanoid` from
+`anatomy.templates`. Edit a copy, pass its `recipe` to `anatomy.compile`
+or the whole entry to `anatomy.muscles`. Both are editable proportions
+on the same upright rig. No species lookup occurs during generation.
+Keep v1 for existing characters and quadrupeds.
+
+Use `version: 2`, `plan: "humanoid"`, omit `arm_clearance` or set it to zero,
+and supply all six fields in `proportions`. For example, at 2 m this gives
+a 48 cm upper arm and a 40 cm forearm on each side.
+
+```json
+{
+  "upper_arm_ratio": 0.24, "forearm_ratio": 0.20,
+  "upper_arm_out_deg": 12, "forearm_out_deg": 8,
+  "upper_arm_forward_deg": -5, "forearm_forward_deg": 14
+}
+```
+
+Each length is 0.07–0.42 times reference stature. Each direction is
+absolute in bind space. Out (0–70°) measures from down toward the side,
+then forward (−55–55°) tilts toward −Z. Changing the angles preserves
+segment lengths. Hand size is independent of forearm length.
+
+| Recipe field | V2 range | Meaning |
+| --- | --- | --- |
+| hip_ratio | 0.29–0.60 | Hip height / stature |
+| thigh_share | 0.30–0.70 | Hip-to-knee share of vertical hip-to-ankle span |
+| shoulder_ratio | 0.12–0.44 | Shoulder separation / stature |
+| pelvis_ratio | 0.06–0.24 | Hip separation / stature |
+| rib_width | 0.55–1.95 | Thorax span factor relative to 0.214 of stature |
+| bone_girth | 0.55–2 | Bone thickness multiplier |
+| skull_scale | 0.65–1.4 | Head scale |
+| hand_scale | 0.65–2 | Hand scale |
+
+To retain the v1 rib cage width when migrating, set the new rib_width to
+old shoulder_ratio × old rib_width / 0.214. Inspect muscle attachments and
+clearance after editing. The ranges guard individual inputs, and combined
+extremes can still intersect. Thoracic height, hand orientation, soft
+tissue landmarks and the walk cycle retain upright human assumptions.
+Knuckle walking and species-specific skeletal topology are outside v2.

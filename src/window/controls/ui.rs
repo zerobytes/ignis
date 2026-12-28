@@ -2,9 +2,11 @@
 //! only interface preferences, never a second editable copy of the scene.
 mod climate;
 mod lighting;
+mod mist;
+mod online;
 mod scene;
-mod wind;
 mod wet;
+mod wind;
 use crate::{engine::Command, service::Service};
 use egui::{Button, Color32, Context, FontId, Frame, RichText, Stroke, Ui, vec2};
 
@@ -49,16 +51,20 @@ pub(super) fn configure(ctx: &Context) {
 enum Tab {
     #[default]
     Climate,
+    Mist,
     Wind,
     Scene,
+    Online,
 }
 
 #[derive(Default)]
 pub(super) struct Panel {
     tab: Tab,
+    online: online::Online,
     error: Option<String>,
     fade: f64,
     heading: f64,
+    mist_zone: usize,
 }
 
 fn card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
@@ -165,7 +171,9 @@ impl Panel {
                             .color(MUTED),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button(if live { "Pausar" } else { "Retomar" }).clicked() {
+                        if !service.room_active()
+                            && ui.button(if live { "Pausar" } else { "Retomar" }).clicked()
+                        {
                             commands.push(if live { Command::Pause } else { Command::Play });
                         }
                     });
@@ -173,11 +181,15 @@ impl Panel {
                 ui.label(RichText::new(&game.scene.name).size(21.).strong());
                 ui.add_space(3.);
                 ui.horizontal(|ui| {
-                    let width = (ui.available_width() - 16.) / 3.;
+                    ui.spacing_mut().item_spacing.x = 5.;
+                    ui.spacing_mut().button_padding.x = 4.;
+                    let width = (ui.available_width() - 20.) / 5.;
                     for (tab, title) in [
                         (Tab::Climate, "Clima"),
+                        (Tab::Mist, "Neblina"),
                         (Tab::Wind, "Vento"),
                         (Tab::Scene, "Cena"),
+                        (Tab::Online, "Online"),
                     ] {
                         let selected = self.tab == tab;
                         let button =
@@ -210,7 +222,12 @@ impl Panel {
                     .inner_margin(egui::Margin::symmetric(14, 0)),
             )
             .show(ctx, |ui| {
-                if service.network_active() {
+                if self.tab == Tab::Online {
+                    egui::ScrollArea::vertical()
+                        .show(ui, |ui| self.online.show(ui, service, &mut commands));
+                    return;
+                }
+                if service.network_active() || service.room_active() {
                     ui.label("Controles disponíveis em uma sessão local.");
                     commands.clear();
                     return;
@@ -220,7 +237,9 @@ impl Panel {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         match self.tab {
+                            Tab::Online => unreachable!(),
                             Tab::Climate => climate::show(self, ui, game, &mut commands),
+                            Tab::Mist => mist::show(self, ui, game, &mut commands),
                             Tab::Wind => self.wind(ui, game, &mut commands),
                             Tab::Scene => scene::show(ui, game, &mut commands),
                         }

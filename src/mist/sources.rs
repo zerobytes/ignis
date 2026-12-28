@@ -16,6 +16,9 @@ pub(crate) struct Frame {
     pub(crate) tangent: Option<(glam::DVec3, glam::DQuat)>,
     pub(super) revision: u64,
     pub(super) banks: Arc<Vec<[f32; 4]>>,
+    // Height offsets of the static atlas, reduced only when it is baked.
+    pub(super) floors: [[f32; 2]; MAX_BANKS],
+    pub(super) wet_bounds: Option<(Vec3, Vec3)>,
     pub(super) environment: std::sync::Weak<crate::planet::environment::State>,
     trees: HashMap<(i32, i32), Vec<Vec3>>,
     pub(super) map: Arc<Vec<[f32; 4]>>,
@@ -34,6 +37,8 @@ impl Frame {
         self.revision = source.revision;
         self.environment.clone_from(&source.environment);
         self.banks.clone_from(&source.banks);
+        self.floors = source.floors;
+        self.wet_bounds = source.wet_bounds;
         self.tangent = source.tangent;
         self.wet = source.wet;
         self.map_id = source.map_id;
@@ -50,7 +55,9 @@ impl Frame {
         grids: &[Grid],
         meshes: &meshes::Document,
         botany: &[crate::botany::Recipe],
+        entities: &[crate::model::Entity],
         eye: [f32; 3],
+        forward: Vec3,
         planet: Option<&crate::planet::runtime::World>,
     ) {
         self.tangent = None;
@@ -66,17 +73,38 @@ impl Frame {
             .and_then(|w| w.environment.as_ref())
             .map(Arc::downgrade)
             .unwrap_or_default();
-        if self.revision != revision
-            || !self.environment.ptr_eq(&environment)
-            || self.doc.as_ref().is_none_or(|p| !Arc::ptr_eq(p, doc))
+        let world_changed = self.revision != revision || !self.environment.ptr_eq(&environment);
+        let previous = self.doc.as_ref();
+        let edited = previous.is_none_or(|p| !Arc::ptr_eq(p, doc));
+        if world_changed || (edited && previous.is_none_or(|p| !p.same_bank_layout(doc))) {
+            self.banks = Arc::new(transport::surfaces(
+                doc, grids, planet, meshes, botany, entities,
+            ));
+            for (bounds, cells) in self
+                .floors
+                .iter_mut()
+                .zip(self.banks.chunks_exact(transport::N * transport::N))
+            {
+                *bounds = cells.iter().fold([f32::MAX, f32::MIN], |[lo, hi], cell| {
+                    [lo.min(cell[0]), hi.max(cell[0])]
+                });
+            }
+        }
+        if world_changed
+            || (edited
+                && previous.is_none_or(|p| {
+                    let old = &p.automatic;
+                    old.enabled != a.enabled
+                        || (old.forest > 0.) != (a.forest > 0.)
+                        || old.canopy_assets != a.canopy_assets
+                        || old.canopy_radius_m != a.canopy_radius_m
+                        || p.distance_m != doc.distance_m
+                }))
         {
-            self.environment = environment;
-            self.banks = Arc::new(transport::surfaces(doc, grids, planet, meshes, botany));
-            self.doc = Some(doc.clone());
-            self.revision = revision;
             self.trees.clear();
             self.stamp = None;
             self.wet = 0;
+            self.wet_bounds = None;
             self.map = Arc::default();
             if a.enabled && a.forest > 0. {
                 let mut assets: HashSet<_> = a.canopy_assets.iter().cloned().collect();
@@ -113,13 +141,42 @@ impl Frame {
                 }
             }
         }
+        if world_changed || edited {
+            self.environment = environment;
+            self.revision = revision;
+            self.doc = Some(doc.clone());
+            self.stamp = None;
+        }
         self.tick = tick;
         if !a.enabled || (grids.is_empty() && self.trees.is_empty()) {
             return;
         }
         let step = doc.distance_m * 2. / (SIDE - 10) as f32;
-        let x = (eye[0] / step).floor() as i32;
-        let z = (eye[2] / step).floor() as i32;
+        // Page the world-aligned moisture cache around the visible ground.
+        // Moving a boom back above a hillside must not page out its target.
+        let mut focus = Vec3::from(eye);
+        if forward.y < -0.05 {
+            let landscape =
+                planet.and_then(|w| Some((w.environment.as_ref()?.mist_anchor()?, &w.sampler)));
+            for _ in 0..2 {
+                let ground = if let Some((anchor, sampler)) = &landscape {
+                    let (unit, _) =
+                        anchor.unproject(glam::DVec3::new(focus.x as f64, 0., focus.z as f64));
+                    anchor.project(unit, sampler.height(unit)).y as f32
+                } else {
+                    grids
+                        .iter()
+                        .find_map(|g| g.column_at(focus.x, focus.z).map(|k| g.column_top(k)))
+                        .unwrap_or(0.)
+                };
+                let bias = ((-forward.y - 0.05) / 0.15).clamp(0., 1.);
+                let distance =
+                    ((eye[1] - ground) / -forward.y).clamp(0., 4. * doc.distance_m) * bias;
+                focus = Vec3::from(eye) + forward * distance;
+            }
+        }
+        let x = (focus.x / step).floor() as i32;
+        let z = (focus.z / step).floor() as i32;
         let x = x.div_euclid(4) * 4;
         let z = z.div_euclid(4) * 4;
         let key = (x, z, tick / 12);
@@ -190,7 +247,25 @@ impl Frame {
                 }
             }
         }
-        self.wet = map.iter().filter(|p| p[1] + p[2] > 0.).count();
+        self.wet = 0;
+        let mut lo = Vec3::splat(f32::MAX);
+        let mut hi = Vec3::splat(f32::MIN);
+        for (i, cell) in map.iter().enumerate() {
+            if cell[1] + cell[2] <= 0. {
+                continue;
+            }
+            self.wet += 1;
+            let p = base + step * Vec2::new((i % SIDE) as f32, (i / SIDE) as f32);
+            let point = Vec3::new(p.x, cell[0], p.y);
+            lo = lo.min(point);
+            hi = hi.max(point);
+        }
+        self.wet_bounds = (self.wet > 0).then(|| {
+            (
+                lo - Vec3::new(step, a.height_m * 0.18, step),
+                hi + Vec3::new(step, a.height_m, step),
+            )
+        });
     }
 }
 
@@ -225,20 +300,33 @@ pub(crate) fn activity(z: &Zone, a: &Climate) -> f32 {
 }
 
 impl Medium {
+    pub(super) fn bounds(&self, floors: &[[f32; 2]; MAX_BANKS]) -> Option<(Vec3, Vec3)> {
+        // Exclusions and tints don't produce any gas on their own.
+        if self.center[3] > Mode::Replace as u32 as f32 || self.color[3] <= 0. {
+            return None;
+        }
+        let mut lo = Vec3::from_slice(&self.low);
+        let mut hi = Vec3::from_slice(&self.high);
+        if self.bank[0] > 0. {
+            let [min, max] = floors[self.bank[0] as usize - 1];
+            let height = self.radius[1] * 2.;
+            if self.path[0][3] < 0. {
+                lo.y = min - 0.06;
+                hi.y = max + 2.9 * height;
+            } else {
+                lo.y += min - 0.16 * height;
+                hi.y += max + 0.25 * height;
+            }
+        }
+        Some((lo, hi))
+    }
     pub(super) fn scale(&self) -> f32 {
         self.optics[2]
     }
     pub(super) fn speed(&self) -> Vec2 {
         Vec2::new(self.flow[13][0], self.flow[13][2])
     }
-    pub(crate) fn prepare(
-        z: &Zone,
-        a: &Climate,
-        time: f64,
-        wind: Option<&Source>,
-        eye: Vec3,
-        far: f32,
-    ) -> Option<Self> {
+    pub(crate) fn prepare(z: &Zone, a: &Climate, time: f64, wind: Option<&Source>) -> Option<Self> {
         let weight = z.weight(time);
         if !z.enabled
             || (z.bank.is_none() && !z.release && weight == 0.)
@@ -288,8 +376,8 @@ impl Medium {
                     if let Some(w) = wind {
                         let field = w.field.at_time(birth + f64::from(t));
                         let mid =
-                            p + 0.5 * dt * (v + z.wind * field.sample(p.as_dvec3()).as_vec3());
-                        v += z.wind * field.sample(mid.as_dvec3()).as_vec3();
+                            p + 0.5 * dt * (v + z.wind * field.background(p.as_dvec3()).as_vec3());
+                        v += z.wind * field.background(mid.as_dvec3()).as_vec3();
                     }
                     p += dt * v;
                 }
@@ -315,8 +403,6 @@ impl Medium {
             let margin = Vec3::new(b.margin_m, 0., b.margin_m);
             low -= margin;
             high += margin;
-        } else if eye.distance_squared(eye.clamp(low, high)) > far * far {
-            return None;
         }
         let mut flow = [[0.; 4]; 27];
         let snapshot = wind.map(|w| w.field.at_time(time));
@@ -328,8 +414,8 @@ impl Medium {
                     * 0.6;
             let v = snapshot
                 .as_ref()
-                .map_or(Vec3::ZERO, |w| w.sample(p.as_dvec3()).as_vec3());
-            *f = (drift + z.wind * v).extend(0.).to_array();
+                .map_or(Vec3::ZERO, |w| w.background(p.as_dvec3()).as_vec3());
+            *f = (drift + z.wind * v).extend(z.wind).to_array();
         }
         if let Some(d) = &z.dense {
             path[0] = [d.initial_m, 0., 0., -1.];

@@ -243,6 +243,43 @@ impl Forest {
 }
 
 impl Tree {
+    // Shoots sharing the same primary branch can support a continuous
+    // deposit. Never join overlapping tiers just because their XZ agrees.
+    pub(crate) fn bough(&self, code: u32) -> Option<usize> {
+        let joint = (code & 0xfffff).checked_sub(1)? as usize;
+        let span = self.spans.binary_search_by_key(&joint, |s| s.joint).ok()?;
+        let mut axis = self.spans[span].axis;
+        while let Some(parent) = self.axes[axis].parent {
+            if self.axes[parent].parent.is_none() {
+                return Some(axis);
+            }
+            axis = parent;
+        }
+        None
+    }
+
+    // Keep neighbouring columns on the same axis as it bends. Binding
+    // each one to its nearest twig would tear the sheet in gusts.
+    pub(crate) fn bind_bough(&self, axis: usize, point: Vec3) -> u32 {
+        let mut best = f32::INFINITY;
+        let mut code = 0;
+        for s in &self.spans[self.axes[axis].spans.clone()] {
+            let ab = s.b - s.a;
+            let t = ((point - s.a).dot(ab) / ab.length_squared().max(1e-16)).clamp(0., 1.);
+            let d = point.distance_squared(s.a + ab * t);
+            if d < best {
+                best = d;
+                code = (s.joint as u32 + 1) | (((t * 4095.).round() as u32) << 20);
+            }
+        }
+        code
+    }
+
+    pub(crate) fn valid_snow_joint(&self, code: u32) -> bool {
+        let joint = (code & 0xfffff) as usize;
+        joint > 0 && joint < self.joints
+    }
+
     // Bind a generated vertex or a whole shoot to a segment once, in template
     // space. The packed address is independent of runtime contacts and LOD.
     pub(crate) fn bind(&self, p: Vec3) -> u32 {

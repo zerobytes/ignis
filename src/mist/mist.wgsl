@@ -6,6 +6,7 @@ struct Params {
     bank:vec4f, breeze:vec4f, transport:vec4f, slots:array<vec4f,2>,
     clouds:vec4f, options:vec4f, solar:vec4f, shadow_projection:mat4x4f,
     across:vec4f, vertical:vec4f, toward:vec4f, origin:vec4f, previous:vec4f, wake:vec4f,
+    slices:vec4f,
 }
 struct Medium {
     center:vec4f, radius:vec4f, color:vec4f, optics:vec4f, motion:vec4f,
@@ -19,7 +20,8 @@ struct Medium {
 @group(0) @binding(5) var linear_sampler:sampler;
 @group(0) @binding(6) var surface_depth:texture_depth_2d;
 
-@group(0) @binding(18) var body_wake:texture_2d<f32>;
+@group(0) @binding(18) var<storage,read> air_tiles:array<vec4f>;
+fn air_row(i:u32)->vec4f {return air_tiles[i];}
 @group(0) @binding(11) var cloud_lut:texture_3d<f32>;
 @group(0) @binding(12) var periodic:sampler;
 @group(0) @binding(13) var solar_depth:texture_depth_2d;
@@ -27,6 +29,7 @@ struct Medium {
 @group(0) @binding(15) var transmission:texture_3d<f32>;
 @group(0) @binding(16) var last_transmission:texture_3d<f32>;
 @group(0) @binding(17) var light_field:texture_storage_3d<rgba8unorm,write>;
+@group(0) @binding(19) var cloud_coverage:texture_3d<f32>;
 
 fn hash(v:vec3i)->f32 {
     let q=bitcast<vec3u>(v);
@@ -203,7 +206,11 @@ fn advance(@builtin(global_invocation_id) id:vec3u) {
     for(var l=0u;l<3u;l++){
         let h=(f32(l)+0.5)/3.;
         let p=vec3f(pos.x,center.y+ground_here.x+(2.*h-1.)*r.y,pos.y);
-        let air=velocity(i,p);
+        var correction=vec3f(0.);
+        if all(p.xz>=u.wake.xy) && all(p.xz<u.wake.zw) {
+            correction=air_column(p,0u).xyz*zones[i].flow[13].w;
+        }
+        let air=velocity(i,p)+correction;
         let speed=length(air.xz);
         let dir=air.xz/max(speed,0.001);
         let crosswind=vec2f(-dir.y,dir.x);
@@ -215,9 +222,12 @@ fn advance(@builtin(global_invocation_id) id:vec3u) {
         let blocker=surface(cell+ahead,id.z)[l+1u];
         let grad=vec2f(dx[l+1u],dz[l+1u]);
         let side=dot(grad,crosswind);
-        let deflect=-side*(0.55+blocker)+wake*curl.y*d.x;
+        // Where the fine field already resolves deflection, retain the
+        // solid mask but fade out the coarse obstacle estimate.
+        let coarse=1.-smoothstep(0.,0.2,length(correction));
+        let deflect=coarse*(-side*(0.55+blocker)+wake*curl.y*d.x);
         let eddies=vec2f(-curl.y,curl.x)*d.x*(0.14+speed*0.46);
-        let v=(air.xz*(0.60+0.55*h+0.22*abs(side)-0.42*wake)+crosswind*speed*deflect+eddies
+        let v=(air.xz*(0.60+0.55*h+coarse*(0.22*abs(side)-0.42*wake))+crosswind*speed*deflect+eddies
             -slope*b.w*2.)*(1.-resistance);
         let upstream=uv-v*dt/span;
         let old=textureSampleLevel(past,linear_sampler,upstream,i32(id.z),0.);
@@ -256,19 +266,17 @@ fn advance(@builtin(global_invocation_id) id:vec3u) {
     }
     textureStore(next_bank,cell,i32(id.z),vec4f(density,ground_here.x));
 }
-// Three correlated scales. Integer harmonics keep the 256-cell wind
-// phase wrap seamless. Fade sub-voxel detail instead of sharpening distant fog.
-fn cloud_shape(q:vec2f,y:f32,range:f32)->vec2f {
+// Three correlated scales, with the same erosion in camera and sun rays.
+// Integer harmonics keep the 256-cell wind phase wrap seamless.
+fn cloud_response(coord:vec3f)->vec2f {
     let c=u.clouds;
-    let coord=vec3f(q.x,y,q.y)/8.;
     let large=textureSampleLevel(cloud_lut,periodic,coord,0.);
     let warp=(large.rga-0.5)*0.083;
     let small=textureSampleLevel(cloud_lut,periodic,coord*2.+warp,0.);
-    let clarity=1.-smoothstep(2.,9.,range);
     let grain=textureSampleLevel(cloud_lut,periodic,coord*4.+warp*1.7,0.);
     let lobes=mix(large.g,small.g,c.x);
     let billow=0.49*lobes+0.33*large.r+0.18*small.r;
-    let erosion=c.z*mix(small.a,grain.g,clarity*0.68);
+    let erosion=c.z*mix(small.a,grain.g,0.68);
     let edge=billow+0.32*(erosion-c.z*0.53);
     let threshold=0.27+0.35*c.y;
     let width=mix(0.31,0.115,u.options.x);
@@ -277,6 +285,32 @@ fn cloud_shape(q:vec2f,y:f32,range:f32)->vec2f {
     let veil=0.045+0.26*(1.-c.y);
     let weight=veil+(1.8+0.7*c.y)*cores+0.47*threads*(1.-cores);
     return vec2f(mix(1.,weight,u.options.x),edge);
+}
+// The first level uses the original periodic pattern. Each subsequent level
+// samples the centre of eight children, averaging *after* the density curve.
+// Bindings 11 and 17 here refer to the source and destination mip views.
+@compute @workgroup_size(4,4,4)
+fn filter_cloud(@builtin(global_invocation_id) id:vec3u) {
+    let n=textureDimensions(light_field);
+    if any(id>=n) {return;}
+    let coord=(vec3f(id)+0.5)/vec3f(n);
+    var value:vec4f;
+    if textureDimensions(cloud_lut,0).x==n.x {
+        let shape=cloud_response(coord);
+        value=vec4f(shape.x*0.25,shape.y,0.,1.);
+    }else{
+        value=textureSampleLevel(cloud_lut,periodic,coord,0.);
+    }
+    textureStore(light_field,id,value);
+}
+fn cloud_shape(q:vec2f,y:f32,footprint:f32)->vec2f {
+    let coord=vec3f(q.x,y,q.y)/8.;
+    let texels=footprint*(f32(textureDimensions(cloud_coverage,0).x)/8.);
+    if texels<=0.5 {return cloud_response(coord);}
+    let lod=log2(max(1.,texels*1.35));
+    let filtered=textureSampleLevel(cloud_coverage,periodic,coord,lod).rg*vec2f(4.,1.);
+    if texels>=1.25 {return filtered;}
+    return mix(cloud_response(coord),filtered,smoothstep(0.5,1.25,texels));
 }
 // Integral of the centred cubic B-spline. Convolving the column with
 // this kernel distributes even a sub-slice layer over adjacent samples.
@@ -288,13 +322,17 @@ fn column_cdf(x:f32)->f32 {
     let tail=select(q*q*q*q/24.,0.5-a*(2./3.-a*a*(1./3.-a*0.125)),a<1.);
     return select(tail,1.-tail,x>=0.);
 }
+fn bank_at(uv:vec2f,slot:i32,blend:f32)->vec4f {
+    let current=textureSampleLevel(present_bank,linear_sampler,uv,slot,0.);
+    if blend>=1. {return current;}
+    return mix(textureSampleLevel(past,linear_sampler,uv,slot,0.),current,blend);
+}
 // Return extinction weight and relative scattering.
-fn transported(i:u32,p:vec3f,blend:f32,segment:vec3f)->vec2f{
+fn transported(i:u32,p:vec3f,blend:f32,segment:vec3f,width:f32)->vec2f{
     let slot=i32(zones[i].bank.x)-1;
-    let uv=(p.xz-zones[i].low.xz)/(zones[i].high.xz-zones[i].low.xz);
-    let a=textureSampleLevel(past,linear_sampler,uv,slot,0.);
-    let b=textureSampleLevel(present_bank,linear_sampler,uv,slot,0.);
-    let levels=mix(a,b,blend);
+    let extent=zones[i].high.xz-zones[i].low.xz;
+    let uv=(p.xz-zones[i].low.xz)/extent;
+    let levels=bank_at(uv,slot,blend);
     if zones[i].path[0].w<0. {
         // The footprint is the change in height over the actual ray step.
         // Account for terrain slope, including on grazing rays. Both history
@@ -329,11 +367,10 @@ fn transported(i:u32,p:vec3f,blend:f32,segment:vec3f)->vec2f{
             let ridge=0.68*crest.r+0.32*crest.g;
             let amount=opt.y*u.options.x;
             relief=(smoothstep(0.23,0.74,ridge)-0.45)*1.65*amount;
-            let range=length(p-u.eye.xyz)/opt.z;
             // The upper wisps lean downwind. Bound the tilt during gusts.
             let wind=zones[i].flow[13].xz;
             let tilt=wind*(0.70*max(v,0.)/(2.+length(wind)));
-            cloud=cloud_shape(rel-tilt+(crest.ga-0.5)*zones[i].detail.x,v*1.6,range);
+            cloud=cloud_shape(rel-tilt+(crest.ga-0.5)*zones[i].detail.x,v*1.6,width/opt.z);
             if u.options.z>0. {
                 // Estimate exposure on the light-facing slope using the same
                 // moving crest. Modulate scattering only, never extinction.
@@ -356,16 +393,41 @@ fn transported(i:u32,p:vec3f,blend:f32,segment:vec3f)->vec2f{
         let coverage=column_cdf(above*inv)-column_cdf((above-depth*top*0.90)*inv);
         return vec2f(fade*mix(profile,coverage,thin)*mix(1.,cloud.x,opt.y),shade);
     }
-    let height=(p.y-levels.w-zones[i].center.y)/(2.*zones[i].radius.y)+0.5;
-    if height< -0.16 || height>1.25 {return vec2f(0.);}
+    // Clip long steps to a shallow fog column. A midpoint alone can miss
+    // the entire column between two samples, especially on the low tier.
+    let thickness=2.*zones[i].radius.y;
+    let mid=(p.y-levels.w-zones[i].center.y)/thickness+0.5;
+    let step=segment.y/thickness;
+    let span=abs(step);
+    if mid< -0.16-0.5*span || mid>1.25+0.5*span {return vec2f(0.);}
+    let thin=smoothstep(0.20,0.80,span);
+    let lo=max(-0.08,mid-0.5*span);
+    let hi=min(0.88,mid+0.5*span);
+    let height=mix(mid,0.5*(lo+hi),thin);
+    let offset=(height-mid)*sign(step)/max(span,0.00001);
     let optics=zones[i].optics;
     let d=zones[i].detail;
-    let q=(p.xz-zones[i].center.xz)/optics.z-d.zw;
+    let crossing=segment.xz*offset;
+    let q=(p.xz+crossing-zones[i].center.xz)/optics.z-d.zw;
+    // A thin bank may lie several metres from the slice midpoint. Match
+    // its transported density to the detail at the crossing. Only spread
+    // the taps when the projected spacing approaches an atlas cell.
+    let at=uv+crossing/extent;
+    let spacing=width/extent*vec2f(textureDimensions(present_bank,0));
+    var mass=levels.xyz;
+    if max(spacing.x,spacing.y)>0.5 {
+        let radius=min(width/extent*0.52,vec2f(1.)/vec2f(textureDimensions(present_bank,0)))
+            *smoothstep(vec2f(0.5),vec2f(1.1),spacing);
+        let other=vec2f(radius.x,-radius.y);
+        mass=0.25*(bank_at(at+radius,slot,blend).xyz+bank_at(at-radius,slot,blend).xyz
+                  +bank_at(at+other,slot,blend).xyz+bank_at(at-other,slot,blend).xyz);
+    }else if thin>0. {
+        mass=bank_at(at,slot,blend).xyz;
+    }
     var h=height;
     var modulation=1.;
     if u.options.x>=0. {
-        let detail=cloud_shape(q,(p.y-levels.w-zones[i].center.y)/optics.z,
-            length(p-u.eye.xyz)/optics.z);
+        let detail=cloud_shape(q,(height-0.5)*thickness/optics.z,width/optics.z);
         h-=clamp((detail.y-0.47)*0.70,-0.16,0.16)*optics.y;
         modulation=mix(1.,detail.x,optics.y);
     }else{
@@ -376,15 +438,23 @@ fn transported(i:u32,p:vec3f,blend:f32,segment:vec3f)->vec2f{
     let edge=min(uv,vec2f(1.)-uv);
     let fade=smoothstep(0.,0.045,min(edge.x,edge.y));
     let profile=smoothstep(-0.16,0.,height)*(1.-smoothstep(0.68,1.08,h));
-    return vec2f(concentration(levels.xyz,h)*fade*profile*modulation,1.);
+    let coverage=max(0.,hi-lo)/max(span,0.00001);
+    return vec2f(concentration(mass,h)*fade*mix(profile,coverage,thin)*modulation,1.);
 }
-fn medium_at(p:vec3f,blend:f32,segment:vec3f)->vec4f{
+fn medium_at(point:vec3f,blend:f32,segment:vec3f,width:f32)->vec4f{
+    var p=point;
+    var wake_scale=1.;
+    if all(p.xz>=u.wake.xy) && all(p.xz<u.wake.zw) {
+        let w=air_column(p,1u);
+        p-=vec3f(w.x,0.,w.y);
+        wake_scale=max(0.025,1.+w.z);
+    }
     var total=vec4f(0.);
     if u.grid.w>0. {total=environmental(p);}
     for(var i=0u;i<u32(u.forward.w);i++){
         if zones[i].bank.x>0. {
             if any(p.xz<zones[i].low.xz) || any(p.xz>zones[i].high.xz) {continue;}
-            let bank=transported(i,p,blend,segment);
+            let bank=transported(i,p,blend,segment,width);
             if u32(zones[i].center.w)==1u {total*=1.-min(1.,bank.x);}
             total+=vec4f(zones[i].color.xyz*zones[i].optics.w*bank.y,1.)*(zones[i].color.w*bank.x);
             continue;
@@ -396,7 +466,11 @@ fn medium_at(p:vec3f,blend:f32,segment:vec3f)->vec4f{
         let optical=zones[i].optics;
         let color=zones[i].color;
         let scatter=color.xyz*optical.w;
-        let air=velocity(i,p);
+        var correction=vec3f(0.);
+        if all(p.xz>=u.wake.xy) && all(p.xz<u.wake.zw) {
+            correction=air_column(p,0u).xyz*zones[i].flow[13].w;
+        }
+        let air=velocity(i,p)+correction;
         let vapor=zones[i].motion.w;
         if vapor>=0. {w*=vapor*condensed(vapor,p.y,length(air));}
         let mask=min(w,1.);
@@ -415,16 +489,7 @@ fn medium_at(p:vec3f,blend:f32,segment:vec3f)->vec4f{
             }
         }
     }
-    if u.wake.w>0. && total.w>0. {
-        let uv=(p.xz-u.wake.xy)/u.wake.w;
-        if all(uv>vec2f(0.)) && all(uv<vec2f(1.)) {
-            let w=textureSampleLevel(body_wake,linear_sampler,uv,0.).xy*255.-128.;
-            let edge=min(uv,vec2f(1.)-uv);
-            let weight=smoothstep(0.,0.09,min(edge.x,edge.y))*(1.-smoothstep(0.53,1.12,abs(p.y-u.wake.z-w.y/16.)));
-            total*=max(0.025,1.+w.x*weight/127.);
-        }
-    }
-    return total;
+    return total*wake_scale;
 }
 // One march per sunlight column, shared across the entire view. Store
 // direct and wider-lobe transmission halfway through the current cell.
@@ -438,7 +503,7 @@ fn illuminate(@builtin(global_invocation_id) id:vec3u) {
     var tau=0.;
     for(var k=0u;k<dims.z;k++){
         let p=plane+u.toward.xyz*(0.5*u.toward.w-(f32(k)+0.5)*ds);
-        let mass=medium_at(p,1.,-u.toward.xyz*ds).w*ds*u.solar.y;
+        let mass=medium_at(p,1.,-u.toward.xyz*ds,u.across.w/f32(dims.x)).w*ds*u.solar.y;
         let mid=tau+mass*0.5;
         textureStore(light_field,vec3u(id.xy,k),vec4f(exp(-mid),exp(-mid*0.30),0.,1.));
         tau+=mass;
@@ -452,25 +517,38 @@ fn light_weight(uvw:vec3f)->f32 {
     let edge=abs(uvw-0.5);
     return 1.-smoothstep(0.39,0.5,max(max(edge.x,edge.y),edge.z));
 }
-fn sunlight(p:vec3f,phase:f32)->vec3f {
-    var vis=1.;
-    if u.options.y>=0. && u.solar.x>0. {
-        let clip=u.shadow_projection*vec4f(p-u.eye.xyz,1.);
-        let ndc=clip.xyz/clip.w;
-        let uv=ndc.xy*vec2f(0.5,-0.5)+0.5;
-        if all(uv>vec2f(0.)) && all(uv<vec2f(1.)) && ndc.z>=0. && ndc.z<=1. {
-            let lit=textureSampleCompareLevel(solar_depth,solar_compare,uv,ndc.z-u.options.y);
-            let border=1.-smoothstep(0.92,1.,max(abs(ndc.x),abs(ndc.y)));
-            vis=mix(1.,lit,border*u.solar.x);
+fn shadow_tap(q:vec3f)->f32 {
+    return textureSampleCompareLevel(solar_depth,solar_compare,q.xy,q.z-u.options.y);
+}
+// A single midpoint stamps the same silhouette into successive depth slices.
+// Average only occluder visibility along the projected ray, including its depth
+// slope. Split coincident taps continuously so panning cannot switch patterns.
+fn segment_visibility(center:vec3f,delta:vec3f,span:f32)->f32 {
+    let edge=max(abs(center.x-0.5),abs(center.y-0.5));
+    if edge>=0.5 || center.z<0. || center.z>1. {return 1.;}
+    var lit=1.;
+    if span<=1. {
+        lit=shadow_tap(center);
+    }else{
+        let pair=delta*(0.25*smoothstep(1.,2.,span));
+        if span<=2. {
+            lit=0.5*(shadow_tap(center-pair)+shadow_tap(center+pair));
+        }else{
+            let split=delta*(0.125*smoothstep(2.,4.,span));
+            lit=0.25*(shadow_tap(center-pair-split)+shadow_tap(center-pair+split)
+                     +shadow_tap(center+pair-split)+shadow_tap(center+pair+split));
         }
     }
+    return mix(1.,lit,(1.-smoothstep(0.46,0.5,edge))*u.solar.x);
+}
+fn sunlight(p:vec3f,phase:f32,vis:f32)->vec3f {
     var tr=vec2f(1.);
     if u.options.w>0. {
         let cur=light_uv(p-u.origin.xyz);
         let prev=light_uv(p-u.previous.xyz);
         let a=mix(vec2f(1.),textureSampleLevel(last_transmission,linear_sampler,prev,0.).rg,light_weight(prev));
         let b=mix(vec2f(1.),textureSampleLevel(transmission,linear_sampler,cur,0.).rg,light_weight(cur));
-        tr=mix(a,b,u.transport.x);
+        tr=mix(a,b,u.transport.w);
     }
     let bounce=u.solar.z*tr.y*(1.-tr.x*vis)*0.58;
     return vec3f(u.sun.w)*(0.48+0.52*tr.y)+u.light.xyz*(phase*tr.x*vis+bounce);
@@ -486,19 +564,34 @@ fn integrate(@builtin(global_invocation_id) id:vec3u) {
     let phase=0.58+0.85*pow(max(0.,cos_theta),8.);
     let lighting=vec3f(u.sun.w)+phase*u.light.xyz;
     let directional=phase+u.solar.w*(0.22+1.75*pow(max(cos_theta,0.),4.));
+    // Directional shadows are orthographic. Project the camera ray just once.
+    let shadows=u.options.z>0. && u.options.y>=0. && u.solar.x>0.;
+    let to_uv=vec3f(0.5,-0.5,1.);
+    let origin=u.shadow_projection[3].xyz*to_uv+vec3f(0.5,0.5,0.);
+    let slope=(u.shadow_projection*vec4f(ray,0.)).xyz*to_uv;
+    let texels=length(slope.xy*vec2f(textureDimensions(solar_depth)));
     var sum=vec4f(0.);
-    var start=0.;
+    let scale=1./(1.+dot(u.slices.xy,xy));
+    var start=u.slices.z*u.slices.z*scale;
     textureStore(volume,vec3u(id.xy,0),sum);
     for(var k=1u;k<n.z;k++){
         let t=f32(k)/f32(n.z-1u);
-        let end=u.eye.w*t*t;
+        let root=u.slices.z+u.slices.w*t;
+        let end=root*root*scale;
         if sum.w<0.9995{
-            let p=u.eye.xyz+ray*((start+end)*0.5);
-            let m=medium_at(p,u.transport.x,ray*(end-start));
+            let mid=(start+end)*0.5;
+            let p=u.eye.xyz+ray*mid;
+            let m=medium_at(p,u.transport.x,ray*(end-start),mid*u.eye.w);
             if m.w>0.000001{
                 let alpha=1.-exp(-m.w*dl*(end-start));
                 var irradiance=lighting;
-                if u.options.z>0. {irradiance=sunlight(p,directional);}
+                if u.options.z>0. {
+                    var vis=1.;
+                    if shadows {
+                        vis=segment_visibility(origin+slope*mid,slope*(end-start),texels*(end-start));
+                    }
+                    irradiance=sunlight(p,directional,vis);
+                }
                 sum+=vec4f(irradiance*m.xyz/m.w,1.)*((1.-sum.w)*alpha);
             }
         }
@@ -513,7 +606,9 @@ fn integrate(@builtin(global_invocation_id) id:vec3u) {
 @fragment fn fs(@builtin(position) p:vec4f)->@location(0) vec4f{
     let depth=textureLoad(surface_depth,vec2i(p.xy),0);
     let z=u.depth.y/(u.depth.x-depth);
-    let f=sqrt(clamp(z/u.eye.w,0.,1.));
+    let uv=p.xy/vec2f(u.right.w,u.up.w);
+    let projected=z*(1.+dot(u.slices.xy,uv*2.-1.));
+    let f=clamp((sqrt(max(0.,projected))-u.slices.z)/u.slices.w,0.,1.);
     let w=(0.5+f*(u.depth.w-1.))/u.depth.w;
-    return textureSampleLevel(integrated,linear_sampler,vec3f(p.xy/vec2f(u.right.w,u.up.w),w),0.);
+    return textureSampleLevel(integrated,linear_sampler,vec3f(uv,w),0.);
 }

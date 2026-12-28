@@ -191,6 +191,10 @@ impl Connector {
     }
 }
 pub struct State {
+    pub lobby: Option<super::lobby::View>,
+    pub(crate) lobby_commands: VecDeque<super::lobby::Action>,
+    pub ping_ms: u64,
+    pub lost_packets: u64,
     pub handshake_attempts: u8,
     pub connected: bool,
     pub error: Option<String>,
@@ -242,6 +246,10 @@ const BASELINES: usize = 12;
 impl State {
     fn connected(w: &Welcome) -> Self {
         Self {
+            lobby: None,
+            lobby_commands: VecDeque::new(),
+            ping_ms: 0,
+            lost_packets: 0,
             handshake_attempts: 1,
             connected: true,
             error: None,
@@ -382,22 +390,26 @@ impl State {
     /// composed field gives two metres along the first one.
     fn inspect_emitters(&self) -> serde_json::Value {
         let emitters = self.replica.emitters();
-        let probe = emitters.first().zip(self.wind.as_ref()).zip(self.replica.tick()).map(
-            |((first, field), tick)| {
+        let probe = emitters
+            .first()
+            .zip(self.wind.as_ref())
+            .zip(self.replica.tick())
+            .map(|((first, field), tick)| {
                 let field = field.with_emitters(emitters.as_ref().clone());
                 let at = glam::DVec3::from_array(first.origin)
                     + glam::DVec3::from_array(first.direction) * 2.;
                 serde_json::json!({"position": at.to_array(), "velocity_mps": field
                     .sample(at, tick as f64 / 60.)
                     .to_array()})
-            },
-        );
+            });
         serde_json::json!({"ids": emitters.iter().map(|l| &l.emitter.id).collect::<Vec<_>>(), "probe": probe})
     }
     fn inspect_world_wind(&self) -> Option<serde_json::Value> {
         let field = self.wind.as_ref()?;
         let time = self.replica.tick()? as f64 / 60.;
-        Some(serde_json::json!({"clock_seconds":time, "mean_mps":field.mean_at(time).to_array(), "history":field.history()}))
+        Some(
+            serde_json::json!({"clock_seconds":time, "mean_mps":field.mean_at(time).to_array(), "history":field.history()}),
+        )
     }
     pub fn inspect(&self, actors: bool) -> serde_json::Value {
         serde_json::json!({"handshake_attempts":self.handshake_attempts,"state":if self.connected{"connected"}else{"disconnected"},"error":self.error,"world":self.world,"session":self.session,"connection":self.connection,"actor":self.actor,"last_operation":self.last_operation,"owner":self.owner,"replica_tick":self.replica.tick(),"actor_count":self.replica.actor_count(),"entity_count":self.replica.actors().len(),"projectile_count":self.replica.projectiles().len(),"wind_bodies":self.replica.wind().len(),"world_wind":self.inspect_world_wind(),"wind_emitters":self.inspect_emitters(),"grains":self.replica.grains().0.len(),"omitted_grains":self.replica.grains().1,"wind_first":self.replica.wind().values().next().map(|w|{let drawn=self.interpolation.pose(w.instance,self.interpolation.render_tick(std::time::Instant::now()),(w.position(),w.rotation()));serde_json::json!({"instance":w.instance,"position":w.position(),"rotation":w.rotation(),"drawn_position":drawn.0,"drawn_rotation":drawn.1})}),"omitted_projectiles":self.replica.omitted_projectiles(),"content":self.content.as_ref().map(|c|serde_json::json!({"version":c.version,"world":c.world,"camera":c.camera,"assets":c.meshes.assets.len(),"instances":c.meshes.instances.len(),"wind":!c.wind.is_calm()})),"actors":actors.then(||self.replica.actors()),"results":self.results,"dropped_results":self.dropped_results,"full_frames":self.full_frames,"delta_frames":self.delta_frames,"need_baseline":self.need_baseline,"older_baselines":self.older_baselines,"cues":self.inspect_cues(),"cue_particles":self.cue_particles.as_ref().map(|d|d.instances.len()),"earthwork":self.ground.as_ref().map(|g|g.summary())})
@@ -491,7 +503,8 @@ fn apply(
                     && !Arc::ptr_eq(wind.history(), &state.replica.wind_history)
                 {
                     state.wind = Some(Arc::new(wind.with_history(
-                        state.replica.wind_history.clone(), state.replica.tick().unwrap(),
+                        state.replica.wind_history.clone(),
+                        state.replica.tick().unwrap(),
                     )?));
                 }
                 if state.baselines.len() == BASELINES {
@@ -530,6 +543,15 @@ async fn run(
         loop {
             let message = wire::read_message(&mut recv, wire::CONTROL_BYTES).await?;
             match message {
+                Message::Lobby { view } => {
+                    ensure!(
+                        view.capacity <= super::lobby::MAX_MEMBERS
+                            && view.members.len() <= view.capacity
+                            && view.name.len() <= 128,
+                        "Invalid lobby"
+                    );
+                    state.lock().unwrap().lobby = Some(view);
+                }
                 Message::Update { results, owner } => {
                     ensure!(results.len() <= RESULTS, "Result budget exceeded");
                     let mut state = state.lock().unwrap();
@@ -577,11 +599,16 @@ async fn run(
     };
     let writer = async {
         let mut ping = tokio::time::interval(Duration::from_secs(2));
+        let mut lobby = tokio::time::interval(Duration::from_millis(100));
         loop {
             tokio::select! {
             operation=operations.recv()=>{let Some(operation)=operation else{return Ok(())};wire::write_json(&mut send,&Control::Operation{operation}).await?;}
             change=input.changed()=>{change?;let movement=*input.borrow_and_update();if let Some(movement)=movement{connection.send_datagram(wire::movement(&movement)?)?;}}
-            _=ping.tick()=>{wire::write_json(&mut send,&Control::Ping).await?;let(world,tick)={let mut s=state.lock().unwrap();s.prediction.rtt=connection.rtt().as_secs_f32().min(1.);(s.world,s.replica.tick())};connection.send_datagram(wire::ack(world,tick))?;}
+            _=lobby.tick()=>{
+                let actions=std::mem::take(&mut state.lock().unwrap().lobby_commands);
+                for action in actions{wire::write_json(&mut send,&Control::Lobby{action}).await?;}
+            }
+            _=ping.tick()=>{wire::write_json(&mut send,&Control::Ping).await?;let(world,tick)={let mut s=state.lock().unwrap();s.ping_ms=connection.rtt().as_millis() as u64;s.lost_packets=connection.stats().path.lost_packets;s.prediction.rtt=connection.rtt().as_secs_f32().min(1.);(s.world,s.replica.tick())};connection.send_datagram(wire::ack(world,tick))?;}
             }
         }
     };
@@ -604,7 +631,8 @@ async fn run(
                 }
                 let wind = crate::wind::CompiledField::new(&content.wind)?;
                 state.wind = Some(Arc::new(wind.with_history(
-                    state.replica.wind_history.clone(), state.replica.tick().unwrap_or(0),
+                    state.replica.wind_history.clone(),
+                    state.replica.tick().unwrap_or(0),
                 )?));
                 state.surfaces =
                     crate::surfaces::prepare_meshes(&content.meshes, &content.collision_meshes)?;

@@ -1,12 +1,68 @@
 use super::*;
 use crate::wind::{CompiledField, Field, Operation as Op, Target};
+use crate::mist::{Document as Mist, Preset as MistPreset};
+use std::sync::Arc;
 impl Engine {
+    /// The local optical document. Contacts and gravity currents continue to
+    /// use the authored scene, including during a live preview.
+    pub fn live_mist(&self) -> &Arc<Mist> {
+        self.live_mist.as_ref().unwrap_or(&self.scene.mist)
+    }
+
+    /// Source coordinates are fixed to the wind frame, even on a calm day.
+    pub fn mist_origin(&self) -> Option<[f32; 3]> {
+        if self.planet_view_active() {
+            return None;
+        }
+        if let Some(world) = &self.simulation.planet {
+            let frame = world.environment.as_ref()?.wind_frame(world.anchor)?;
+            let local = self.simulation.position(&world.config.actor)?;
+            return Some((frame.origin + frame.rotation * glam::Vec3::from(local).as_dvec3())
+                .as_vec3().to_array());
+        }
+        Some(self.player_view_config()
+            .and_then(|v| self.simulation.position(&v.actor))
+            .unwrap_or(self.scene.camera.target))
+    }
+
+    pub fn control_live_mist(&mut self, document: Option<Arc<Mist>>) -> Result<()> {
+        if let Some(doc) = &document {
+            doc.validate()?;
+            if !doc.same_currents(&self.scene.mist) {
+                return Err(invalid("Live mist cannot change physical gas layers"));
+            }
+        }
+        self.live_mist = document;
+        self.advance_air(false);
+        self.view_revision += 1;
+        Ok(())
+    }
+
+    pub fn add_live_mist(&mut self, preset: MistPreset, origin: Option<[f32; 3]>) -> Result<()> {
+        let p = origin.or_else(|| self.mist_origin())
+            .ok_or_else(|| invalid("Choose a local surface with a wind frame"))?;
+        let mut doc = self.live_mist().with_preset(preset, p)?;
+        if self.live_mist.is_none() || self.live_mist().zones.is_empty() {
+            doc.interactions = true;
+        }
+        doc.enabled = true;
+        self.control_live_mist(Some(Arc::new(doc)))
+    }
+
+    pub(super) fn inspect_live_mist(&self) -> Value {
+        json!({"document": self.live_mist(), "override_active": self.live_mist.is_some(),
+            "origin": self.mist_origin(), "session_only": true,
+            "wake_active": self.live_mist().active() && self.live_mist().interactions &&
+                !self.air.atlas.rows.is_empty(),
+            "enabled_for_view": self.live_mist().active() && self.mist_origin().is_some()})
+    }
+
     pub(crate) fn update_mist(&self, frame: &mut crate::render::RenderFrame) {
         // Planetary regions stay in the environment wind tangent frame as
         // the player moves. Orbital cameras have a different depth domain.
         let tangent = if let Some(world) = &self.simulation.planet {
             let placed = world.environment.as_ref().and_then(|e| e.wind_frame(world.anchor));
-            let Some(air) = placed.filter(|_| self.scene.mist.active() && !self.planet_view_active()) else {
+            let Some(air) = placed.filter(|_| self.live_mist().active() && !self.planet_view_active()) else {
                 frame.meshes.mist = Default::default();
                 return;
             };
@@ -15,17 +71,21 @@ impl Engine {
             None
         };
         let mut eye = glam::Vec3::from(frame.camera.position);
+        let mut forward = (glam::Vec3::from(frame.camera.target) - eye).normalize_or_zero();
         if let Some((origin, rotation)) = tangent {
             eye = (origin + rotation * eye.as_dvec3()).as_vec3();
+            forward = rotation.as_quat() * forward;
         }
         frame.meshes.mist.update(
-            &self.scene.mist,
+            self.live_mist(),
             self.simulation.tick,
             self.revision,
             &self.simulation.earthwork.grids,
             &self.scene.meshes,
             &self.scene.botany,
+            &self.scene.entities,
             eye.to_array(),
+            forward,
             self.simulation.planet.as_deref(),
         );
         frame.meshes.mist.tangent = tangent;
@@ -53,13 +113,17 @@ impl Engine {
         let spacing = (distance / 12.).clamp(0.5, 40.);
         let snapshot = source.field.at_time(source.time);
         let inverse = source.rotation.inverse();
-        let center = (target / spacing).floor() * spacing;
+        let local = !self.air.atlas.rows.is_empty();
+        let spacing = if local { 0.25 } else { spacing };
+        let center = if local {
+            inverse * (self.air.focus.as_dvec3()-source.origin)
+        } else { (target / spacing).floor() * spacing };
         let mut samples = Vec::with_capacity((SIDE * SIDE) as usize);
         for z in -SIDE / 2..=SIDE / 2 {
             for x in -SIDE / 2..=SIDE / 2 {
                 let p = glam::DVec3::new(
                     center.x + f64::from(x) * spacing,
-                    target.y + 1.,
+                    if local {center.y} else {target.y + 1.},
                     center.z + f64::from(z) * spacing,
                 );
                 let v = inverse * snapshot.sample(source.origin + source.rotation * p);
@@ -93,7 +157,7 @@ impl Engine {
     /// clock, placed in the render frame. A planet places the field through
     /// its environment's wind frame; without one, its grass stays still.
     pub(crate) fn wind_source(&self) -> Option<crate::wind::grid::Source> {
-        let field = &self.simulation.wind.field;
+        let (field, _) = self.world_wind();
         if field.is_calm() {
             return None;
         }
@@ -125,10 +189,11 @@ impl Engine {
 
     /// Capture the immutable evaluator and its simulation clock in seconds.
     pub fn world_wind(&self) -> (std::sync::Arc<CompiledField>, f64) {
-        (
-            self.simulation.wind.field.clone(),
-            self.simulation.tick as f64 / 60.,
-        )
+        let mut field = self.simulation.wind.field.clone();
+        if !self.air.atlas.rows.is_empty() {
+            Arc::make_mut(&mut field).local = Some(self.air.atlas.clone());
+        }
+        (field, self.simulation.tick as f64 / 60.)
     }
 
     /// Authoritative gameplay input. Does not edit the scene or restart time.
@@ -165,6 +230,7 @@ impl Engine {
         let (field, now) = self.world_wind();
         let history = field.history();
         let last = history.0.last();
+        report["refinement"] = json!({"settings": self.wind_refinement(), "override":self.air.config.is_some(), "stats":self.air.report()});
         report["clock_seconds"] = json!(now);
         report["playing"] = json!(self.playing);
         report["runtime"] = json!({
@@ -178,7 +244,8 @@ impl Engine {
             "history":history, "max_changes":crate::wind::MAX_CHANGES,
         });
         report["mist"] = json!({"document":self.scene.mist,
-            "enabled_for_view":self.scene.mist.active() && !self.planet_view_active() && self.simulation.planet.as_ref().is_none_or(|w| w.environment.as_ref().is_some_and(|e| e.wind_frame(w.anchor).is_some())),
+            "live_override":self.live_mist,
+            "enabled_for_view":self.live_mist().active() && self.mist_origin().is_some(),
             "space":if self.planet_active() {"planet environment wind frame metres"} else {"local world metres"}, "max_zones":crate::mist::MAX_ZONES,
             "max_plumes":crate::mist::MAX_PLUMES, "max_banks":crate::mist::MAX_BANKS,
             "weather":crate::mist::conditions(self.scene.earthwork.weather.as_ref(), self.simulation.tick)
@@ -196,6 +263,10 @@ impl Engine {
     }
     pub(crate) fn wind_command(&mut self, operation: &Op) -> Result<Value> {
         match operation {
+            Op::SetRefinement { settings } => {
+                self.set_wind_refinement(settings.clone())?;
+                Ok(self.inspect_world_wind())
+            }
             Op::AddMistPreset { preset, origin } => {
                 let doc = self.scene.mist.with_preset(*preset, *origin)?;
                 self.wind_command(&Op::SetMist { document: std::sync::Arc::new(doc) })
@@ -214,7 +285,9 @@ impl Engine {
                 if points.len() > 128 || !points.iter().flatten().all(|v| v.is_finite()) {
                     return Err(invalid("Up to 128 finite fluid probes"));
                 }
-                Ok(self.simulation.fluids.inspect(*after, points))
+                let mut report = self.simulation.fluids.inspect(*after, points);
+                report["wake_cells"] = json!(self.air.atlas.wake_cells());
+                Ok(report)
             }
             Op::Inspect => Ok(self.inspect_world_wind()),
             Op::Sample {
@@ -231,7 +304,9 @@ impl Engine {
                         "Wind sampling requires finite local positions/time and at most4096 samples",
                     ));
                 }
-                let field = self.simulation.wind.field.at_time(*time_seconds);
+                let (live, now) = self.world_wind();
+                let field = if (now - time_seconds).abs() < 1e-7 { &live } else { &self.simulation.wind.field };
+                let field = field.at_time(*time_seconds);
                 let values: Vec<_> = positions
                     .iter()
                     .map(|p| field.sample(glam::DVec3::from_array(*p)).to_array())

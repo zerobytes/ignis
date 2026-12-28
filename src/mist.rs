@@ -404,6 +404,29 @@ pub fn empty(doc: &Arc<Document>) -> bool {
     **doc == Document::default()
 }
 impl Document {
+    pub(crate) fn banks(&self) -> impl Iterator<Item = &Zone> {
+        self.zones.iter().filter(|z| {
+            z.enabled && z.bank.is_some() && sources::activity(z, &self.automatic) > 0.
+        })
+    }
+
+    // Physics publishes dense layers by bank slot. A visual preview must
+    // never read another current's inventory as its own.
+    pub(crate) fn same_currents(&self, other: &Self) -> bool {
+        fn currents(doc: &Document) -> impl Iterator<Item = (usize, &Zone)> {
+            doc.banks().enumerate().filter(|(_, z)| z.dense.is_some())
+        }
+        currents(self).eq(currents(other))
+    }
+
+    // Only these inputs affect the static height/resistance atlas. Dragging
+    // a light, wind or color control must not re-bake trees or reseed gas.
+    fn same_bank_layout(&self, other: &Self) -> bool {
+        self.barriers == other.barriers
+            && self.automatic.canopy_assets == other.automatic.canopy_assets
+            && self.banks().map(bank_layout).eq(other.banks().map(bank_layout))
+    }
+
     pub fn active(&self) -> bool {
         self.enabled
             && ((self.automatic.enabled && self.automatic.density > 0.)
@@ -540,4 +563,9 @@ impl Document {
         }
         Ok(())
     }
+}
+
+fn bank_layout(z: &Zone) -> (&str, [f32; 3], [f32; 3], f32, f32, bool, bool) {
+    let b = z.bank.as_ref().expect("transported bank");
+    (&z.id, z.center, z.size, z.yaw_degrees, b.margin_m, b.follow_ground, z.dense.is_some())
 }

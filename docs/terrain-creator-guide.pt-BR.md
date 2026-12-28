@@ -1,5 +1,61 @@
 # Criar terrenos com as ferramentas da Ignis
 
+Com o campo opcional [`hydrography`](hydrography.md), a receita escava leitos e calcula nascentes, vazões, lagos e pontos de transbordamento. Use `inspect` para consultar a rede e `sample_surface` para conferir um ponto. A operação `watershed` de Planet3 usa o mesmo gerador e ativa a água permanente no modo de superfície.
+
+Para suavizar margens no planeta, ajuste `region.bank_detail` de 0 a 4. O valor
+zero mantém a grade original. Cada nível adicional pode reduzir pela metade o
+espaçamento entre pontos da margem. Com uma grade de 6,08 m, experimente 2
+para chegar a 1,52 m ou 4 para chegar a 38 cm. Confira `terrain_vertices` e
+`water_triangles` em `inspect_planet_runtime` e recalcule a posição inicial
+com `query_planet_placement` depois de alterar o relevo.
+
+Para que a corrente acelere nas descidas e perca velocidade aos poucos em
+trechos planos, defina `region.settings.current_decay_m` no planeta ou
+`hydrography.current_decay_m` no Terrain Workshop. Com o valor 9, após
+9 metros de trecho plano com vazão constante, resta cerca de 37% da energia
+extra que veio de montante. Um valor maior prolonga esse efeito. Omitir o
+campo mantém o cálculo baseado apenas na vazão e na seção do leito.
+
+Para curvar o curso, experimente `meander` em 0,85. O valor aceita de 0 a 2
+larguras locais do canal. A inclinação e a proximidade das nascentes e dos
+lagos limitam a curva. Para que todo curso permanente publicado chegue
+a um lago, ative `lake_bound`. Esses dois campos ficam em `region.settings`
+no planeta e em `hydrography` no Terrain Workshop.
+
+Para variar o leito, adicione `channel_form` no mesmo local que `meander`.
+Experimente `{"width_variation":0.4,"soil_depth_m":2.5,"bedrock_erodibility":0.1}`.
+A largura muda ao longo do curso e a saída do lago se abre aos poucos. O
+canal se aprofunda no lado externo das curvas. A escavação pode atingir
+`incision_m` no solo. Neste exemplo, depois de 2,5 m de solo, cada metro
+adicional de escavação potencial remove 10 cm de rocha. A receita representa
+um perfil já formado. O painel **Rios e lagos da região** mostra estimativas
+de largura e volume removido. No planeta, use `bank_detail` acima de zero
+para amostrar a curva entre os pontos da grade. Consulte os
+[parâmetros e limites](hydrography.md#variable-channel-sections).
+
+Para variar a espessura do solo e formar depósitos, inclua em `channel_form`
+o campo `"geology":{"rock":"granite","soil_variation":0.7,"deposit_m":0.6,"stone_spacing_m":3,"stone_detail":1}`.
+No modo de superfície do planeta, isso também gera pedras fixas com colisão.
+Use `boulder_diameter_m` para controlar o tamanho máximo nominal dos blocos.
+Em `stone_detail`, os níveis 0, 1 e 2 fixam 20, 80 e 320 triângulos por
+pedra. O nível 3 prioriza as maiores e chega a 1.280 triângulos por bloco.
+Ele preserva as posições e usa a mesma geometria para imagem e colisão.
+Os grãos pequenos do cascalho recebem cor e relevo no material da superfície.
+Para reduzir o custo, use `stone_detail` zero ou aumente `stone_spacing_m`.
+Omitir o espaçamento mantém o relevo e o material sem pedras individuais.
+Consulte os [controles do leito](hydrography.md#channel-geology).
+
+Para planejar o leito, os afloramentos e a vegetação de margem, consulte
+[Como o rio forma o leito e as margens](references/rivers/formacao-de-rios.pt-BR.md).
+O guia distingue os recursos atuais das propostas de geração.
+
+Inclua a bacia receptora na região. Com `lake_bound` ativo, os trechos
+que só desaguariam fora da região ficam sem leito permanente.
+O relatório mostra a quantidade desses segmentos em `excluded_boundary_reaches`.
+Sem lagos elegíveis, essa opção deixa a região sem rios permanentes.
+Na barra, X e Z correspondem ao mapa da bacia e Y é a altitude do centro
+do jogador. O MCP apresenta os mesmos valores em `chart_xyz_m`.
+
 [Contrato completo e limites técnicos](terrain-creator-guide.md).
 
 A receita `.ignis-landscape` guarda a autoria. A cena guarda o resultado gerado.

@@ -12,10 +12,15 @@ use glam::{DVec3, Vec2, Vec3};
 use serde::Serialize;
 mod flow;
 
-const SIDE: usize = 32;
+const SIDE: usize = water::regional::SIDE;
 const N: usize = SIDE * SIDE;
 const SPACING: f32 = 0.75;
 const HALF: f32 = SIDE as f32 * SPACING * 0.5;
+// Diffuse light varies more slowly than water on the ground. The wider
+// footprint shares the surface patch centre and its 3 m lattice shifts.
+const SKY_SPACING: f32 = SPACING * 2.;
+const SKY_HALF: f32 = SIDE as f32 * SKY_SPACING * 0.5;
+type SkyCover = [[u32; 4]; N / 16];
 
 #[derive(Clone, Copy)]
 struct Site {
@@ -70,6 +75,8 @@ pub struct Reading {
     pub canopy_swe_mm: f64,
     pub canopy_snow_depth_m: f64,
     pub snow_depth_m: f64,
+    /// Manual exposure only, excluding scene pre-roll and elapsed gameplay.
+    pub added_precipitation_s: f64,
     pub snow_balance: SnowBalance,
 }
 /// Litres of water equivalent in valid cells over the last surface step.
@@ -85,10 +92,15 @@ pub struct SnowBalance {
 }
 #[derive(Clone, Serialize)]
 pub struct Hydraulics {
+    pub soil_mm: f64,
+    pub soil_saturation: f64,
+    pub intercepted_mm: f64,
+    pub cell_m: f32,
     pub volume_l: f64,
     pub displaced_l: f64,
     pub velocity_m_s: [f32; 3],
     pub balance: serde_json::Value,
+    pub waves: serde_json::Value,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -102,6 +114,43 @@ pub(crate) struct Gpu {
     pub snow_color: [f32; 4],
     pub snow_cells: [[u32; 4]; N / 16],
     pub crown: [f32; 4],
+    pub sky_cover: SkyCover,
+    pub levels: [[f32; 4]; flow::LEVELS],
+    pub runoff: [[[u32; 4]; N / 4]; flow::LEVELS],
+    pub wave_map: [f32; 4],
+    pub wave_light: [f32; 4],
+    pub wave_slopes: [[u32; 4]; water::waves::PACKED],
+    pub water_color: [f32; 4],
+    pub water_lens: [f32; 4],
+}
+
+impl Gpu {
+    fn optics(&mut self, s: &Surfaces) {
+        self.wave_light[2] = s.waves.wind;
+        self.wave_light[3] = s.waves.caustics;
+        let optics = s.water_optics;
+        self.water_color = Vec3::from(optics.color).extend(optics.clarity_m).to_array();
+        self.water_lens = [
+            optics.refraction,
+            optics.reflection_steps as f32,
+            optics.shore_depth_m,
+            0.,
+        ];
+    }
+
+    // A permanent reach has optics even on a planet with no weather event.
+    pub(super) fn perennial(tick: u64, s: &Surfaces) -> Self {
+        let mut gpu = Self::zeroed();
+        gpu.axis_x = Vec3::X.extend(0.).to_array();
+        gpu.axis_z = Vec3::Z.extend(0.).to_array();
+        gpu.water = [SPACING, (tick % 36000) as f32 / 60., 0., 0.];
+        gpu.runoff.fill([[0x00808000; 4]; N / 4]);
+        for level in &mut gpu.levels {
+            *level = [0., 0., 1., 0.];
+        }
+        gpu.optics(s);
+        gpu
+    }
 }
 
 /// Snow thickness for generated vegetation. Keep the physical depth separate
@@ -116,31 +165,97 @@ pub(crate) struct SnowField {
     pub depth: [[f32; 4]; N / 4],
 }
 
+/// The film atlas compresses depth for shading and saturates in deep pools.
+/// Keep millimetres alongside its two signed velocity bytes for vegetation.
+pub(crate) type GrassWater = [[[u32; 4]; N / 4]; flow::LEVELS];
+
 pub(super) enum Exposure {
     Batch,
     Preview(f32),
+    Accumulate(f32),
 }
 
 pub(super) struct Patch {
     anchor: Anchor,
     origin: Vec2,
+    sky_cover: SkyCover,
     cells: Vec<Site>,
     open: Film,
     // Reference column for a full crown. Its total is also the open-air
     // equivalent because both layers share a single thaw budget.
     reference: Column,
+    added_precipitation_s: f64,
     balance: SnowBalance,
     rate: f32,
     flow: Option<flow::Flow>,
 }
+fn terrain_patch(world: &World, anchor: Anchor, origin: Vec2, side: usize) -> (Vec<f32>, Vec<f32>) {
+    let mut heights = vec![f32::NAN; side * side];
+    let mut slopes = vec![0.; side * side];
+    let q = world.anchor.rotation_to(anchor);
+    let offset = world.anchor.origin_in(anchor);
+    let c = offset.as_vec3();
+    let half = SPACING * (side as f32 * 0.5);
+    let radius = (origin + Vec2::splat(half) - Vec2::new(c.x, c.z))
+        .abs()
+        .max_element()
+        + half
+        + 2.;
+    let bounds = Vec3::new(radius, 80., radius);
+    for surface in &world.surfaces {
+        if let Some(triangles) = surface.triangles(-bounds, bounds) {
+            for tri in triangles {
+                let p = tri.map(|xyz| q * Vec3::from(xyz).as_dvec3() + offset);
+                grass::raster_triangle(
+                    p,
+                    origin.to_array(),
+                    SPACING,
+                    side,
+                    &mut heights,
+                    &mut slopes,
+                    Vec3::Y,
+                );
+            }
+        }
+    }
+    (heights, slopes)
+}
+
 impl Patch {
+    /// Planet rendering follows the actor. Lock the directional raster to
+    /// the stationary patch on the two light-plane axes, leaving depth and
+    /// the authored light volume unchanged to within half a texel per axis.
+    pub(super) fn align_shadow(&self, current: Anchor, light: &mut crate::model::Light) {
+        let Some(shadow) = &mut light.shadow else {
+            return;
+        };
+        let direction = DVec3::from(light.direction.map(f64::from)).normalize();
+        // Match render::shadow_view_projection's look-at basis.
+        let up = if direction.y.abs() > 0.95 {
+            DVec3::Z
+        } else {
+            DVec3::Y
+        };
+        let right = direction.cross(up).normalize();
+        let texel = 2. * f64::from(shadow.extent) / f64::from(shadow.resolution);
+        let mut center = DVec3::from(shadow.center.map(f64::from));
+        let origin = self.anchor.origin_in(current);
+        for axis in [right, right.cross(direction)] {
+            let phase = (center - origin).dot(axis) / texel;
+            center += axis * ((phase.round() - phase) * texel);
+        }
+        shadow.center = center.as_vec3().to_array();
+    }
+
     pub fn new(anchor: Anchor) -> Self {
         Self {
             anchor,
             origin: Vec2::ZERO,
+            sky_cover: [[0; 4]; N / 16],
             cells: Vec::new(),
             open: Default::default(),
             reference: Default::default(),
+            added_precipitation_s: 0.,
             balance: Default::default(),
             rate: 0.,
             flow: None,
@@ -149,30 +264,27 @@ impl Patch {
     fn rebuild(&mut self, world: &World, centre: Vec2) {
         let snap = SPACING * 4.;
         let origin = (centre / snap).round() * snap - Vec2::splat(HALF);
-        let mut heights = vec![f32::NAN; N];
-        let mut slopes = vec![0.; N];
-        let q = world.anchor.rotation_to(self.anchor);
-        let offset = world.anchor.origin_in(self.anchor);
-        let bounds = Vec3::new(HALF + 5., 80., HALF + 5.);
-        for surface in &world.surfaces {
-            if let Some(triangles) = surface.triangles(-bounds, bounds) {
-                for tri in triangles {
-                    let p = tri.map(|xyz| q * Vec3::from(xyz).as_dvec3() + offset);
-                    grass::raster_triangle(
-                        p,
-                        origin.to_array(),
-                        SPACING,
-                        SIDE,
-                        &mut heights,
-                        &mut slopes,
-                        Vec3::Y,
-                    );
-                }
-            }
-        }
+        let (heights, slopes) = terrain_patch(world, self.anchor, origin, SIDE);
         let mut cells = vec![Site::default(); N];
         let shift = ((origin - self.origin) / SPACING).round().as_ivec2();
         let canopy = self.canopies(world, origin);
+        // Integrate projected crowns on the stationary world lattice only
+        // when the patch moves. Wind can move individual sun shadows without
+        // copying their silhouettes into the diffuse sky illumination.
+        let sky_origin = origin + Vec2::splat(HALF - SKY_HALF);
+        self.sky_cover = [[0; 4]; N / 16];
+        for i in 0..N {
+            let cell = Vec2::new((i % SIDE) as f32, (i / SIDE) as f32);
+            let p = sky_origin + (cell + Vec2::splat(0.5)) * SKY_SPACING;
+            let mut open = 1.;
+            for &(center, radius, _, blocking) in &canopy {
+                let spread = radius * radius + SKY_SPACING * SKY_SPACING;
+                let weight = (1. - p.distance_squared(center) / spread).max(0.);
+                open *= 1. - blocking * weight * (radius * radius / spread);
+            }
+            let cover = ((1. - open).clamp(0., 1.) * 255.).round() as u32;
+            self.sky_cover[i / 16][i / 4 % 4] |= cover << (8 * (i % 4));
+        }
         for (i, site) in cells.iter_mut().enumerate() {
             let (x, z) = (i % SIDE, i / SIDE);
             let y = heights[i];
@@ -193,7 +305,7 @@ impl Patch {
                     * world
                         .environment
                         .as_ref()
-                        .map_or(1., |env| env.grass_coverage(unit));
+                        .map_or(1., |env| env.grass_coverage(unit, world.sampler.hydro.as_ref().is_some_and(|m| m.riparian(unit))));
             }
             for &(center, radius, top, blocking) in &canopy {
                 let r2 = (pos - center).length_squared() / (radius * radius);
@@ -237,8 +349,8 @@ impl Patch {
         }
         self.origin = origin;
         self.cells = cells;
-        if let Some(old) = self.flow.take() {
-            self.flow = Some(flow::Flow::new(origin, &self.cells, Some(&old)));
+        if let Some(flow) = &mut self.flow {
+            flow.rebuild(world, self.anchor, origin, &self.cells);
         }
     }
     pub(super) fn select(&mut self, s: &Surfaces) {
@@ -253,10 +365,20 @@ impl Patch {
             }
         } else if s.puddle_model == PuddleModel::Earthwork {
             if self.flow.is_none() && !self.cells.is_empty() {
-                self.flow = Some(flow::Flow::new(self.origin, &self.cells, None));
+                self.flow = Some(flow::Flow::new());
             }
-        } else {
-            self.flow = None;
+            if let Some(f) = &mut self.flow {
+                f.waves.configure(s.waves);
+            }
+        } else if let Some(flow) = self.flow.take() {
+            // Never turn equilibrium storage into mobile rain when switching models.
+            for (i, site) in self.cells.iter_mut().enumerate() {
+                let uv = Vec2::new((i % SIDE) as f32, (i / SIDE) as f32);
+                let p = self.origin + (uv + Vec2::splat(0.5)) * SPACING;
+                if let Some((level, j)) = flow.sample(p) {
+                    site.film.pool_mm = level.grid.water.depth[j] * 1000.;
+                }
+            }
         }
     }
     fn canopies(&self, world: &World, origin: Vec2) -> Vec<(Vec2, f32, f32, f32)> {
@@ -288,7 +410,7 @@ impl Patch {
             let p = world.anchor.point_in(self.anchor, c.as_dvec3()).as_vec3();
             let r = crown.radii[0].max(crown.radii[2]) * instance.scale;
             let pos = Vec2::new(p.x, p.z);
-            if r > 0. && (pos - centre).abs().max_element() < HALF + r {
+            if r > 0. && (pos - centre).abs().max_element() < SKY_HALF + r + SKY_SPACING {
                 result.push((
                     pos,
                     r,
@@ -311,7 +433,7 @@ impl Patch {
         let e = control.event;
         let settings = &e.surfaces;
         let time = tick as f64 / 60.;
-        // The preview prescribes a dose at the current conditions. Normal
+        // Manual intervals prescribe a dose at the current conditions. Normal
         // integration counts only the overlap with the scheduled event.
         let (seconds, active) = match exposure {
             Exposure::Batch => {
@@ -327,6 +449,10 @@ impl Patch {
                     deposit::active_seconds(e.start_s, e.duration_s, time, dt) + prior,
                 )
             }
+            Exposure::Accumulate(t) => {
+                self.added_precipitation_s += f64::from(t);
+                (f64::from(t), f64::from(t))
+            }
             Exposure::Preview(t) => (
                 f64::from(t),
                 if e.intensity_at(time) > 0. {
@@ -340,9 +466,11 @@ impl Patch {
         let current = world.anchor.origin_in(self.anchor);
         let mut centre = Vec2::new(current.x as f32, current.z as f32);
         if current.length() > 256. {
+            if let Some(f) = &mut self.flow {
+                f.shift(Vec2::new(current.x as f32, current.z as f32));
+            }
             self.anchor = world.anchor;
             self.cells.clear();
-            self.flow = None;
             centre = Vec2::ZERO;
         }
         if self.cells.is_empty()
@@ -381,16 +509,9 @@ impl Patch {
         let dry = elapsed * drying_factor;
         self.select(settings);
         let loss = (settings.evaporation_mm_h * drying_factor).min(1000.);
-        let excess = self
-            .open
+        self.open
             .step(settings, rain, (melt * 1000.) as f32, dry, 1., 1.);
-        if self.flow.is_some() {
-            // Seed new sites with at most the immobile film, never an
-            // extrapolated basin of moving water at the edge of the window.
-            self.open.pool_mm =
-                (self.open.pool_mm + excess - loss * elapsed / 3600.).clamp(0., water::WET * 1000.);
-        }
-        let mut runoff = [0.; N];
+        let mut released = [melt; N];
         let litres = f64::from(SPACING).powi(2) * 1000.;
         let mut balance = SnowBalance::default();
         for (i, site) in self.cells.iter_mut().enumerate() {
@@ -404,7 +525,8 @@ impl Patch {
                 balance.ground_l += site.snow.ground * litres;
                 balance.canopy_l += site.snow.canopy * litres;
                 balance.melt_l += melt * litres;
-                runoff[i] = site.film.step(
+                released[i] = melt;
+                site.film.step(
                     settings,
                     rain,
                     (melt * 1000.) as f32,
@@ -420,9 +542,44 @@ impl Patch {
             - balance.melt_l;
         self.balance = balance;
         if let Some(flow) = &mut self.flow {
-            let foot = body_radius.map(|radius| (current.as_vec3(), radius));
-            flow.advance(&mut self.cells, &runoff, elapsed, loss, foot);
+            if flow.levels.is_empty() {
+                flow.rebuild(world, self.anchor, self.origin, &self.cells);
+            }
+            // Re-evaluate after a possible rebase above.
+            let foot = body_radius.map(|radius| {
+                (
+                    world.anchor.origin_in(self.anchor).as_vec3()
+                        + Vec3::Y * self.anchor.pose.altitude_meters as f32,
+                    radius,
+                )
+            });
+            flow.advance(
+                &mut self.cells,
+                centre,
+                &released,
+                melt,
+                foot,
+                flow::Shower::new(settings, dose - solid, seconds, loss),
+            );
         }
+    }
+    // The moving contact is sampled on the physics clock. Rain and
+    // regional transfers can stay on their slower weather clock.
+    pub(super) fn step_waves(&mut self, current: Anchor, radius: Option<f32>, settings: &Surfaces) {
+        let Some(flow) = &mut self.flow else { return };
+        let Some(level) = flow.levels.first() else {
+            return;
+        };
+        let body = radius.map(|r| {
+            let p = current.origin_in(self.anchor).as_vec3()
+                + Vec3::new(
+                    flow.offset.x,
+                    self.anchor.pose.altitude_meters as f32,
+                    flow.offset.y,
+                );
+            (p, r)
+        });
+        flow.waves.step(level, body, settings.waves, 1. / 60.);
     }
     fn coord(&self, local: Vec2) -> Vec2 {
         (local - self.origin) / SPACING
@@ -440,7 +597,14 @@ impl Patch {
         let p = a
             .point_in(self.anchor, Vec3::from(point).as_dvec3())
             .as_vec3();
-        let cell = self.site(Vec2::new(p.x, p.z))?;
+        let pos = Vec2::new(p.x, p.z);
+        let regional = self.flow.as_ref().and_then(|f| f.sample(pos));
+        let fallback = Site {
+            film: self.open,
+            snow: self.reference,
+            ..Default::default()
+        };
+        let cell = self.site(pos).or(regional.map(|_| &fallback))?;
         let [soil, bark, leaf, grass, stone] = cell.film.levels(s);
         let threshold = if self.flow.is_some() {
             water::WET * 1000.
@@ -449,16 +613,25 @@ impl Patch {
         };
         Some(Reading {
             puddle_model: s.puddle_model,
-            hydraulics: self.flow.as_ref().map(|flow| {
-                let grid = &flow.grid;
-                let velocity = water::at(grid, p).map_or(Vec3::ZERO, |(_, _, v)| v);
+            hydraulics: regional.map(|(level, i)| {
+                let flow = self.flow.as_ref().unwrap();
+                let grid = &level.grid;
+                let vel = level.velocity(i) + level.base_velocity[i];
+                let stores = level.stores[i];
                 Hydraulics {
-                    volume_l: water::volume(grid) * 1000.,
-                    displaced_l: grid.water.displaced_volume(SPACING) * 1000.,
-                    velocity_m_s: (self.anchor.rotation_to(a) * velocity.as_dvec3())
-                        .as_vec3()
-                        .to_array(),
-                    balance: serde_json::json!(grid.water.balance),
+                    soil_mm: stores.soil * 1000.,
+                    soil_saturation: (stores.soil * 1000. / s.soil_storage.capacity_mm.max(0.001))
+                        .min(1.),
+                    intercepted_mm: stores.canopy * 1000.,
+                    cell_m: grid.cell,
+                    volume_l: flow.local_volume_l,
+                    displaced_l: flow.levels[0].grid.water.displaced_volume(SPACING) * 1000.,
+                    velocity_m_s: (self.anchor.rotation_to(a)
+                        * DVec3::new(vel.x.into(), 0., vel.y.into()))
+                    .as_vec3()
+                    .to_array(),
+                    balance: serde_json::json!(flow.totals),
+                    waves: flow.waves.reading(pos + flow.offset),
                 }
             }),
             soil,
@@ -467,7 +640,9 @@ impl Patch {
             grass,
             stone,
             exposure: through(cell, s),
-            puddle_mm: if s.puddles { cell.film.pool_mm } else { 0. },
+            puddle_mm: regional.map_or(cell.film.pool_mm, |(level, i)| {
+                level.depth(i) * 1000.
+            }),
             puddle_cells: self
                 .cells
                 .iter()
@@ -493,9 +668,22 @@ impl Patch {
             canopy_swe_mm: cell.snow.canopy * 1000.,
             canopy_snow_depth_m: cell.crown_depth(s.snow.density_kg_m3),
             snow_depth_m: deposit::depth(cell.snow.ground, s.snow.density_kg_m3),
+            added_precipitation_s: self.added_precipitation_s,
             snow_balance: self.balance,
         })
     }
+    pub(super) fn grass_water(&self) -> Option<std::sync::Arc<GrassWater>> {
+        let flow = self.flow.as_ref()?;
+        (flow.totals.surface_m3 > 0.
+            && flow
+                .grass
+                .iter()
+                .flatten()
+                .flatten()
+                .any(|v| v & 65535 != 0))
+        .then(|| std::sync::Arc::new(*flow.grass))
+    }
+
     pub(super) fn snow_field(&self, current: Anchor, settings: &Surfaces) -> Option<SnowField> {
         let density = settings.snow.density_kg_m3;
         let open = deposit::depth(self.reference.total(), density) as f32;
@@ -519,8 +707,25 @@ impl Patch {
         }
         Some(field)
     }
+    pub(super) fn rain_rise(&self, current: Anchor, point: Vec3) -> f32 {
+        let Some(flow) = self.flow.as_ref() else { return 0. };
+        let p = current.point_in(self.anchor, point.as_dvec3()).as_vec3();
+        flow.sample(Vec2::new(p.x, p.z)).map_or(0., |(l, i)| {
+            if l.base_depth[i] > water::WET { l.grid.water.depth[i] } else { 0. }
+        })
+    }
+    pub(super) fn draw_water(
+        &self,
+        current: Anchor,
+        out: &mut Vec<crate::render_earthwork::Chunk>,
+    ) {
+        if let Some(flow) = &self.flow {
+            flow.draw(self.anchor, current, out);
+        }
+    }
     pub(super) fn gpu(&self, current: Anchor, s: &Surfaces, tick: u64) -> Gpu {
         let mut gpu = Gpu::zeroed();
+        gpu.optics(s);
         let q = self.anchor.rotation_to(current).as_quat();
         let p = current.origin_in(self.anchor).as_vec3();
         gpu.axis_x = (q * Vec3::X).extend(p.x - self.origin.x).to_array();
@@ -535,6 +740,7 @@ impl Patch {
         let depth = deposit::depth(self.reference.canopy, s.snow.density_kg_m3);
         let relief = s.snow.branch_relief_mm * 0.001;
         gpu.crown = (q * Vec3::Y).extend(depth.min(relief) as f32).to_array();
+        gpu.sky_cover = self.sky_cover;
         gpu.water = [
             SPACING,
             (tick % 36000) as f32 / 60.,
@@ -546,6 +752,18 @@ impl Patch {
                 0.
             },
         ];
+        if let Some(f) = &self.flow
+            && !f.levels.is_empty()
+        {
+            gpu.levels = f.mapping();
+            gpu.wave_map = f.waves.pack(f.offset, &mut gpu.wave_slopes);
+            for (dst, src) in gpu.runoff.iter_mut().zip(f.atlas.chunks_exact(N / 4)) {
+                dst.copy_from_slice(src);
+            }
+            if f.totals.surface_m3 > 0. || f.totals.soil_m3 > 0. {
+                gpu.water[3] = 1.;
+            }
+        }
         for (i, r) in s.profiles.entries().iter().enumerate() {
             gpu.profiles[i] = [levels[i], r.darkening, r.roughness, r.sheen];
         }

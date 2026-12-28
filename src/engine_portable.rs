@@ -2,13 +2,19 @@
 use super::*;
 impl Engine {
     pub(crate) fn capture_portable_save(&self) -> Result<crate::portable_save::PortableSave> {
+        if self.playing {
+            return Err(invalid("Portable save: pause before saving"));
+        }
+        self.capture_host_save()
+    }
+    /// Host-only snapshot at a complete tick boundary.
+    pub(crate) fn capture_host_save(&self) -> Result<crate::portable_save::PortableSave> {
         if self.planet_active() {
             return Err(invalid(
                 "Planet runtime primaries are not part of PSV2; refusing an incomplete save",
             ));
         }
-        if self.playing
-            || self.consumed_population_inputs != self.population_inputs.len()
+        if self.consumed_population_inputs != self.population_inputs.len()
             || self.consumed_noises != self.noises.len()
         {
             return Err(invalid(
@@ -82,6 +88,11 @@ impl Engine {
             return Err(invalid("Pause before loading portable save"));
         }
         let mut candidate = Self::from_portable_save(bytes, mode)?;
+        self.prepare_restored_engine(&mut candidate)?;
+        *self = candidate;
+        Ok(())
+    }
+    pub(crate) fn prepare_restored_engine(&self, candidate: &mut Self) -> Result<()> {
         candidate.debug_view = self.debug_view;
         candidate.revision = self
             .revision
@@ -95,7 +106,6 @@ impl Engine {
             .view_revision
             .checked_add(1)
             .ok_or_else(|| invalid("View revision exhausted"))?;
-        *self = candidate;
         Ok(())
     }
 }

@@ -1034,6 +1034,10 @@ impl Gpu {
                         && !material.has_coverage()));
 
             let minimal_material = self.minimal_vertices
+                // The resident river bed carries a material blend and fixed
+                // chart coordinates even without an authored texture.
+                && !frame.meshes.shared_vertices.get(draw.range.start)
+                    .is_some_and(|v| v.material_projection_weights[0] <= -4.)
                 // Finite planet optics also consumes the canonical radial domain,
                 // even when the authored material has no procedural channels.
                 && !frame.planet_air.is_some_and(|p| draw.asset < p.terrain_materials as usize)

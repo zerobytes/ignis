@@ -2498,7 +2498,7 @@ pub fn baked(document: &Document, grids: &[Grid]) -> Document {
 
 // ---------------------------------------------------------------- meshing
 
-fn vertex(p: [f32; 3], n: [f32; 3], color: [f32; 3]) -> crate::render::Vertex {
+pub(crate) fn vertex(p: [f32; 3], n: [f32; 3], color: [f32; 3]) -> crate::render::Vertex {
     crate::render::Vertex {
         position: p,
         normal: n,

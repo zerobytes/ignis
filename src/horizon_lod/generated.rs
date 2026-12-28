@@ -361,7 +361,7 @@ impl Selector {
         });
         refresh(frame, input);
         if self.templates.is_empty() {
-            self.templates = frame.meshes.prepare_botanical_catalog(&self.doc)?;
+            self.templates = frame.meshes.prepare_botanical_catalog(&self.doc, &input.meshes)?;
         }
         frame
             .meshes

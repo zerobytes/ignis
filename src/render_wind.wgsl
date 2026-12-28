@@ -7,9 +7,14 @@ struct WindGrid {
     cells: vec4<u32>,
     // x: vertical spacing.
     spacing: vec4<f32>,
+    origin: vec4f,
+    rotation: mat3x3f,
+    bounds: vec4f,
 };
 @group(2) @binding(0) var<uniform> wind_grid: WindGrid;
 @group(2) @binding(1) var<storage, read> wind_velocities: array<vec4<f32>>;
+
+fn air_row(i:u32)->vec4f {return wind_velocities[16384u+i];}
 
 fn wind_sample(c: vec3<u32>) -> vec3<f32> {
     let n = wind_grid.cells;
@@ -235,7 +240,12 @@ fn wind_at(p: vec3<f32>) -> vec3<f32> {
     if wind_grid.cells.w == 0u {
         return vec3<f32>(0.0);
     }
-    return wind_grid_at(p) + wind_local(p);
+    var velocity=wind_grid_at(p)+wind_local(p);
+    let q=wind_grid.origin.xyz+wind_grid.rotation*p;
+    if all(q.xz>=wind_grid.bounds.xy) && all(q.xz<wind_grid.bounds.zw) {
+        velocity+=transpose(wind_grid.rotation)*air_column(q,0u).xyz;
+    }
+    return velocity;
 }
 
 fn wind_grid_at(p: vec3<f32>) -> vec3<f32> {

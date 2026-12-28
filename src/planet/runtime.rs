@@ -15,6 +15,7 @@ use rapier3d::{
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -97,6 +98,8 @@ pub fn ground_pose(config: &Config, pose: Pose, offset: [f64; 2]) -> Result<Pose
         &mesh::Projection::Surface { pose: tile_pose },
         &sampler,
     )?;
+    let mut seam = None;
+    let mut best_gap = 0.001;
     for t in &compiled.geometry.triangles {
         let [a, b, c] = t.map(|i| {
             anchor.point_in(
@@ -117,13 +120,28 @@ pub fn ground_pose(config: &Config, pose: Pose, offset: [f64; 2]) -> Result<Pose
                 ..target.pose
             });
         }
+        // The local mesh is projected to f32 with a 1 mm error budget.
+        // At an exact tile edge the last vertex can round just inside its
+        // own tile. Use a metric tolerance independent of refinement depth,
+        // and always prefer an actual containing face.
+        let weights = DVec3::new(x, y, z).max(DVec3::ZERO);
+        let nearest = (a * weights.x + b * weights.y + c * weights.z)
+            / weights.element_sum();
+        let gap = nearest.x.hypot(nearest.z);
+        if gap < best_gap {
+            best_gap = gap;
+            seam = Some(Pose { altitude_meters: nearest.y, ..target.pose });
+        }
     }
-    Err(invalid(
-        "Planet placement is outside native terrain triangles",
-    ))
+    seam.ok_or_else(|| invalid("Planet placement is outside native terrain triangles"))
 }
 
 struct Resource {
+    bed: Arc<Vec<[f32; 3]>>,
+    channel_stones: usize,
+    obstacles: Vec<super::hydrography::Obstacle>,
+    ground_triangles: usize,
+    water: Vec<super::hydrography::Batch>,
     anchor: Anchor,
     asset: Asset,
     shape: Option<SharedShape>,
@@ -131,6 +149,11 @@ struct Resource {
     normals: Arc<Vec<[f32; 3]>>,
 }
 pub(crate) struct World {
+    pub channel_wake_strength: f32,
+    pub channel_foam_strength: f32,
+    pub channel_aeration_strength: f32,
+    pub channel_spray_strength: f32,
+    pub channel_materials: Option<Arc<crate::render::channel::Images>>,
     last_prepare_ms: f64,
     pub config: Config,
     pub contact: Option<super::contact::State>,
@@ -140,6 +163,7 @@ pub(crate) struct World {
     pub meshes: crate::meshes::Document,
     pub packs: Arc<Vec<crate::distant::Pack>>,
     pub normals: Vec<Arc<Vec<[f32; 3]>>>,
+    pub bed_layers: Vec<Arc<Vec<[f32; 3]>>>,
     pub surfaces: Vec<Surface>,
     cache: BTreeMap<Tile, Resource>,
     visual: Vec<Tile>,
@@ -294,6 +318,11 @@ impl World {
         let initial_forward = -anchor.basis.z_axis;
         let mut out = Self {
             contact: None,
+            channel_materials: None,
+            channel_wake_strength: 1.,
+            channel_foam_strength: 1.,
+            channel_aeration_strength: 1.,
+            channel_spray_strength: 1.,
             last_prepare_ms: 0.,
             config,
             sampler,
@@ -302,6 +331,7 @@ impl World {
             meshes: Default::default(),
             packs: Default::default(),
             normals: vec![],
+            bed_layers: vec![],
             surfaces: vec![],
             cache: BTreeMap::new(),
             visual: vec![],
@@ -458,7 +488,7 @@ impl World {
                 .map(|p| q * DVec3::from(p.map(f64::from)) + offset)
                 .collect();
             let radial = (region.basis.transpose() * viewer).as_vec3();
-            for t in &resource.asset.geometry.triangles {
+            for t in &resource.asset.geometry.triangles[..resource.ground_triangles] {
                 super::grass::raster_triangle(
                     t.map(|i| positions[i as usize]),
                     origin,
@@ -470,6 +500,27 @@ impl World {
                 );
             }
         }
+        let coverage_at = |xz: [f32; 2], y: f32, cosine: f32| {
+            let (unit, altitude) =
+                region.unproject(DVec3::new(f64::from(xz[0]), f64::from(y), f64::from(xz[1])));
+            let mut soil = 1.;
+            if let Some(m) = &self.sampler.hydro {
+                let water = m.water(unit, altitude);
+                if water.depth_m > 0.12 { return 0.; }
+                if let Some(bed) = water.bed {
+                    soil = (1. - bed.cover).max(0.).powi(2);
+                }
+            }
+            let angle = DVec3::from(config.center.direction)
+                .cross(unit)
+                .length()
+                .atan2(DVec3::from(config.center.direction).dot(unit));
+            soil * config.coverage((angle * region.radius) as f32, altitude as f32, cosine)
+                * self
+                    .environment
+                    .as_ref()
+                    .map_or(1., |e| e.grass_coverage(unit, self.sampler.hydro.as_ref().is_some_and(|m| m.riparian(unit))))
+        };
         let mut heights = vec![0.; side * side];
         let mut mask = vec![0u32; (side * side).div_ceil(32)];
         for z in 0..side {
@@ -493,18 +544,7 @@ impl World {
                     continue;
                 }
                 heights[k] = rows[i];
-                let (unit, altitude) = region.unproject(DVec3::new(
-                    f64::from(xz[0]),
-                    f64::from(rows[i]),
-                    f64::from(xz[1]),
-                ));
-                let angle = DVec3::from(config.center.direction)
-                    .cross(unit)
-                    .length()
-                    .atan2(DVec3::from(config.center.direction).dot(unit));
-                let coverage =
-                    config.coverage((angle * region.radius) as f32, altitude as f32, slopes[i])
-                    * self.environment.as_ref().map_or(1.,|e|e.grass_coverage(unit));
+                let coverage = coverage_at(xz, rows[i], slopes[i]);
                 let seed = crate::surface_field::hash(
                     (origin_cells[0] + x as i32) as u32
                         ^ ((origin_cells[1] + z as i32) as u32).wrapping_mul(0x9e3779b9)
@@ -554,6 +594,26 @@ impl World {
                 normals.push((anchor.basis.transpose() * normal).as_vec3().to_array());
             }
         }
+        for p in &geometry.positions[coordinates.len()..] {
+            let (unit, _) = anchor.unproject(glam::Vec3::from(*p).as_dvec3());
+            coordinates.push((unit * 4096.).as_vec3().to_array());
+            let normal = continuous_normal(sampler, self.config.document.radius(), unit);
+            normals.push((anchor.basis.transpose() * normal).as_vec3().to_array());
+        }
+        let mut bed = Vec::new();
+        let water = sampler.hydro.as_ref().map_or_else(Vec::new, |map| {
+            super::hydrography::surface(map, anchor, &geometry, &mut bed)
+        });
+        // Form the water sheet before adding the fixed obstacles. Their tops
+        // receive light and collide, but never become new water emitters.
+        let ground_triangles = geometry.triangles.len();
+        let (channel_stones, obstacles) = if let Some(map) = sampler.hydro.as_ref() {
+            super::hydrography::place(map, anchor, &mut geometry, &mut bed, &mut normals, &mut coordinates)?
+        } else { (0, Vec::new()) };
+        // Authored detail textures own the projection weights.
+        if self.config.material.detail.is_some() {
+            bed = Vec::new();
+        }
         geometry.material_coordinates = Some(coordinates);
         geometry.validate()?;
         let mut material = self.config.material.clone();
@@ -587,12 +647,56 @@ impl World {
             None
         };
         Ok(Resource {
+            bed: Arc::new(bed),
+            channel_stones,
+            obstacles,
+            ground_triangles,
+            water,
             anchor,
             asset,
             shape: None,
             pack,
             normals: Arc::new(normals),
         })
+    }
+    pub(crate) fn current_column(&self, center: glam::Vec3) -> Option<(f32, f32, glam::Vec3)> {
+        let map = self.sampler.hydro.as_ref()?;
+        let (unit, _) = self.anchor.unproject(center.as_dvec3());
+        let bed = self.sampler.height(unit);
+        let water = map.water(unit, bed);
+        let depth = water.depth_m;
+        Some((
+            self.anchor.project(unit, bed + depth).y as f32,
+            depth as f32,
+            map.current(self.anchor, water),
+        ))
+    }
+
+    pub(crate) fn fixed_obstacles(&self, out: &mut Vec<super::hydrography::Obstacle>) {
+        for tile in self.cache.values().filter(|r| !r.obstacles.is_empty()) {
+            let offset = tile.anchor.origin_in(self.anchor).as_vec3();
+            let rotation = tile.anchor.rotation_to(self.anchor).as_quat();
+            for obstacle in &tile.obstacles {
+                let center = rotation * obstacle.center + offset;
+                if center.x.hypot(center.z) < 96. {
+                    out.push(super::hydrography::Obstacle {
+                        center,
+                        current: rotation * obstacle.current,
+                        ..*obstacle
+                    });
+                }
+            }
+        }
+    }
+
+    pub(super) fn draw_hydrography(&self, patch: Option<&super::wet::Patch>, out: &mut Vec<super::hydrography::Draw>) {
+        if self.sampler.hydro.is_some() {
+            let optics = super::hydrography::Whitewater {
+                foam: self.channel_foam_strength,
+                air: self.channel_aeration_strength,
+            };
+            super::hydrography::draw(self.cache.values().map(|r| (r.anchor, r.water.as_slice())), self.anchor, patch, optics, out);
+        }
     }
     pub fn prepare(&mut self, force: bool) -> Result<bool> {
         let started = std::time::Instant::now();
@@ -634,13 +738,20 @@ impl World {
         let visual_changed = force || plan.visual != self.visual;
         let physical: BTreeSet<_> = plan.physical.iter().copied().collect();
         let mut staged = vec![];
+        let mut resident_vertices = 0;
         for &tile in &plan.visual {
             if !self.cache.contains_key(&tile) {
                 let mut resource = self.resource(tile)?;
                 if physical.contains(&tile) {
                     Self::cook(&mut resource)?;
                 }
+                resident_vertices += resource.asset.geometry.positions.len();
                 staged.push((tile, resource));
+            } else {
+                resident_vertices += self.cache[&tile].asset.geometry.positions.len();
+            }
+            if resident_vertices > 2_000_000 {
+                return Err(invalid("Refined terrain exceeds 2M resident vertices"));
             }
         }
         // Cooking an existing resource adds only a derivation, not live coverage.
@@ -660,6 +771,7 @@ impl World {
         self.physical = plan.physical;
         self.planned_at = self.actor_pose;
         if visual_changed {
+            self.bed_layers = self.visual.iter().map(|t| self.cache[t].bed.clone()).collect();
             self.normals = self
                 .visual
                 .iter()
@@ -740,7 +852,29 @@ impl World {
             surface(r.asset.id.clone(), r, self.anchor)
         }));
     }
-    /// Called ONLY with the position actually produced by the collision controller.
+    pub(crate) fn limit_flight_descent(&self, target: &mut glam::Vec3, half: f32) -> bool {
+        let mut landed = false;
+        for tile in &self.surfaces {
+            let bounds = tile.shape.compute_aabb(&tile.pose);
+            if target.x < bounds.mins.x || target.x > bounds.maxs.x
+                || target.z < bounds.mins.z || target.z > bounds.maxs.z
+                || target.y - half > bounds.maxs.y + 0.03
+            {
+                continue;
+            }
+            let top = bounds.maxs.y + 1.;
+            let ray = Ray::new(point![target.x, top, target.z], -Vector::y());
+            if let Some(hit) = tile.shape.cast_ray(&tile.pose, &ray, top - bounds.mins.y + 1., false) {
+                let floor = top - hit + half + 0.03;
+                if target.y <= floor {
+                    target.y = floor;
+                    landed = true;
+                }
+            }
+        }
+        landed
+    }
+    /// Called only with the position produced by the kinematic step.
     pub fn transport(&mut self, position: [f32; 3], half_height: f32) -> glam::DQuat {
         let old = self.anchor;
         let local = DVec3::from(position.map(f64::from));
@@ -794,6 +928,22 @@ impl World {
             .as_vec3()
             .to_array()
     }
+    /// Fixed watershed coordinates, independent of the moving physics anchor.
+    pub fn chart_xyz_m(&self) -> Option<[f64; 3]> {
+        let map = self.sampler.hydro.as_ref()?;
+        let unit = DVec3::from(self.actor_pose.direction);
+        let p = map.basis.transpose() * unit;
+        if p.y <= 1e-6 {
+            return None;
+        }
+        let scale = self.config.document.radius() / p.y;
+        Some([p.x * scale, self.actor_pose.altitude_meters, p.z * scale])
+    }
+    pub fn perennial_water(&self) -> Option<crate::terrain_workshop::hydrography::Water> {
+        let map = self.sampler.hydro.as_ref()?;
+        let unit = DVec3::from(self.actor_pose.direction);
+        Some(map.water(unit, self.sampler.height(unit)))
+    }
     pub fn inspect(&self) -> serde_json::Value {
         let unit = DVec3::from(self.actor_pose.direction);
         let position = self
@@ -808,17 +958,42 @@ impl World {
         let planted_sites = self.grass.as_ref()
             .and_then(|g| g.pack.continuous.as_ref()?.plant_mask.as_ref())
             .map(|mask| mask.iter().map(|word| word.count_ones() as usize).sum::<usize>());
-        serde_json::json!({"active":true,"session_only":true,"pose":self.actor_pose,"position":position,"actor":self.config.actor,
+        let grass_info = self.grass.as_ref().map(|g| serde_json::json!({
+            "config":g.config, "prepared_templates":g.prepared_templates,
+            "exclusion":g.exclusion.as_ref().map(|b|b.inspect()),
+            "resident_sites":g.pack.heights.len(), "planted_sites":planted_sites,
+            "root_cells":g.origin_cells, "native_botanical_sources":g.sources.len(),
+            "template_triangles":g.templates.levels.iter().map(|l|l.vertices.len()/3).collect::<Vec<_>>(),
+            "geometry_fade_meters":g.config.fade()
+        }));
+        let water = self.perennial_water();
+        let energy = self.sampler.hydro.as_ref().zip(water).map(|(map, v)| map.aeration(v));
+        let mut report = serde_json::json!({"active":true,"session_only":true,"pose":self.actor_pose,"position":position,"actor":self.config.actor,
             "diameter_meters":self.config.document.diameter_meters,"source_id":self.config.document.id,"source_revision":self.config.document.revision,
+            "chart_xyz_m":self.chart_xyz_m(),
+            "hydrography":self.sampler.hydrography(),"perennial_water":water,
+            "water_triangles":self.cache.values().flat_map(|r| &r.water).map(|b|b.triangles()).sum::<usize>(),
+            "channel_materials":self.channel_materials.as_ref().map(|m|serde_json::json!({"resolution":m.size,"rock_width_m":m.metric[0],"gravel_width_m":m.metric[2]})),
+            "resident_channel_stone_triangles":self.cache.values().map(|r| r.asset.geometry.triangles.len() - r.ground_triangles).sum::<usize>(),
+            "resident_channel_stones":self.cache.values().map(|r| r.channel_stones).sum::<usize>(),
+            "channel_wake_strength":self.channel_wake_strength,
+            "resident_wet_stones":self.cache.values().map(|r| r.obstacles.len()).sum::<usize>(),
+            "terrain_vertices":self.cache.values().map(|r|r.asset.geometry.positions.len()).sum::<usize>(),
             "visual_radius_meters":self.visual_radius,"visual_tiles":self.visual.len(),"physical_tiles":self.physical.len(),
             "habitat":self.environment.as_ref().and_then(|e|e.habitat.as_ref().map(|h|h.inspect(unit,&e.config))),
             "environment":self.environment.as_ref().map(|e|&e.config),"landmark_grounding":self.environment.as_ref().map(|e|e.grounding()),"populations":self.environment.as_ref().map(|e|e.populations()),"horizon":self.horizon,"coverage_mode":if self.horizon.is_some(){"finite_horizon"}else{"atmospheric_omission"},
-            "grass":self.grass.as_ref().map(|g|serde_json::json!({"config":g.config,"prepared_templates":g.prepared_templates,"exclusion":g.exclusion.as_ref().map(|b|b.inspect()),"resident_sites":g.pack.heights.len(),"planted_sites":planted_sites,"root_cells":g.origin_cells,"native_botanical_sources":g.sources.len(),"template_triangles":g.templates.levels.iter().map(|l|l.vertices.len()/3).collect::<Vec<_>>(),"geometry_fade_meters":g.config.fade()})),
+            "grass":grass_info,
             "last_prepare_ms":self.last_prepare_ms,
             "rebases":self.rebases,"tile_births":self.births,"tile_retirements":self.retirements,"actual_path_meters":self.distance,
             "angular_path_radians":self.angular_path,"distance_from_spawn_meters":self.config.document.radius()*unit.cross(self.initial_up).length().atan2(unit.dot(self.initial_up)),
             "initial_meridian_progress_radians":self.meridian_progress,
-            "visited_faces":self.faces,"geometry_immutable_per_tile":true,"geometric_query_only":false})
+            "visited_faces":self.faces,"geometry_immutable_per_tile":true,"geometric_query_only":false});
+        report["channel_foam_strength"] = json!(self.channel_foam_strength);
+        report["channel_aeration_strength"] = json!(self.channel_aeration_strength);
+        report["channel_spray_strength"] = json!(self.channel_spray_strength);
+        report["channel_foam_potential"] = json!(energy.map(|e| e * self.channel_foam_strength));
+        report["channel_aeration_potential"] = json!(energy.map(|e| e * self.channel_aeration_strength));
+        report
     }
 }
 

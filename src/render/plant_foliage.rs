@@ -64,7 +64,8 @@ struct ListStarts {
     card: u32,
     /// The template's card reach, as f32 bits.
     reach: u32,
-    pad: u32,
+    snow: u32,
+    coarse_snow: u32,
 }
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -78,12 +79,15 @@ struct SelectParams {
     planes: [[f32; 4]; 6],
     eye: [f32; 4],
     lod: [f32; 4],
+    snow: [f32; 4],
 }
 /// One leaf geometry in the shared buffers and its copies' range.
 #[derive(Clone)]
 struct Template {
     indices: std::ops::Range<u32>,
     base_vertex: i32,
+    snow_ranges: [std::ops::Range<u32>; 2],
+    burial_counts: Vec<u32>,
     placements: std::ops::Range<u32>,
     /// Its card serves copies up to this many times the geometry length.
     reach: f32,
@@ -103,6 +107,10 @@ pub(crate) struct Stats {
     pub packages: usize,
     pub templates: usize,
     pub template_triangles: usize,
+    pub deposit_triangles: [usize; 2],
+    pub snow_ready_templates: usize,
+    pub buried_shoots: usize,
+    pub snow_culled_copies: usize,
     pub placements: usize,
     pub buffer_bytes: u64,
     pub card_bytes: u64,
@@ -121,6 +129,10 @@ pub(crate) struct State {
     reverse_card_pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
     card_shadow_pipeline: wgpu::RenderPipeline,
+    snow_pipeline: wgpu::RenderPipeline,
+    reverse_snow_pipeline: wgpu::RenderPipeline,
+    snow_shadow_pipeline: wgpu::RenderPipeline,
+    loaded: bool,
     select_pipeline: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
     select_layout: wgpu::BindGroupLayout,
@@ -236,6 +248,7 @@ impl State {
                     ),
                     entry(5, compute, storage(false, false)),
                     entry(6, compute, storage(false, false)),
+                    entry(7, compute, storage(true, false)),
                 ],
             },
         );
@@ -372,6 +385,15 @@ impl State {
         };
         let storage_usage = wgpu::BufferUsages::STORAGE;
         Self {
+            snow_pipeline: pipeline("vs_crown_deposit", "fs_crown_deposit", false, false),
+            reverse_snow_pipeline: pipeline("vs_crown_deposit", "fs_crown_deposit", true, false),
+            snow_shadow_pipeline: pipeline(
+                "vs_crown_deposit_shadow",
+                "fs_crown_deposit_shadow",
+                false,
+                true,
+            ),
+            loaded: false,
             pipeline: pipeline("vs_plant_foliage", "fs_main", false, false),
             reverse_pipeline: pipeline("vs_plant_foliage", "fs_main", true, false),
             card_pipeline: pipeline(
@@ -487,11 +509,13 @@ impl State {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         material: u32,
+        snow: [f32; 2],
         view_projection: glam::Mat4,
         eye: glam::Vec3,
         focal_px: f32,
         air_density: f32,
     ) {
+        self.loaded = snow[0] > 0.;
         let plants: Vec<Plant> = self
             .near
             .iter()
@@ -511,6 +535,14 @@ impl State {
             self.upload_plants(device, queue, &plants);
             self.uploaded = plants;
         }
+        // Same bins as the GPU. Count rejected camera copies before the
+        // frustum without GPU readback or walking individual shoots.
+        let depth = (snow[0]*1000.).clamp(0.,30.) as usize;
+        let cover = (snow[1]*32.).clamp(0.,32.) as usize;
+        self.stats.snow_culled_copies = self.near.iter()
+            .flat_map(|p| &self.pack_templates[p.pack[0] as usize])
+            .map(|&t| self.templates[t].burial_counts.get(depth*33+cover).copied().unwrap_or(0) as usize)
+            .sum();
         // Frustum planes (inward) from the rows of the view projection.
         let m = view_projection.transpose();
         let rows = [m.x_axis, m.y_axis, m.z_axis, m.w_axis];
@@ -544,19 +576,25 @@ impl State {
                 bytemuck::bytes_of(&SelectParams {
                     planes,
                     eye: [eye.x, eye.y, eye.z, focal_px],
+                    snow: [snow[0], snow[1], depth as f32, cover as f32],
                     lod: [geometry_px, cull, air_density, thin_px],
                 }),
             );
         }
         self.stats.geometry_px = GEOMETRY_PX;
         // Every frame starts its lists empty.
-        let mut args = vec![0u32; self.templates.len() * 2 * ARGS_WORDS];
+        let mut args = vec![0u32; self.templates.len() * 4 * ARGS_WORDS];
         for (t, template) in self.templates.iter().enumerate() {
-            let g = t * 2 * ARGS_WORDS;
+            let g = t * 4 * ARGS_WORDS;
             args[g] = template.indices.end - template.indices.start;
             args[g + 2] = template.indices.start;
             args[g + 3] = template.base_vertex as u32;
             args[g + ARGS_WORDS] = 12;
+            for (lod, range) in template.snow_ranges.iter().enumerate() {
+                let draw = g + (2 + lod) * ARGS_WORDS;
+                args[draw] = range.end - range.start;
+                args[draw + 2] = range.start;
+            }
         }
         for lists in [&self.camera, &self.shadow] {
             if !args.is_empty() {
@@ -572,6 +610,7 @@ impl State {
             .max(ENTRY_BYTES)
             / ENTRY_BYTES;
         let mut jobs = vec![];
+        let mut receivers = vec![0u32; self.templates.len()];
         let mut copies = vec![0u32; self.templates.len()];
         for (k, p) in self.near.iter().enumerate() {
             for &t in &self.pack_templates[p.pack[0] as usize] {
@@ -582,6 +621,7 @@ impl State {
                     count: r.end - r.start,
                     kind: t as u32,
                 });
+                receivers[t] += 1;
                 copies[t] += r.end - r.start;
             }
         }
@@ -596,15 +636,17 @@ impl State {
             * alignment;
         let mut starts = vec![];
         let mut next = 0;
-        for (c, t) in copies.iter().zip(&self.templates) {
+        for ((c, t), count) in copies.iter().zip(&self.templates).zip(receivers) {
+            let near = count.next_multiple_of(alignment);
             let c = c.div_ceil(alignment) * alignment;
             starts.push(ListStarts {
                 geometry: next,
                 card: next + c,
                 reach: t.reach.to_bits(),
-                pad: 0,
+                snow: next + 2 * c,
+                coarse_snow: next + 2 * c + near,
             });
-            next += 2 * c;
+            next += 2 * c + 2 * near;
         }
         self.stats.copies = copies.iter().map(|c| *c as usize).sum();
         self.job_count = jobs.len() as u32;
@@ -638,7 +680,7 @@ impl State {
             wgpu::BufferUsages::STORAGE,
             bytemuck::cast_slice(&starts),
         );
-        let args_bytes = (self.templates.len() * 2 * ARGS_WORDS * 4) as u64;
+        let args_bytes = (self.templates.len() * 4 * ARGS_WORDS * 4) as u64;
         for lists in [&mut self.camera, &mut self.shadow] {
             if words > lists.list.size() {
                 lists.list = buffer(
@@ -703,6 +745,10 @@ impl State {
                     wgpu::BindGroupEntry {
                         binding: 6,
                         resource: lists.list.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: self.template_of.as_entire_binding(),
                     },
                 ],
             }));
@@ -773,9 +819,21 @@ impl State {
             packages: packs.len(),
             ..Default::default()
         };
+        // Reserve space for all authored leaves first. One isolated grid
+        // cell needs at most ten vertices and sixteen triangles.
+        let mut available_vertices = device.limits().max_storage_buffer_binding_size as usize
+            / std::mem::size_of::<Vertex>();
+        let mut available_indices = device.limits().max_buffer_size as usize / 4;
+        for pack in packs {
+            for leaf in &pack.foliage {
+                let geo = &pack.assets[leaf.asset].geometry;
+                available_vertices = available_vertices.saturating_sub(geo.positions.len());
+                available_indices = available_indices.saturating_sub(geo.triangles.len() * 3);
+            }
+        }
         for p in packs {
             let mut list = vec![];
-            for f in &p.foliage {
+            for (part, f) in p.foliage.iter().enumerate() {
                 let a = &p.assets[f.asset];
                 let g = &a.geometry;
                 if placements.len() + f.placements.len() > 1 << PLACEMENT_BITS
@@ -799,9 +857,14 @@ impl State {
                 let start = placements.len() as u32;
                 placements.extend(f.placements.iter());
                 // Each leaf copy rides its insertion, including both cards.
+                let mut bindings = Vec::with_capacity(f.placements.len());
                 for placement in f.placements.iter() {
-                    let binding=p.rig.as_ref().map_or(0, |tree|tree.bind(glam::Vec3::from_slice(placement)));
-                    template_of.extend([t,binding]);
+                    let binding = p
+                        .rig
+                        .as_ref()
+                        .map_or(0, |tree| tree.bind(glam::Vec3::from_slice(placement)));
+                    template_of.extend([t, binding, 0]);
+                    bindings.push(binding);
                 }
                 let e = f.card.extent;
                 cards.push(CardInfo {
@@ -810,8 +873,84 @@ impl State {
                 });
                 images.push(&f.card);
                 list.push(self.templates.len());
+                let leaf_indices = first..indices.len() as u32;
+                let cached = p.snow.as_ref().and_then(|model| model.get(part));
+                stats.snow_ready_templates += usize::from(cached.is_some());
+                let mut fallback = None;
+                let snow_ranges = [0, 1].map(|lod| {
+                    if p.materials[a.material].rain_receiver()
+                        != crate::materials::wet::Receiver::Leaf
+                        || (p.snow.is_some() && cached.is_none())
+                    {
+                        return 0..0;
+                    }
+                    let levels = cached.unwrap_or_else(|| fallback.get_or_insert_with(|| {
+                        crate::botany::canopy_deposit::bake(
+                            p.rig.as_deref(),
+                            &f.placements,
+                            &bindings,
+                            (available_vertices / 34).min(available_indices / 192),
+                            &g.positions,
+                        )
+                    }));
+                    let patch = &levels[lod];
+                    if patch.samples.len() > available_vertices
+                        || patch.indices.len() > available_indices
+                    {
+                        return 0..0;
+                    }
+                    available_vertices -= patch.samples.len();
+                    available_indices -= patch.indices.len();
+                    let base = vertices.len() as u32;
+                    let offset = indices.len() as u32;
+                    vertices.extend(patch.samples.iter().map(|v| {
+                        Vertex {
+                            position: v.base.extend(v.relief).to_array(),
+                            normal: v
+                                .normal
+                                .extend(f32::from_bits(
+                                    if p.rig.as_ref().is_some_and(|t| t.valid_snow_joint(v.code)) {
+                                        v.code
+                                    } else {
+                                        0
+                                    },
+                                ))
+                                .to_array(),
+                        }
+                    }));
+                    indices.extend(patch.indices.iter().map(|&i| base + i));
+                    offset..indices.len() as u32
+                });
+                let mut burial_counts = Vec::new();
+                // Never suppress foliage if either LOD failed its buffer budget.
+                if snow_ranges.iter().all(|r| !r.is_empty())
+                    && let Some(levels) = cached.or(fallback.as_ref())
+                    && !levels[0].buried.is_empty()
+                {
+                    let patch = &levels[0];
+                    burial_counts.resize(31*33,0u32);
+                    for (k,&id) in patch.buried.iter().enumerate() {
+                        let [d,c] = patch.burial.get(k).copied().unwrap_or([30,32]);
+                        let at = start as usize + id as usize;
+                        placements[at][3] = -placements[at][3].abs();
+                        template_of[3*at+2] = u32::from(d) | (u32::from(c)<<8);
+                        burial_counts[d as usize*33+c as usize] += 1;
+                    }
+                    for i in 33..burial_counts.len() {
+                        burial_counts[i] += burial_counts[i-33];
+                    }
+                    for row in burial_counts.chunks_exact_mut(33) {
+                        for c in 1..33 { row[c] += row[c-1]; }
+                    }
+                    stats.buried_shoots += patch.buried.len();
+                }
+                for (total, range) in stats.deposit_triangles.iter_mut().zip(&snow_ranges) {
+                    *total += range.len() / 3;
+                }
                 self.templates.push(Template {
-                    indices: first..indices.len() as u32,
+                    indices: leaf_indices,
+                    snow_ranges,
+                    burial_counts,
                     base_vertex,
                     placements: start..placements.len() as u32,
                     reach: f.card.reach,
@@ -963,22 +1102,27 @@ impl State {
         lists: &'a Lists,
         geometry: &'a wgpu::RenderPipeline,
         card: &'a wgpu::RenderPipeline,
+        snow: &'a wgpu::RenderPipeline,
     ) {
         let Some(bind) = &lists.draw else {
             return;
         };
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-        for (pipeline, kind) in [(geometry, 0), (card, 1)] {
+        for (pipeline, kind) in [(geometry, 0), (card, 1), (snow, 2), (snow, 3)] {
+            if kind >= 2 && !self.loaded {
+                continue;
+            }
             pass.set_pipeline(pipeline);
             for (t, starts) in self.list_starts.iter().enumerate() {
-                let start = if kind == 0 {
-                    starts.geometry
-                } else {
-                    starts.card
-                };
+                let start = [
+                    starts.geometry,
+                    starts.card,
+                    starts.snow,
+                    starts.coarse_snow,
+                ][kind];
                 pass.set_bind_group(1, bind, &[start * ENTRY_BYTES]);
-                let offset = ((t * 2 + kind) * ARGS_WORDS * 4) as u64;
-                if kind == 0 {
+                let offset = ((t * 4 + kind) * ARGS_WORDS * 4) as u64;
+                if kind != 1 {
                     pass.draw_indexed_indirect(&lists.args, offset);
                 } else {
                     pass.draw_indirect(&lists.args, offset);
@@ -1003,9 +1147,16 @@ impl State {
                 &self.camera,
                 &self.reverse_pipeline,
                 &self.reverse_card_pipeline,
+                &self.reverse_snow_pipeline,
             );
         } else {
-            self.draws(pass, &self.camera, &self.pipeline, &self.card_pipeline);
+            self.draws(
+                pass,
+                &self.camera,
+                &self.pipeline,
+                &self.card_pipeline,
+                &self.snow_pipeline,
+            );
         }
     }
 
@@ -1019,6 +1170,7 @@ impl State {
             &self.shadow,
             &self.shadow_pipeline,
             &self.card_shadow_pipeline,
+            &self.snow_shadow_pipeline,
         );
     }
 }

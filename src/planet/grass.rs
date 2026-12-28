@@ -195,7 +195,12 @@ impl Clumps {
     /// Shader parameters: [size, gain min, gain max, lean], [pull, dry share, patch, 1], [dry rgb, 0].
     pub(crate) fn packed(&self) -> [[f32; 4]; 3] {
         [
-            [self.size_meters, self.height_gain[0], self.height_gain[1], self.lean],
+            [
+                self.size_meters,
+                self.height_gain[0],
+                self.height_gain[1],
+                self.lean,
+            ],
             [self.pull, self.dry_share, self.patch_meters, 1.],
             [self.dry_color[0], self.dry_color[1], self.dry_color[2], 0.],
         ]
@@ -206,15 +211,22 @@ impl Config {
         if self.blade_light.is_some_and(|l| {
             !(0. ..=2.).contains(&l.translucency) || !(0. ..=1.).contains(&l.sheen)
         }) {
-            return Err(invalid("Blade light requires translucency 0..2 and sheen 0..1"));
+            return Err(invalid(
+                "Blade light requires translucency 0..2 and sheen 0..1",
+            ));
         }
         if self
             .geometry_fade_meters
             .is_some_and(|[a, b]| !(a >= 1. && a < b && b <= 1000.))
         {
-            return Err(invalid("Grass geometry fade requires 1 <= start < end <= 1000 m"));
+            return Err(invalid(
+                "Grass geometry fade requires 1 <= start < end <= 1000 m",
+            ));
         }
-        if self.shadow_meters.is_some_and(|m| !(0. ..=1000.).contains(&m)) {
+        if self
+            .shadow_meters
+            .is_some_and(|m| !(0. ..=1000.).contains(&m))
+        {
             return Err(invalid("Grass shadow distance requires 0..1000 m"));
         }
         if self.gust_waves.is_some_and(|g| !g.valid()) {
@@ -250,8 +262,10 @@ impl Config {
             || !(128. ..=100000.).contains(&self.region_radius_meters)
             || self.height_limit_meters.abs() > 100000.
             || self.slope_start_degrees < 0.
-            || self.slope_end_degrees <= self.slope_start_degrees
-            || self.slope_end_degrees >= 85.
+            || self.slope_end_degrees > 90.
+            || (self.slope_end_degrees == self.slope_start_degrees
+                && self.slope_start_degrees != 90.)
+            || self.slope_start_degrees > self.slope_end_degrees
             || self.blade_height_meters[0] <= 0.
             || self.blade_height_meters[1] < self.blade_height_meters[0]
             || self.stalk_height_meters[0] <= 0.
@@ -289,6 +303,18 @@ impl Config {
     pub fn shadow_reach(self) -> f32 {
         self.shadow_meters.unwrap_or(30.)
     }
+    // [90, 90] keeps the entire upward hemisphere, including vertical
+    // samples, without passing coincident edges to GPU smoothstep.
+    pub(crate) fn slope_cosines(self) -> (f32, f32) {
+        if self.slope_start_degrees == 90. {
+            (0., -1.)
+        } else {
+            (
+                self.slope_start_degrees.to_radians().cos(),
+                self.slope_end_degrees.to_radians().cos(),
+            )
+        }
+    }
     pub fn fade(self) -> [f32; 2] {
         self.geometry_fade_meters.unwrap_or([FADE_START, FADE_END])
     }
@@ -315,11 +341,7 @@ impl Config {
                 self.height_limit_meters,
                 altitude,
             ))
-            * smooth(
-                self.slope_end_degrees.to_radians().cos(),
-                self.slope_start_degrees.to_radians().cos(),
-                cosine,
-            )
+            * smooth(self.slope_cosines().1, self.slope_cosines().0, cosine)
     }
 }
 
@@ -329,7 +351,7 @@ pub(crate) type Contact = [[f32; 4]; LEAVES + 1];
 pub(super) fn contact_response(sources: &[Source]) -> Result<Contact> {
     let mut response = [[0.; 4]; LEAVES + 1];
     let mut first = 0;
-    let mut stalk_count=0;
+    let mut stalk_count = 0;
     for source in sources {
         let recipe = &source.recipe;
         for pose in crate::botany::bake::history_poses(recipe)? {
@@ -337,7 +359,7 @@ pub(super) fn contact_response(sources: &[Source]) -> Result<Contact> {
             let slot = if source.role == Role::Foliage {
                 first + pose.source
             } else {
-                stalk_count+=1;
+                stalk_count += 1;
                 LEAVES
             };
             response[slot][0] += flex.gain;
@@ -347,9 +369,9 @@ pub(super) fn contact_response(sources: &[Source]) -> Result<Contact> {
             first += recipe.source.organs.len();
         }
     }
-    if stalk_count>0 {
-        response[LEAVES][0]/=stalk_count as f32;
-        response[LEAVES][1]/=stalk_count as f32;
+    if stalk_count > 0 {
+        response[LEAVES][0] /= stalk_count as f32;
+        response[LEAVES][1] /= stalk_count as f32;
     }
     Ok(response)
 }
@@ -367,6 +389,7 @@ pub(crate) struct State {
 }
 #[derive(Clone)]
 pub(crate) struct Frame {
+    pub water: Option<Arc<super::wet::GrassWater>>,
     pub snow: Option<Arc<super::wet::SnowField>>,
     pub contact: Contact,
     pub config: Config,
@@ -392,14 +415,21 @@ impl State {
         materials: usize,
         wind_response: Option<f32>,
         snow: Option<Arc<super::wet::SnowField>>,
+        water: Option<Arc<super::wet::GrassWater>>,
     ) -> Frame {
         let q = self.anchor.rotation_to(current).as_quat();
         Frame {
+            water,
             snow,
             contact: self.contact,
             wind_response,
             config: self.config,
-            source_hash: self.exclusion.as_ref().map_or(self.templates.source_hash,|b|b.render_key(self.templates.source_hash)),
+            source_hash: self
+                .exclusion
+                .as_ref()
+                .map_or(self.templates.source_hash, |b| {
+                    b.render_key(self.templates.source_hash)
+                }),
             exclusion: self.exclusion.clone(),
             pack: self.pack.clone(),
             transform: Mat4::from_rotation_translation(q, self.anchor.origin_in(current).as_vec3()),
@@ -688,11 +718,13 @@ impl Templates {
                                     result = candidate;
                                 }
                             }
-                            if coarse_support && level >= 3
+                            if coarse_support
+                                && level >= 3
                                 && let Some(sampled) = sampled_support(&positions)
-                                    && (result.is_empty() || sampled.len() < result.len()) {
-                                        result = sampled;
-                                    }
+                                && (result.is_empty() || sampled.len() < result.len())
+                            {
+                                result = sampled;
+                            }
                             if result.is_empty() {
                                 result = local.clone();
                             }

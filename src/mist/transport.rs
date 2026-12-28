@@ -12,17 +12,14 @@ pub(crate) fn surfaces(
     planet: Option<&World>,
     meshes: &meshes::Document,
     botany: &[crate::botany::Recipe],
+    entities: &[crate::model::Entity],
 ) -> Vec<[f32; 4]> {
     let mut cells = Vec::new();
     let landscape = planet.and_then(|w| {
         let e = w.environment.as_ref()?;
         Some((e, e.mist_anchor()?, &w.sampler))
     });
-    for z in doc
-        .zones
-        .iter()
-        .filter(|z| z.enabled && (!z.environmental() || sources::activity(z, &doc.automatic) > 0.))
-    {
+    for z in doc.banks() {
         let Some(bank) = &z.bank else { continue };
         let (s, c) = z.yaw_degrees.to_radians().sin_cos();
         let center = Vec2::new(z.center[0], z.center[2]);
@@ -75,6 +72,33 @@ pub(crate) fn surfaces(
                 }
             }
         }
+        // Local fixed boxes are already in wind metres. Clip each footprint
+        // to the atlas once, independently of visibility or render LOD.
+        if planet.is_none() {
+            for e in entities
+                .iter()
+                .filter(|e| e.body == Some(crate::model::BodyKind::Fixed) && e.geometry.is_box())
+            {
+                let [x, y, z0] = e.transform.position;
+                let [w, h, depth] = e.transform.size;
+                let center = Vec2::new(x, z0);
+                let half = 0.5 * Vec2::new(w, depth);
+                let bound = |p: Vec2| p.clamp(Vec2::ZERO, Vec2::splat(N as f32)).as_uvec2();
+                let lo = bound(((center - half - base) / step).floor());
+                let hi = bound(((center + half - base) / step).ceil());
+                for j in lo.y..hi.y {
+                    for i in lo.x..hi.x {
+                        let cell = &mut map[j as usize * N + i as usize];
+                        for l in 0..3 {
+                            let height = cell[0] + z.center[1] + (l as f32 - 1.) * z.size[1] / 3.;
+                            if (height - y).abs() < 0.5 * h {
+                                cell[l + 1] = 1.;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Rasterize porous vegetation once. A sparse stand remains permeable.
         let mut tree = |p: Vec3, scale: f32| {
             let q = (Vec2::new(p.x, p.z) - base) / step - Vec2::splat(0.5);
@@ -96,7 +120,11 @@ pub(crate) fn surfaces(
                         let h = cell[0] + z.center[1] + (l as f32 - 1.) * z.size[1] / 3. - p.y;
                         if (-0.5..18. * scale).contains(&h) {
                             let r = if h < 2. {
-                                0.58 * (1. - d * 2.5)
+                                // Keep trunks legible even on wide, coarse banks.
+                                let trunk = (0.28 * scale).max(0.55 * step.min_element());
+                                (1. - (d * radius - trunk).max(0.)
+                                    / (step.min_element() * 0.65).max(0.18))
+                                .max(0.58 * (1. - d * 2.5))
                             } else {
                                 0.48 * (1. - d)
                             };

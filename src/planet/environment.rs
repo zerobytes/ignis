@@ -504,7 +504,7 @@ impl State {
                 .collect::<Vec<_>>()
         )
     }
-    pub fn grass_coverage(&self, unit: DVec3) -> f32 {
+    pub fn grass_coverage(&self, unit: DVec3, riparian: bool) -> f32 {
         let suitability = match (&self.habitat, self.config.habitat.as_ref().and_then(|h| h.grass.as_ref())) {
             (Some(field), Some(profile)) => profile.fit(&field.sample(unit)) as f32,
             _ => 1.,
@@ -528,7 +528,7 @@ impl State {
                 .populations
                 .iter()
                 .zip(&self.populations)
-                .map(|(p, (anchor, _))| super::population::grass_light(p, *anchor, unit) as f32)
+                .map(|(p, (anchor, _))| super::population::grass_light(p, *anchor, unit, riparian) as f32)
                 .product::<f32>()
     }
     pub fn append_assets(

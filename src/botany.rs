@@ -13,6 +13,7 @@ use std::{
 
 pub mod bake;
 pub mod contact;
+pub(crate) mod canopy_deposit;
 pub(crate) mod wind;
 pub mod blade_surface;
 pub mod cable_network;
@@ -171,6 +172,10 @@ pub enum Outline {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    /// Store snow-ready geometry in the generated package. Absent retains
+    /// legacy on-upload generation, false keeps only material coverage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canopy_snow: Option<bool>,
     #[serde(default, skip_serializing_if = "contact::Response::is_default")]
     pub contact: contact::Response,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -219,6 +224,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            canopy_snow: None,
             contact: Default::default(),
             phenology: None,
             cable_network: None,

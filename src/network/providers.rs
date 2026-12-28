@@ -98,6 +98,7 @@ pub struct Providers {
     accounts: Accounts,
     auth: Arc<dyn AuthProvider>,
     characters: Arc<dyn CharacterProvider>,
+    pub(super) persistence: Option<super::persistence::Config>,
     pub(super) name: &'static str,
 }
 impl Providers {
@@ -106,8 +107,13 @@ impl Providers {
             accounts: Default::default(),
             auth,
             characters,
+            persistence: None,
             name: "custom",
         }
+    }
+    pub fn with_persistence(mut self, config: super::persistence::Config) -> Self {
+        self.persistence = Some(config);
+        self
     }
     pub(super) fn validate_players(
         &self,

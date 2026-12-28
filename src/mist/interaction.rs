@@ -1,5 +1,4 @@
-//! Game-space dense gas and a local wake field. Both use the fixed wind frame.
-//! Only the small optical wake follows a player. The inventory stays put.
+//! Game-space dense gas in the fixed wind frame. Local airflow lives in wind::adaptive.
 use super::{transport::N, *};
 use crate::{
     fluids::{self, BodySample},
@@ -10,12 +9,9 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 
 const STEP: f32 = 0.05;
-const CELL: f32 = 12. / N as f32;
 #[derive(Default, Clone)]
 pub(crate) struct Picture {
     pub layers: Arc<Vec<[f32; 4]>>,
-    pub wake: Arc<Vec<[u8; 4]>>,
-    pub origin: [f32; 4],
     pub tick: u64,
 }
 #[derive(Default)]
@@ -33,7 +29,6 @@ pub(crate) struct State {
     pub terrain: Vec<[f32; 4]>,
     pub environment: std::sync::Weak<crate::planet::environment::State>,
     pub initialized: bool,
-    pub wake: Wake,
     pub last_ms: f64,
     pub saved: Option<Saved>,
 }
@@ -139,7 +134,6 @@ impl State {
             "events":self.events.iter().filter(|v|v["sequence"].as_u64().unwrap_or(0)>after).take(128).collect::<Vec<_>>(),
             "contacts":self.inside.iter().map(|(actor,ids)|json!({"body":actor,"media":ids.iter().filter_map(|&i|self.names.get(i)).collect::<Vec<_>>()})).collect::<Vec<_>>(),
             "bodies":self.bodies.iter().take(128).collect::<Vec<_>>(),
-            "wake_cells":self.wake.data.iter().filter(|v|v[0].abs()>0.025).count(),
             "currents":self.gas.iter().map(|g|json!({"zone":g.zone,"id":self.names.get(g.zone),"volume_m3":g.depth.iter().map(|&x|x as f64).sum::<f64>()*f64::from(g.dx*g.dx),"peak_m":g.depth.iter().copied().fold(0.,f32::max),"moving_cells":g.flux.iter().filter(|f|f.iter().any(|&q|q>0.001)).count(),
             "depth_m":points.iter().map(|p|g.cell(Vec3::from(*p)).map(|i|g.depth[i])).collect::<Vec<_>>() })).collect::<Vec<_>>()})
     }
@@ -247,7 +241,7 @@ impl Layer {
         let mut radius = z.size[0] * 0.5;
         if let Some(id) = &cfg.feed_from {
             let src = doc.zones.iter().find(|v| v.id == *id).unwrap();
-            let path = sources::Medium::prepare(src, climate, time, Some(wind), point, 1e9);
+            let path = sources::Medium::prepare(src, climate, time, Some(wind));
             let hit = path.and_then(|m| {
                 m.path.into_iter().find(|v| {
                     let p = Vec3::new(v[0], v[1], v[2]);
@@ -398,121 +392,6 @@ impl Layer {
                     .max(0.);
                 self.depth[i] += restore * (cfg.initial_m - self.depth[i]).max(0.);
             }
-        }
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct Wake {
-    data: Vec<[f32; 2]>,
-    scratch: Vec<[f32; 2]>,
-    origin: Vec2,
-    last: BTreeMap<String, (Option<crate::identity::Reference>, Vec3)>,
-}
-impl Wake {
-    pub fn update(&mut self, bodies: &[BodySample], wind: &Source, picture: &mut Picture) {
-        let Some(focus) = bodies.iter().find(|b| b.player).or_else(|| bodies.first()) else {
-            *self = Self::default();
-            picture.wake = Arc::default();
-            picture.origin = [0.; 4];
-            return;
-        };
-        let origin = ((focus.center.xz() / CELL).floor() - N as f32 * 0.5) * CELL;
-        self.data.resize(N * N, [0.; 2]);
-        self.scratch.resize(N * N, [0.; 2]);
-        let air = wind
-            .field
-            .at_time(wind.time)
-            .sample(focus.center.as_dvec3())
-            .as_vec3()
-            .xz();
-        let step = (origin - self.origin - air * 0.12 * STEP) / CELL;
-        let shift = step.floor().as_ivec2();
-        let frac = step - step.floor();
-        for i in 0..N * N {
-            let x = (i % N) as i32 + shift.x;
-            let y = (i / N) as i32 + shift.y;
-            self.scratch[i] = if x >= 0 && y >= 0 && x < N as i32 - 1 && y < N as i32 - 1 {
-                let j = y as usize * N + x as usize;
-                let at =
-                    |k: usize| self.data[k][0] + frac.x * (self.data[k + 1][0] - self.data[k][0]);
-                [
-                    0.947 * (at(j) * (1. - frac.y) + at(j + N) * frac.y),
-                    self.data[j][1],
-                ]
-            } else {
-                [0.; 2]
-            };
-        }
-        std::mem::swap(&mut self.data, &mut self.scratch);
-        self.origin = origin;
-        let mut next = BTreeMap::new();
-        for b in bodies {
-            let p = b.center;
-            let old = self
-                .last
-                .get(&b.id)
-                .filter(|(id, q)| *id == b.instance && p.distance_squared(*q) < 9.)
-                .map_or(p, |v| v.1);
-            let speed = ((p - old).xz() / STEP - air * 0.12).length().min(10.);
-            let motion = (p - old).xz();
-            let lateral = Vec2::new(-motion.y, motion.x).normalize_or(Vec2::X);
-            let track = if b.walker { 2 } else { 1 };
-            let r = if b.walker {
-                b.radius() * 0.51
-            } else {
-                b.radius()
-            }
-            .clamp(0.11, 3.);
-            let reach = r * 2.8 + CELL;
-            for leg in 0..track {
-                let offset = if b.walker {
-                    lateral * r * (if leg == 0 { -1. } else { 1. })
-                } else {
-                    Vec2::ZERO
-                };
-                let a = old.xz() + offset;
-                let end = p.xz() + offset;
-                let lo = ((a.min(end) - reach - origin) / CELL)
-                    .clamp(Vec2::ZERO, Vec2::splat(N as f32))
-                    .as_uvec2();
-                let hi = ((a.max(end) + reach - origin) / CELL)
-                    .ceil()
-                    .clamp(Vec2::ZERO, Vec2::splat(N as f32))
-                    .as_uvec2();
-                for y in lo.y..hi.y {
-                    for x in lo.x..hi.x {
-                        let pos = origin + (Vec2::new(x as f32, y as f32) + 0.5) * CELL;
-                        let t = ((pos - a).dot(motion) / motion.length_squared().max(0.00001))
-                            .clamp(0., 1.);
-                        let d = pos.distance(a + motion * t) / r;
-                        if d > 2.8 {
-                            continue;
-                        }
-                        let j = y as usize * N + x as usize;
-                        let core = (1.5 - d).clamp(0., 1.);
-                        let edge = (1. - (d - 1.8).abs()).max(0.);
-                        let strength = (0.26 + 0.12 * speed).min(1.);
-                        let v = &mut self.data[j];
-                        v[0] = (v[0] * (1. - 0.25 * core) + strength * (edge * 0.19 - core * 0.94))
-                            .clamp(-1., 0.78);
-                        v[1] = b.foot() + b.half.y.min(0.62);
-                    }
-                }
-            }
-            next.insert(b.id.clone(), (b.instance, p));
-        }
-        self.last = next;
-        picture.origin = [origin.x, origin.y, focus.center.y, CELL * N as f32];
-        let image = Arc::make_mut(&mut picture.wake);
-        image.resize(N * N, [0; 4]);
-        for (v, pixel) in self.data.iter().zip(image) {
-            *pixel = [
-                (v[0] * 127. + 128.).round() as u8,
-                ((v[1] - focus.center.y) * 16. + 128.).round() as u8,
-                0,
-                0,
-            ];
         }
     }
 }

@@ -1,5 +1,39 @@
 # Wind-driven fog, steam and smoke
 
+## Live preview
+
+For temporary changes during play or pause, open [F6 → Neblina](live-controls.md).
+The preview works in local scenes and on planetary surfaces with an environment
+wind frame. It leaves the simulation clock, authored sources and body contacts
+intact. Adjusting colour, density or sunlight with the same transport layout
+keeps the bank in motion. Resizing the view or changing the adaptive quality
+tier retains compatible bank history. Changing the footprint can reinitialise
+transport. The adaptive FPS target is a quality preference.
+
+Use `Engine::live_mist`, `add_live_mist` and `control_live_mist` from gameplay.
+The same operations are available through MCP `engine_command`. For example,
+to add a bank near the player, inspect its settings and restore the authored
+document, send these requests separately.
+
+```jsonl
+{"command":{"op":"add_live_mist","preset":"morning_mist"}}
+{"command":{"op":"inspect_live_mist"}}
+{"command":{"op":"set_live_mist","document":null}}
+```
+
+To edit a value, send the entire returned `document` with `set_live_mist`.
+The other fog presets are `dense_fog`, `forest_mist` and `water_mist`.
+An explicit `origin` is an XYZ point in wind-frame metres. The response
+reports the default origin and whether a session override is active.
+In the preview, `document.interactions` controls visual displacement by
+nearby bodies. `wake_active` reports whether the engine has a wake field.
+Adding a first live bank enables this response, even in a scene without
+authored gas. Editing physical gravity currents, their layer order or
+gameplay contacts requires the scene editor. A reset or reload clears
+the preview.
+
+## Authoring
+
 In a local scene, pause and open **Vento → Neblina, vapor e fumaça**. Choose
 **+ Região no alvo da câmera** to place a bank or emitter. Edit it and use
 **Aplicar atmosfera**. Applying commits the whole draft in one undoable
@@ -134,6 +168,21 @@ paths use the same conditions for steam condensation. Inspect the active
 override in `wind.inspect` under `mist.weather`.
 
 ## Rendering and limits
+
+Fog banks, plumes and manual zones have world coordinates. The renderer
+projects their bounds, including the wind margin and the sampled ground,
+onto the integration axis. It spends the existing depth samples between the
+nearest and farthest projected extents. For steep views the slices tilt
+toward horizontal to resolve thin banks. Composition uses the same mapping
+at the opaque surface, so objects in front of a distant bank stay clear.
+
+**Alcance ambiental** (`distance_m`) controls the coverage of the automatic
+moisture map and the size of the shared sunlight cache. It no longer clips
+authored banks at that distance from the camera. The moisture map pages
+over a fixed world lattice near the visible ground. Automatic humidity
+outside that finite area is omitted. A very wide spread of visible sources
+shares the same depth budget, so fine structure can still lose detail.
+The scene's own geometry, shadow and camera limits still apply.
 
 Transport and self-shadowing can run at 10 Hz for [moving banks](mist-banks.md).
 One compute dispatch integrates ambient and directional single scattering

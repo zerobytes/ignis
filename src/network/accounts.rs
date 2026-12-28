@@ -62,6 +62,13 @@ pub struct Identity {
     character: String,
 }
 impl Identity {
+    pub fn public_key(&self) -> [u8; 32] {
+        self.key
+            .public_key()
+            .as_ref()
+            .try_into()
+            .expect("Ed25519 public key")
+    }
     pub fn load(path: &Path, character: String) -> Result<Self> {
         Ok(Self {
             key: parse_key(&read_limited(path, 512)?)?,

@@ -3,6 +3,54 @@ use super::*;
 use crate::model::{Result, invalid};
 
 impl Simulation {
+    /// Use live body transforms, including the just-rebased character. Ignore
+    /// sensors, disabled bodies and objects clear of the water column.
+    pub(crate) fn current_obstacles(&self, out: &mut Vec<crate::planet::hydrography::Obstacle>) {
+        let Some(world) = &self.planet else { return };
+        if world.channel_wake_strength == 0. {
+            return;
+        }
+        for h in self.handles.values() {
+            let body = &self.bodies[*h];
+            if !body.is_enabled() {
+                continue;
+            }
+            for &handle in body.colliders() {
+                let collider = &self.colliders[handle];
+                if !collider.is_enabled() || collider.is_sensor() {
+                    continue;
+                }
+                let pose =
+                    *body.position() * collider.position_wrt_parent().copied().unwrap_or_default();
+                let bounds = collider.shape().compute_aabb(&pose);
+                let lo = glam::Vec3::from(<[f32; 3]>::from(bounds.mins.coords));
+                let hi = glam::Vec3::from(<[f32; 3]>::from(bounds.maxs.coords));
+                let center = (lo + hi) * 0.5;
+                if center.x.hypot(center.z) >= 96. {
+                    continue;
+                }
+                let Some((surface, depth, current)) = world.current_column(center) else {
+                    continue;
+                };
+                let velocity = glam::Vec3::from(<[f32; 3]>::from(*body.linvel()));
+                // Preserve the immersed height, but keep the wetted width
+                // independent of yaw (a rotated world AABB grows at 45°).
+                let size = collider.shape().compute_local_aabb().half_extents();
+                let extents = glam::Vec3::new(size.x, (hi.y - lo.y) * 0.5, size.z);
+                if let Some(obstacle) = crate::planet::hydrography::Obstacle::wet(
+                    center - extents, center + extents, surface, depth, velocity, current,
+                    world.config.document.surface_gravity_mps2 as f32,
+                ) {
+                    out.push(obstacle);
+                }
+            }
+        }
+        world.fixed_obstacles(out);
+        for b in out {
+            b.blockage *= world.channel_wake_strength;
+        }
+    }
+
     /// The same swept KCC query sees both the terrain and the woody axes.
     /// Only nearby segments become shapes. Include the entire possible slide
     /// distance, even if a fast step is redirected by another obstacle.

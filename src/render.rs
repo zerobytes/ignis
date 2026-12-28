@@ -6,6 +6,7 @@ use glam::{Mat4, Vec3};
 pub(crate) mod anatomy;
 mod core_pipelines;
 mod plant_contact;
+pub(crate) mod channel;
 pub(crate) mod fixed_materials;
 pub(crate) mod gpu_timing;
 pub mod object_impostor;
@@ -27,7 +28,10 @@ pub(crate) fn shader_source() -> String {
     }
 }
 pub(crate) fn scene_shader_source() -> String {
-    let source = shader_source();
+    let source = shader_source().replace(
+        "fn mapped_channel(v:VertexOut,fp:f32)->SurfaceSample { return SurfaceSample(); }",
+        include_str!("render/channel.wgsl"),
+    );
     if crate::world_ambient::requested() {
         source.replace(
             "fn world_ambient_visibility(world:vec3<f32>,normal:vec3<f32>)->f32 {return 1.;}",
@@ -91,6 +95,8 @@ struct Globals {
     contact_body: [[f32; 4]; 32],
     weather_sky: [f32; 4],
     water_film: crate::planet::wet::Gpu,
+    water_projection: [f32; 4],
+    channel_metric: [f32; 4],
 }
 
 #[cfg(test)]
@@ -195,6 +201,7 @@ fn scene_bindings(
     environment: &crate::environment_gpu::Gpu,
     contact: &plant_contact::Volume,
     fixed: &fixed_materials::Gpu,
+    channel: &channel::Gpu,
     ambient: &crate::world_ambient::Field,
 ) -> wgpu::BindGroup {
     let [volume, linear, joints] = contact.entries();
@@ -203,6 +210,7 @@ fn scene_bindings(
         layout,
         entries: &[
             volume, linear, joints,
+            wgpu::BindGroupEntry { binding: 20, resource: wgpu::BindingResource::TextureView(&channel.view) },
             wgpu::BindGroupEntry {
                 binding: 0,
                 resource: uniform.as_entire_binding(),
@@ -632,7 +640,8 @@ pub struct Renderer {
     /// Scene pipeline without material evaluation, forward and reversed depth.
     earthwork_pipeline: [wgpu::RenderPipeline; 2],
     transparent_pipeline: wgpu::RenderPipeline,
-    earthwork_water_pipeline: wgpu::RenderPipeline,
+    earthwork_water_pipeline: [wgpu::RenderPipeline; 2],
+    water_inputs: crate::render_transparency::WaterInputs,
     transparency: crate::render_transparency::Transparency,
     hair: crate::render_hair::Hair,
     particles: crate::render_particles::Gpu,
@@ -704,6 +713,7 @@ pub struct Renderer {
     shadow_cache_enabled: bool,
     shadow_cache_eligible: bool,
     fixed_materials: fixed_materials::Gpu,
+    channel: channel::Gpu,
     material_cache: Option<Vec<crate::materials::GpuMaterial>>,
     material_source: Vec<crate::materials::Material>,
     environment: crate::environment_gpu::Gpu,
@@ -912,6 +922,7 @@ impl Renderer {
                     },
                     count: None,
                 },
+                fixed_texture_layout(20),
                 fixed_texture_layout(9),
                 fixed_texture_layout(10),
                 fixed_texture_layout(11),
@@ -948,6 +959,7 @@ impl Renderer {
         let environment = crate::environment_gpu::Gpu::new(&device);
         let contact = plant_contact::Volume::new(&device);
         let fixed_materials = fixed_materials::Gpu::new(&device);
+        let channel = channel::Gpu::new(&device);
         let world_ambient = crate::world_ambient::Field::new(&device, &queue);
         let bind_group = scene_bindings(
             &device,
@@ -959,6 +971,7 @@ impl Renderer {
             &environment,
             &contact,
             &fixed_materials,
+            &channel,
             &world_ambient,
         );
         // Separate depth-only bindings avoid sampling the map while rendering into it.
@@ -1022,7 +1035,14 @@ impl Renderer {
             bind_group_layouts: &[&layout],
             push_constant_ranges: &[],
         });
+        let water_inputs = crate::render_transparency::WaterInputs::new(&device);
+        let water_layout = crate::render_pipelines::pipeline_layout(&device, &wgpu::PipelineLayoutDescriptor {
+            label: Some("water with opaque scene"),
+            bind_group_layouts: &[&layout, &water_inputs.layout],
+            push_constant_ranges: &[],
+        });
         let core = core_pipelines::Core {
+            water: &water_layout,
             device: &device,
             shader: &shader,
             scene: &pipeline_layout,
@@ -1094,7 +1114,7 @@ impl Renderer {
         let pipeline = camera_pipeline(false);
         let inspection_pipeline = Some(camera_pipeline(true));
         let transparent_pipeline = core.pipeline(Kind::Transparent);
-        let earthwork_water_pipeline = core.pipeline(Kind::Water);
+        let earthwork_water_pipeline = [false, true].map(|reversed| core.pipeline(Kind::Water { reversed }));
         let distant_pipeline = core.pipeline(Kind::Distant);
         let atmosphere_pipeline = core.pipeline(Kind::Atmosphere { reversed: false });
         let atmosphere_reverse = core.pipeline(Kind::Atmosphere { reversed: true });
@@ -1156,10 +1176,12 @@ impl Renderer {
             shadow_cache_enabled: !std::env::var("IGNIS_SHADOW_CACHE").is_ok_and(|v| v == "0"),
             shadow_cache_eligible: false,
             fixed_materials,
+            channel,
             material_cache: None,
             material_source: Vec::new(),
             transparent_pipeline,
             earthwork_water_pipeline,
+            water_inputs,
             transparency: Default::default(),
             hair: Default::default(),
             particles,
@@ -1728,9 +1750,10 @@ impl Renderer {
             && self.object_impostor.is_none()
             && self.surface_field.is_none()
             && !self.instanced.has_microgeometry();
+        let channel_changed = self.channel.prepare(&self.device, &self.queue, scene.meshes.channel_materials.as_ref());
         if self
             .world_ambient
-            .prepare(&self.device, &self.queue, scene, ambient_supported)
+            .prepare(&self.device, &self.queue, scene, ambient_supported) || channel_changed
         {
             self.bind_group = scene_bindings(
                 &self.device,
@@ -1742,6 +1765,7 @@ impl Renderer {
                 &self.environment,
                 &self.contact,
                 &self.fixed_materials,
+                &self.channel,
                 &self.world_ambient,
             );
         }
@@ -1773,6 +1797,7 @@ impl Renderer {
                 &self.environment,
                 &self.contact,
                 &self.fixed_materials,
+                &self.channel,
                 &self.world_ambient,
             );
         }
@@ -1965,6 +1990,7 @@ impl Renderer {
                     &self.environment,
                     &self.contact,
                     &self.fixed_materials,
+                    &self.channel,
                     &self.world_ambient,
                 );
                 self.shadow_bind_group = depth_bindings(
@@ -2008,6 +2034,7 @@ impl Renderer {
                 &self.device,
                 &self.queue,
                 foliage_material,
+                scene.meshes.water_film.as_ref().map_or([0.; 2], |film| [film.crown[3], film.origin[3]]),
                 plain_vp,
                 Vec3::from(camera.position),
                 height as f32 / (2. * (camera.fov_degrees.to_radians() * 0.5).tan()),
@@ -2061,7 +2088,7 @@ impl Renderer {
         let grass = scene.meshes.planet_grass.as_ref();
         // Local ground cover shares one wind sample per view. The sky only uses xyz.
         let mut breeze = Vec3::ZERO;
-        if !scene.earthwork.is_empty() && let Some(source) = &scene.meshes.wind {
+        if (!scene.earthwork.is_empty() || !scene.meshes.perennial.is_empty()) && let Some(source) = &scene.meshes.wind {
             let velocity = source.field.at_time(source.time).sample(Vec3::from(camera.position).as_dvec3());
             breeze = Vec3::new(velocity.x as f32, source.time as f32, velocity.z as f32);
         }
@@ -2185,7 +2212,7 @@ impl Renderer {
                             g.transform
                                 .x_axis
                                 .truncate()
-                                .extend(g.config.slope_start_degrees.to_radians().cos())
+                                .extend(g.config.slope_cosines().0)
                                 .to_array()
                         })
                     },
@@ -2197,7 +2224,7 @@ impl Renderer {
                             g.transform
                                 .y_axis
                                 .truncate()
-                                .extend(g.config.slope_end_degrees.to_radians().cos())
+                                .extend(g.config.slope_cosines().1)
                                 .to_array()
                         })
                     },
@@ -2220,10 +2247,15 @@ impl Renderer {
                         * (c.blade_height_meters[0] + c.blade_height_meters[1])
                         * c.blade_width_meters;
                     let cover = 1. - (-0.5 * area).exp();
-                    [dry, [patch, f32::from_bits(g.config.seed), cover, 0.], waves[0], waves[1]]
+                    [dry, [patch, f32::from_bits(g.config.seed), cover, c.spacing()], waves[0], waves[1]]
                 }),
                 contact: scene.meshes.contact.as_ref().map_or([[0.; 4]; 2], |c| [c.origin, c.params]),
                 contact_body: scene.meshes.contact.as_ref().map_or([[0.; 4]; 32], |c| c.boundary),
+                water_projection: {
+                    let [a,b,metric] = crate::render_occlusion::depth_parameters(scene.clip);
+                    [a, b * metric, 0., 0.]
+                },
+                channel_metric: scene.meshes.channel_materials.as_ref().map_or([0.;4], |m|m.metric),
                 water_film: scene.meshes.water_film.as_deref().copied().unwrap_or_else(crate::planet::wet::Gpu::zeroed),
                 weather_sky: scene.meshes.weather_sky.map_or([0.; 4], |[r,g,b]| [r,g,b,1.]),
                 plant_wind: scene.meshes.plant_wind.as_ref().map_or([[0.; 4]; 4], |a| a.head),
@@ -2246,10 +2278,24 @@ impl Renderer {
                 ],
             }),
         );
+        let mut combined;
+        let chunks = if scene.meshes.perennial.is_empty() {
+            &scene.earthwork
+        } else {
+            combined = scene.earthwork.clone();
+            self.channel.wakes.prepare(
+                &scene.meshes.current_obstacles,
+                scene.meshes.water_film.as_ref().map_or(0., |film| film.water[1]),
+            );
+            crate::planet::hydrography::visible_chunks(
+                &scene.meshes.perennial, vp, &self.channel.wakes, &mut combined,
+            );
+            &combined
+        };
         self.earthwork.prepare(
             &self.device,
             &self.queue,
-            &scene.earthwork,
+            chunks,
             glam::Vec3::from(scene.camera.position),
         );
         let mut dirty = self.geometry.update(&self.visibility.boxes);
@@ -2259,7 +2305,9 @@ impl Renderer {
             self.geometry.vertices.extend_from_slice(&c.walker);
             let end = self.geometry.vertices.len();
             let range = start as u32..end as u32;
-            self.visibility.box_camera.push(range.clone());
+            if c.walker_visible {
+                self.visibility.box_camera.push(range.clone());
+            }
             self.visibility.box_shadow.push(range);
             dirty = Some(dirty.map_or(start, |span| span.start)..end);
         }
@@ -2851,6 +2899,9 @@ impl Renderer {
         }
         self.atmosphere_edges
             .draw(&mut encoder, &composed_view, self.gpu_timing.as_mut());
+        if !self.earthwork.has_water() {
+            self.water_inputs.clear();
+        }
         if let Some(layers) = self.transparency.layers() {
             let attachments: [_; 3] = std::array::from_fn(|i| {
                 Some(wgpu::RenderPassColorAttachment {
@@ -2890,7 +2941,12 @@ impl Renderer {
             );
             self.particles.draw(&mut pass);
             if self.earthwork.has_water() {
-                pass.set_pipeline(&self.earthwork_water_pipeline);
+                let inputs = self.water_inputs.prepare(
+                    &self.device, &composed_view, &self.depth.as_ref().unwrap().2,
+                );
+                pass.set_pipeline(&self.earthwork_water_pipeline[usize::from(reverse)]);
+                pass.set_bind_group(0, &self.bind_group, &[]);
+                pass.set_bind_group(1, inputs, &[]);
                 self.earthwork.draw_water(&mut pass);
             }
         }

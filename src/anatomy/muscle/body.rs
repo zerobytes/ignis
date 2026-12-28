@@ -149,7 +149,11 @@ impl Body {
         let sac = self.pivots[leg.upper].parent.unwrap();
         let hip = self.at(leg.upper);
         let half = hip.x.abs();
-        let rib = self.at(arm.upper).x.abs();
+        let rib = if recipe.version == 2 {
+            recipe.trunk_span() * 0.5
+        } else {
+            self.at(arm.upper).x.abs()
+        };
         let wide = settings.wall_span(half, rib);
 
         let iliac = half * recipe.iliac_flare;

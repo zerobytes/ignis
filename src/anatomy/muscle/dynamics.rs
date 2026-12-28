@@ -79,7 +79,7 @@ fn muscle(
     }
     let id = bundle.unwrap_or_else(|| "biceps_long_left".into());
     let mut body = Body::build(&recipe)?;
-    body.refine_girdle(recipe.bone_girth);
+    body.refine_girdle(&recipe);
     let settings = Settings {
         pose,
         build,
