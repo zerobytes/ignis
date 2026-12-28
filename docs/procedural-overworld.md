@@ -80,8 +80,12 @@ Both sizes keep the same 64 views and the same projected selection rules.
 
 Each layer defines metres per resident cell, candidates per axis, a resident
 radius and a continuous patch field. Its rules multiply the biome weights by
-elevation, slope, patch cover and water-depth bands. Dry terrain can use a
-different set of plants from shallow water within the same biome. Plant roots
+elevation, slope, patch cover and water-depth bands. An optional `biome_weight`
+band applies to the combined weight of the biomes listed in a rule. Its four
+thresholds define the rise, plateau and fall, each within 0–1. This allows
+plants that need interior conditions to thin gradually at biome edges.
+Dry terrain can use a different set of plants from shallow water within the
+same biome. Plant roots
 land on the rendered terrain triangles. Placement is deterministic by global
 cell and seed. Incoming cells are independent, and neighboring cells keep their
 existing plants when the residency window moves.

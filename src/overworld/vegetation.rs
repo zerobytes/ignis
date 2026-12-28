@@ -54,6 +54,8 @@ struct Layer {
 struct Rule {
     species: String,
     biomes: BTreeMap<String, f64>,
+    #[serde(default)]
+    biome_weight: Option<Band>,
     scale: [f32; 2],
     #[serde(default = "everywhere")]
     elevation: Band,
@@ -227,6 +229,10 @@ impl Prepared {
                     || !rule.scale.iter().all(|v| (0.05..=4.).contains(v))
                     || rule.scale[0] > rule.scale[1]
                     || !(0. ..=3.).contains(&rule.bury_meters)
+                    || rule.biome_weight.is_some_and(|band| {
+                        !band.iter().all(|v| (0. ..=1.).contains(v))
+                            || !crate::planet::population::valid_band(band)
+                    })
                     || ![rule.elevation, rule.slope, rule.cover, rule.water_depth]
                         .into_iter()
                         .all(|band| {
@@ -598,8 +604,19 @@ impl PreparedLayer {
                 weights.clear();
                 for ((_, occupancy), rule) in self.rules.iter().zip(&self.spec.rules) {
                     let total = occupancy.iter().map(|&(i, w)| biome[i] * w).sum::<f64>();
+                    let habitat = rule.biome_weight.map_or(1., |window| {
+                        band(
+                            window,
+                            occupancy
+                                .iter()
+                                .map(|&(i, _)| biome[i])
+                                .sum::<f64>()
+                                .clamp(0., 1.),
+                        )
+                    });
                     weights.push(
                         total
+                            * habitat
                             * band(rule.elevation, f64::from(height))
                             * band(rule.slope, slope)
                             * band(rule.cover, cover)
