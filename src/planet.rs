@@ -203,7 +203,8 @@ impl Document {
             if self.version >= 2 {
                 incoming = match op {
                     Relief::Watershed { region } => crate::terrain::surface::outward([
-                        incoming[0] - region.settings.incision_m, incoming[1],
+                        incoming[0] - region.settings.incision_m,
+                        incoming[1] + region.settings.incision_m,
                     ]),
                     Relief::Surface { program } => program.range_meters,
                     Relief::Noise {

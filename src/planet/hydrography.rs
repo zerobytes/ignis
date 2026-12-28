@@ -210,6 +210,7 @@ impl Map {
         let wx = weights(uv.x - base.x);
         let wz = weights(uv.y - base.y);
         let mut river = 0.;
+        let mut channel_stage = None;
         let mut lake = 0.;
         let mut lake_head = 0.;
         let mut inflow = DVec2::ZERO;
@@ -254,7 +255,11 @@ impl Map {
             // both sides into that contour, even for an oblique approach.
             // The rising flank of the spline eases into the unflared river.
             let shore = (lake * 1.65).clamp(0., 1.);
-            (cut, water, above) = field.sample(warped, shore);
+            (cut, water, channel_stage) = field.sample(p, warped, shore, |uv| {
+                crate::terrain_workshop::hydrography::survey(uv, self.w, self.w, |k| {
+                    self.bed[k] + self.cut[k]
+                })
+            });
         }
         // Break up the lake contour by varying the supporting bed near its
         // rim. The spill plane stays level, including at stream mouths.
@@ -264,7 +269,8 @@ impl Map {
             t * t * (3. - 2. * t)
         };
         let soft = self.softness;
-        let join = ease(lake * 2.5) * soft;
+        let basin = ease(lake * 2.5);
+        let join = basin * soft;
         let mut shelf = 0.;
         if soft > 0. && lake > 0. {
             // Compress the surveyed relief on both sides of the strand.
@@ -278,15 +284,17 @@ impl Map {
         }
         cut += shelf + rim * self.incision.min(1.) * 0.095 * noise(point * 1.7, 931);
         let fade = edge.min(1.);
-        let cut = cut.min(self.incision) * fade;
+        let cut = cut.clamp(-self.incision, self.incision) * fade;
         if let Some(h) = bed {
             // A dry neighbour has negative clearance. Blending only positive
             // depths spreads a thin sheet over the whole spline footprint.
             let deficit = (1. - river - lake).max(0.) * 0.046 * self.incision;
             let channel = if channels.is_some() {
-                river = if water.depth_m > 0. { 1. } else { 0. };
+                let column = channel_stage.map_or(0., |level| level - h);
+                above = (-column).max(0.);
+                river = if column > 0. { 1. } else { 0. };
                 flow = DVec2::from(water.velocity_m_s);
-                water.depth_m * fade
+                column.max(0.)
             } else {
                 (water.depth_m - deficit).max(0.) * fade
             };
@@ -296,17 +304,17 @@ impl Map {
                 0.
             };
             water.depth_m = channel.max(inundation);
-            if soft > 0. && lake > 1e-6 {
+            if lake > 1e-6 {
                 let stage = lake_head - h;
-                // A signed dry tip clips at the spill plane. Blend stream
-                // velocity and surface height into the standing water.
-                let delta = channel - stage;
-                if channel > 0. && delta > 0. {
-                    water.depth_m = channel - join * delta.min(channel);
-                }
-                if water.depth_m <= 0. {
-                    above = (-stage).max(0.) / fade;
-                }
+                // The basin imposes its radial level regardless of bank
+                // softness. Only the momentum handoff uses the material.
+                let tip = channel_stage.map_or_else(
+                    || if channel > 0. { channel } else { stage },
+                    |level| level - h,
+                );
+                let signed = stage + (tip - stage).max(0.) * (1. - basin);
+                water.depth_m = signed.max(0.);
+                above = (-signed).max(0.);
                 if self.geology().is_some() {
                     let patch = noise(point * 0.62, 895);
                     let high = 0.58 + 0.29 * patch;
@@ -338,7 +346,7 @@ impl Map {
                 water.discharge_m3_s = 0.;
             }
         }
-        (cut, water, above * fade, mixing)
+        (cut, water, above, mixing)
     }
     pub fn cut(&self, u: DVec3) -> f64 {
         if self.detail > 0 {
@@ -354,6 +362,9 @@ impl Map {
         let mut a = Water::default();
         if let Some(weights) = self.weights(u) {
             let mut lake_head: Option<f64> = None;
+            let mut lake_weight = 0.;
+            let mut river_weight = 0.;
+            let mut head_sum = 0.;
             for (i, t) in weights {
                 let v = self.data.water[i];
                 if let Some(layer) = v.bed && t > 0. {
@@ -362,6 +373,10 @@ impl Map {
                 if v.depth_m > 0. && v.discharge_m3_s == 0. && t > 1e-6 {
                     let head = self.bed[i] + v.depth_m;
                     lake_head = Some(lake_head.map_or(head, |h| h.min(head)));
+                    lake_weight += t;
+                } else if v.discharge_m3_s > 0. {
+                    head_sum += (self.bed[i] + v.depth_m) * t;
+                    river_weight += t;
                 }
                 a.depth_m += v.depth_m * t;
                 a.discharge_m3_s += v.discharge_m3_s * t;
@@ -369,16 +384,18 @@ impl Map {
                     a.velocity_m_s[k] += v.velocity_m_s[k] * t;
                 }
             }
-            // Interpolate the lake elevation across the bank, then clip
-            // against the actual bed. Interpolating depth alone lifts the
-            // shoreline on sloping triangles.
-            if let Some(head) = lake_head
-                && a.discharge_m3_s == 0.
-            {
+            // The coarse path interpolates baked levels over wet samples
+            // only. Dry terrain defines the intersection, never the stage.
+            if river_weight > 0. && self.data.channels.is_some() {
+                let level = (head_sum + lake_weight * lake_head.unwrap_or_default())
+                    / (river_weight + lake_weight);
+                a.depth_m = (level - bed).max(0.);
+            } else if let Some(head) = lake_head && river_weight == 0. {
                 a.depth_m = (head - bed).max(0.);
-                if a.depth_m == 0. {
-                    a.velocity_m_s = [0.; 2];
-                }
+            }
+            if a.depth_m == 0. {
+                a.velocity_m_s = [0.; 2];
+                a.discharge_m3_s = 0.;
             }
         }
         a
@@ -410,21 +427,20 @@ impl Map {
         {
             return true;
         }
-        // The crest can be entirely dry. Resolve the transition from
-        // untouched soil to the carved bank even above the waterline.
+        // Grading can cross from fill to excavation in the middle of a
+        // smooth slope. A change in cut sign is not a shoreline.
         let channel = self.detail > 0 && self.data.channels.is_some();
         let bank = channel && low < self.incision * 0.35;
-        if bank && (a.cut > 0.) != (b.cut > 0.) {
-            return true;
-        }
         let shelf = self.geology().is_some() && length > self.step * 0.35;
-        if !(shelf || bank) || (a.cut.max(b.cut) <= 0. && !self.covers(mid, length)) {
+        if !(shelf || bank) || (a.cut == 0. && b.cut == 0. && !self.covers(mid, length)) {
             return false;
         }
         let cut = self.cut(mid);
         // Compare incision rather than absolute height so unrelated
         // hillside relief cannot consume the river's refinement budget.
-        (shelf && cut > 0.05) || (bank && (cut - (a.cut + b.cut) * 0.5).abs() > finest * 0.06)
+        let tolerance = if high > 0.001 { 0.06 } else { 0.25 };
+        (shelf && cut.abs() > 0.05)
+            || (bank && (cut - (a.cut + b.cut) * 0.5).abs() > finest * tolerance)
     }
 }
 
@@ -458,7 +474,9 @@ pub(super) fn refine(
                     continue;
                 }
                 let (left, right) = (banks[a as usize], banks[b as usize]);
-                if lip && (left.depth.min(right.depth) > 0.001 || left.cut.max(right.cut) <= 0.) {
+                // Only the wet/dry crossing needs the last half-step.
+                // Reserve capacity for rocks even on a wide graded bank.
+                if lip && (left.depth > 0.001) == (right.depth > 0.001) {
                     continue;
                 }
                 let key = (a.min(b), a.max(b));
@@ -467,10 +485,7 @@ pub(super) fn refine(
                     continue;
                 }
                 let mid = (u + v).normalize();
-                let split = if lip {
-                    left.depth.max(right.depth) > 0.001
-                        || (map.cut(mid) - (left.cut + right.cut) * 0.5).abs() > 0.07 * finest
-                } else if length <= map.step * 1.45 {
+                let split = lip || if length <= map.step * 1.45 {
                     map.split_bank(left, right, mid, length, finest)
                 } else {
                     map.covers(mid, length * 1.5)

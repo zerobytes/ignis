@@ -29,11 +29,23 @@ impl Default for ChannelForm {
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Section {
+    pub stage: f64,
     pub radius: f64,
     pub excavation: f64,
     pub bias: f64,
     pub freeboard: f64,
     pub competence: f64,
+}
+
+// Reconstruct the pre-cut terrain in the same coordinates for the axis
+// survey and for the graded cross-section at sub-cell resolution.
+pub(crate) fn survey(uv: DVec2, width: usize, rows: usize, at: impl Fn(usize) -> f64) -> f64 {
+    let uv = uv.clamp(DVec2::ZERO, DVec2::new((width - 1) as f64, (rows - 1) as f64));
+    let x = (uv.x as usize).min(width - 2);
+    let z = (uv.y as usize).min(rows - 2);
+    let row = |i| at(i) + (uv.x - x as f64) * (at(i + 1) - at(i));
+    let i = z * width + x;
+    row(i) + (uv.y - z as f64) * (row(i + width) - row(i))
 }
 
 #[derive(Clone, Copy)]
@@ -48,6 +60,9 @@ struct Span {
     speed: f64,
     q: f64,
 }
+
+// Fraction of a radius available to join the dry lip back to the hillside.
+const SHOULDER: f64 = 0.45;
 
 pub(crate) struct Channels {
     spans: Vec<Span>,
@@ -124,6 +139,7 @@ impl Channels {
             let r = 1. - t;
             let end = b + (c - b) * (t * t * (3. - 2. * t)) + (m * r - n * t) * r * t;
             let to = Section {
+                stage: u.stage * r + v.stage * t,
                 radius: u.radius * r + v.radius * t,
                 excavation: u.excavation * r + v.excavation * t,
                 bias: u.bias * r + v.bias * t,
@@ -132,7 +148,7 @@ impl Channels {
             };
             let delta = end - start;
             let pad = DVec2::splat(
-                (from.radius.max(to.radius) + apron) * (1. + 0.52 * self.form.bank_softness),
+                (from.radius.max(to.radius) + apron) * (1. + SHOULDER + 0.52 * self.form.bank_softness),
             );
             let lo = (start.min(end) - pad - self.origin) / self.step;
             let hi = (start.max(end) + pad - self.origin) / self.step;
@@ -178,9 +194,15 @@ impl Channels {
         self.form.geology
     }
 
-    // The last component is the dry bank's height above the local stage.
-    // Keep it separate from the nonnegative hydraulic depth.
-    pub(crate) fn sample(&self, point: DVec2, shore: f64) -> (f64, Water, f64) {
+    // Bed shape can follow bank noise, but stage and current must use the
+    // true station on the axis. Return an absolute elevation, not a depth.
+    pub(crate) fn sample(
+        &self,
+        position: DVec2,
+        point: DVec2,
+        shore: f64,
+        terrain: impl FnOnce(DVec2) -> f64,
+    ) -> (f64, Water, Option<f64>) {
         let p = (point - self.origin) / self.step;
         let edge = p
             .min_element()
@@ -188,10 +210,15 @@ impl Channels {
             .min((self.cells.len() / self.width) as f64 - 1. - p.y);
         let mut water = Water::default();
         if edge <= 0. {
-            return (0., water, 0.);
+            return (0., water, None);
         }
+        let mut nearest = f64::INFINITY;
+        let mut stage = 0.;
+        let mut direction = DVec2::ZERO;
+        let mut speed = 0.;
         let mut best = 0.;
         let mut bank = 0.;
+        let mut grading = 0_f64;
         let mut competence = 0.;
         let mut inner = 0.;
         let mut margin = 0.;
@@ -208,10 +235,19 @@ impl Channels {
             let core = a.radius + (b.radius - a.radius) * t;
             let radius = core + span.apron * shore;
             let r2 = offset.length_squared() / (radius * radius);
-            if r2 >= (1. + 0.52 * soft).powi(2) {
+            if r2 >= (1. + SHOULDER + 0.52 * soft).powi(2) {
                 continue;
             }
             let along = span.delta * span.inv_len_sq.sqrt();
+            let axis = position - span.start;
+            let station = (axis.dot(span.delta) * span.inv_len_sq).clamp(0., 1.);
+            let distance = (axis - span.delta * station).length_squared();
+            if distance < nearest {
+                nearest = distance;
+                stage = a.stage + (b.stage - a.stage) * station;
+                bank = a.freeboard + (b.freeboard - a.freeboard) * station;
+                direction = along;
+            }
             // Move the deepest line towards the outer bank in bends.
             let side = along.perp_dot(offset) / radius;
             let bias = a.bias + (b.bias - a.bias) * t;
@@ -219,6 +255,7 @@ impl Channels {
             // banks. Ease to zero slope at the join with undisturbed soil.
             let inner_bank = (-side * bias).clamp(-1., 1.);
             let reach = 1. + soft * (0.32 + 0.20 * inner_bank);
+            grading = grading.max(1. - (r2.sqrt() - reach).max(0.) / SHOULDER);
             let lip = 1. - r2 / (reach * reach);
             if lip <= 0. {
                 continue;
@@ -234,14 +271,16 @@ impl Channels {
                 branch = span.branch;
                 capacity = a.excavation + (b.excavation - a.excavation) * t;
                 best = cut;
-                bank = a.freeboard + (b.freeboard - a.freeboard) * t;
                 competence = a.competence + (b.competence - a.competence) * t;
                 inner = inner_bank.max(0.);
                 margin = 1. - profile;
                 // The shallow lateral fan decelerates as it widens.
-                water.velocity_m_s = (along * (span.speed * profile * (core / radius))).to_array();
+                speed = span.speed * profile * (core / radius);
                 water.discharge_m3_s = span.q;
             }
+        }
+        if grading == 0. {
+            return (0., water, None);
         }
         // Blend only independent branches. Summing nearby chords would
         // deepen a single course every time its subdivision changes.
@@ -263,22 +302,21 @@ impl Channels {
             );
             water.bed = Some(bed);
             // Even a thin mantle can keep a low-flow path through an outcrop.
-            bank = bank.min(net * 0.55 + best * margin);
+            bank = bank.min(net * 0.55 + capacity * margin);
             net
         } else {
             (best.min(soil) + (best - soil).max(0.) * self.form.bedrock_erodibility) * fade
         };
-        water.depth_m = (cut - bank).max(0.);
-        if water.depth_m <= 0. {
-            water = Water {
-                bed: water.bed,
-                ..Water::default()
-            };
-        }
-        (cut, water, (bank - cut).max(0.))
+        // Grade both shoulders against the same datum. Restore the hillside
+        // beyond the dry lip. Keep the excavated floor of a receiving lake.
+        let original = terrain((position - self.origin) / self.step);
+        let grade = (original - stage - bank) * grading * grading * (3. - 2. * grading) * fade;
+        let cut = cut + grade.max(grade * (1. - shore));
+        water.velocity_m_s = (direction * speed).to_array();
+        (cut, water, (best > 0.).then_some(stage))
     }
 
-    pub(super) fn bake(&mut self, h: &mut [f64], water: &mut [Water]) {
+    pub(super) fn bake(&mut self, h: &mut [f64], water: &mut [Water], limit: f64) {
         let cell_area = self.step * self.step;
         for (i, v) in water.iter_mut().enumerate() {
             if self.cells[i].is_empty() {
@@ -286,8 +324,11 @@ impl Channels {
             }
             let point = self.origin
                 + DVec2::new((i % self.width) as f64, (i / self.width) as f64) * self.step;
-            let (cut, river, _) = self.sample(point, 0.);
-            if cut <= 0. {
+            let lake = v.depth_m > 0.;
+            let shore = if lake { 1. } else { 0. };
+            let (cut, mut river, stage) = self.sample(point, point, shore, |_| h[i]);
+            let cut = cut.clamp(-limit, limit);
+            if cut == 0. && stage.is_none() {
                 continue;
             }
             let mut soil = self.form.soil_depth_m;
@@ -299,14 +340,16 @@ impl Channels {
                 self.visible += usize::from(bed.cover * bed.exposure >= 0.5);
                 v.bed = Some(bed);
             }
-            self.soil_removed += gross.min(soil) * cell_area;
+            self.deposited += (-gross).max(0.) * cell_area;
+            self.soil_removed += gross.clamp(0., soil) * cell_area;
             self.rock_removed += (gross - soil).max(0.) * cell_area;
             self.exposed += usize::from(gross >= soil);
             h[i] -= cut;
-            if v.depth_m > 0. {
+            if lake {
                 // Preserve the spill elevation where the channel enters a lake.
                 v.depth_m += cut;
-            } else {
+            } else if let Some(level) = stage.filter(|&level| level > h[i]) {
+                river.depth_m = level - h[i];
                 *v = river;
             }
         }

@@ -10,6 +10,7 @@ mod inflow;
 pub use channel::ChannelForm;
 pub use geology::{Bed, Geology, Lithology};
 use channel::{Channels, Section};
+pub(crate) use channel::survey;
 use glam::DVec2;
 use serde_json::{Value, json};
 
@@ -442,12 +443,22 @@ pub(super) fn generate(
         }
         sections.resize(n, Section::default());
         branch.resize(n, usize::MAX);
+        // A spill constrains every reach below it, even when the principal
+        // tributary at a junction comes from a different catchment.
+        let mut ceiling = vec![f64::INFINITY; n];
         for &i in d.order.iter().rev() {
-            if !active(i) || destination[i] == i {
+            if !active(i) {
                 continue;
             }
             let a = upstream[i];
             let p = d.parent[i];
+            if destination[i] == i {
+                ceiling[i] = d.filled[i];
+            }
+            ceiling[p] = ceiling[p].min(ceiling[i]);
+            if destination[i] == i {
+                continue;
+            }
             branch[i] = if branch[a] == usize::MAX { i } else { branch[a] };
             let scale = scale_at(i);
             let width = s.bankfull_width_m * scale;
@@ -476,6 +487,7 @@ pub(super) fn generate(
                 * excavation.min(form.soil_depth_m + excavation * form.bedrock_erodibility)
                 * inland;
             sections[i] = Section {
+                stage: 0.,
                 radius,
                 excavation,
                 // Local fall plus the inherited energy of upstream reaches.
@@ -488,6 +500,19 @@ pub(super) fn generate(
                 } else { 0. },
                 bias: -(bend * 2.8).clamp(-0.75, 0.75),
                 freeboard,
+            };
+        }
+        // Survey the bent axis, not the original D8 route. Work upstream
+        // from fixed lake levels so every tributary shares its junction's
+        // stage and no reach rises in the direction of flow.
+        for &i in &d.order {
+            let p = d.parent[i];
+            sections[i].stage = if destination[i] == i || i == p || !active(i) {
+                d.filled[i]
+            } else {
+                let uv = (centre(i) - DVec2::from(origin)) / step;
+                let level = channel::survey(uv, w, rows, |k| h[k]) - sections[i].freeboard;
+                level.min(ceiling[i]).max(sections[p].stage)
             };
         }
     }
@@ -552,6 +577,7 @@ pub(super) fn generate(
                 sections[p]
             } else {
                 Section {
+                    stage: sections[p].stage,
                     freeboard: 0.,
                     ..sections[i]
                 }
@@ -574,6 +600,7 @@ pub(super) fn generate(
             // first dry node otherwise pinches a diagonal spillway shut.
             if destination[prev] == prev {
                 let lip = Section {
+                    stage: sections[prev].stage,
                     freeboard: 0.,
                     ..sections[i]
                 };
@@ -655,7 +682,7 @@ pub(super) fn generate(
         *y -= c;
     }
     if let Some(field) = channels.as_mut() {
-        field.bake(h, &mut water);
+        field.bake(h, &mut water, s.incision_m);
         length = field.length;
     }
     inflow::spread(&mut water, &basin_cell, w, step, s.current_decay_m, &inlets)?;
