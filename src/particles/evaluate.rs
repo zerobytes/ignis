@@ -53,6 +53,7 @@ pub struct Frame {
     pub materials: Vec<Material>,
     pub stats: Stats,
     pub(crate) rain_impacts: usize,
+    pub(crate) channel_drops: usize,
     pub(crate) weather_start: Option<usize>,
     births: Vec<Birth>,
     compiled: Vec<Coefficients>,
@@ -266,8 +267,13 @@ impl Frame {
         self.stats.clone_from(&source.stats);
         self.weather_start = source.weather_start;
         self.rain_impacts = source.rain_impacts;
+        self.channel_drops = source.channel_drops;
     }
     pub(crate) fn start_weather(&mut self) -> u32 {
+        // Rain and channel spray share a single transient tail and material.
+        if self.weather_start.is_some() {
+            return (self.materials.len() - 1) as u32;
+        }
         let slot = self.materials.len() as u32;
         self.weather_start = Some(self.samples.len());
         self.materials.push(super::default_material());
@@ -275,6 +281,7 @@ impl Frame {
     }
     pub fn clear(&mut self) {
         self.rain_impacts = 0;
+        self.channel_drops = 0;
         self.weather_start = None;
         self.document = None;
         self.tick = None;
@@ -295,6 +302,7 @@ impl Frame {
         wind: Option<&crate::wind::grid::Source>,
     ) {
         self.rain_impacts = 0;
+        self.channel_drops = 0;
         if let Some(start) = self.weather_start.take() {
             self.samples.truncate(start);
             self.materials.pop();

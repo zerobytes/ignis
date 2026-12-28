@@ -71,14 +71,16 @@ impl Wakes {
             return false;
         }
         let len2 = a.pos.xz().distance_squared(b.pos.xz());
-        let floor = 0.055 + dist2 * 0.00048;
+        let floor = 0.034 + dist2 * 0.00053;
         if len2 <= floor * floor {
             return false;
         }
         self.nearby(mid).iter().any(|o| {
             let r = o.radius;
             let d2 = mid.distance_squared(o.center.xz());
-            let target = floor.max(0.23 * r + 0.014 * d2 / r);
+            // Resolve the crests near the body, then relax spacing across
+            // the broad lee. Identical world edges use identical thresholds.
+            let target = floor.max(0.085 * r + 0.017 * d2 / r);
             d2 < (4.4 * r).powi(2) + 0.5 * len2 && len2 > target * target
         })
     }
@@ -147,6 +149,32 @@ impl Wakes {
                         );
                     shear = gain * arm.x;
                 }
+                let breaking = b.breaking();
+                let mut crest = 0.;
+                if breaking > 0. && distance < 28. && u > -1.5 {
+                    // Crossing packets on each shoulder and in the separated jet.
+                    // Derivatives follow the same phase as the displaced mesh.
+                    let envelope = lobe(u - 1.05, v.abs() - 1.04, 0.26, 2.1);
+                    let gain = breaking * fade((28. - distance) / 12.)
+                        * fade((u + 1.5) / 0.95);
+                    if envelope.x * gain > 0.001 {
+                        let seed = crate::procedural_fields::random(b.seed) as f32;
+                        let clock = self.seconds * (std::f32::consts::TAU / 600.);
+                        let (a, ca) = (4.9 * u + 2.3 * v + 19. * seed
+                            - clock * (804. + (seed * 319.).round())).sin_cos();
+                        let (b, cb) = (7.1 * u - 3.9 * v + 43. * seed
+                            - clock * (1387. - (seed * 241.).round())).sin_cos();
+                        let wave = 0.64 * a + 0.36 * b;
+                        let lift = 0.42 * wave + 0.18 * (wave * wave - 0.27);
+                        let tangent = (0.42 + 0.36 * wave) * envelope.x;
+                        shape += gain * Vec3::new(
+                            envelope.x * lift,
+                            envelope.y * lift + tangent * (3.136 * ca + 2.556 * cb),
+                            envelope.z * v.signum() * lift + tangent * (1.472 * ca - 1.404 * cb),
+                        );
+                        crest = gain * envelope.x * fade((wave + 0.1) / 0.9);
+                    }
+                }
                 let amount = support * b.blockage;
                 let amplitude = amount * b.head;
                 rise += amplitude * shape.x;
@@ -160,11 +188,9 @@ impl Wakes {
                 agitation += amount * (sides.x + shear + 0.65 * lee.x + 0.32 * front.x);
                 // Breaking shoulders and the two shear layers seed a
                 // widening streak in the lee. No foam ring around the body.
-                let breaking = fade((current.length() - 0.45) / 1.5)
-                    * fade((b.head / r - 0.035) / 0.22);
                 let trail = lobe(u - 2.45, v, 0.18, 1.45).x;
-                whitewater += amount * breaking
-                    * (0.7 * sides.x + 0.77 * shear + 0.56 * trail + 0.29 * front.x);
+                whitewater += amount * (0.68 * crest + breaking
+                    * (0.65 * sides.x + 0.55 * shear + 0.28 * trail + 0.14 * front.x));
                 weight += amount / d2.max(1.);
             }
         }

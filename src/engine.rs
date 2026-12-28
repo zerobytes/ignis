@@ -2288,6 +2288,9 @@ impl Engine {
         if let Some(world) = &self.simulation.planet {
             frame.meshes.channel_materials.clone_from(&world.channel_materials);
             self.simulation.current_obstacles(&mut frame.meshes.current_obstacles);
+            world.draw_channel_spray(
+                &frame.meshes.current_obstacles, self.simulation.tick, &mut frame.particles,
+            );
             world.draw_surface_water(&mut frame.earthwork, &mut frame.meshes.perennial);
             frame.meshes.water_film = world.water_frame(self.simulation.tick, lighting.effective.snow);
             frame.meshes.planet_grass = world

@@ -2440,7 +2440,7 @@ fn bank_reflection(start:vec4<f32>,ray:vec3<f32>,fallback:vec3<f32>,weight:f32)-
 }
 // Two independently born parcels overlap. A new parcel enters at zero
 // weight, and its domain changes at every birth over the 600 s water clock.
-fn air_parcel(q:vec2<f32>,birth:u32,foot:f32)->vec2<f32> {
+fn air_parcel(q:vec2<f32>,birth:u32,foot:f32)->vec4<f32> {
     let spin=mat2x2<f32>(vec2<f32>(0.8,0.6),vec2<f32>(-0.6,0.8));
     let r=spin*q+vec2<f32>(f32(meadow_hash(birth)&65535u),
                              f32(meadow_hash(birth+91u)&65535u))/1024.;
@@ -2451,10 +2451,11 @@ fn air_parcel(q:vec2<f32>,birth:u32,foot:f32)->vec2<f32> {
     let trail=spin*(jet+vec2<f32>(-ripple.y,ripple.x)*0.043);
     let roll=meadow_wave_noise(trail*4.3)-0.5;
     let fine=meadow_fade(0.085,foot)*(meadow_wave_noise(spin*trail*11.8)-0.5);
-    return vec2<f32>(0.64*cloud+0.29*roll+0.12*fine,0.22*cloud+0.56*roll+0.52*fine);
+    let gradient=transpose(spin*spin)*ripple;
+    return vec4<f32>(0.64*cloud+0.29*roll+0.12*fine,0.22*cloud+0.56*roll+0.52*fine,gradient);
 }
-fn river_air(p:vec2<f32>,flow:vec2<f32>,power:vec2<f32>,foot:f32)->vec2<f32> {
-    if max(power.x,power.y)<0.001 {return vec2<f32>(0.);}
+fn river_air(p:vec2<f32>,flow:vec2<f32>,power:vec2<f32>,foot:f32)->vec4<f32> {
+    if max(power.x,power.y)<0.001 {return vec4<f32>(0.);}
     let clock=globals.film_water.y*2.+0.23*meadow_wave_noise(p*0.78);
     let birth=u32(floor(clock));
     let phase=fract(clock);
@@ -2465,10 +2466,12 @@ fn river_air(p:vec2<f32>,flow:vec2<f32>,power:vec2<f32>,foot:f32)->vec2<f32> {
     let advected=mix(old,new_field,blend)*inverseSqrt(1.-2.*blend*(1.-blend));
     // Air occupies a diffuse near-surface layer. Only the strongest
     // converging streaks can support a separate patch of surface froth.
-    let density=power.x*max(0.,0.82+1.75*advected.x*meadow_fade(0.68,foot));
+    let resolved=meadow_fade(0.68,foot);
+    let plumes=smoothstep(-0.12,0.23,advected.x+0.18*advected.y);
+    let density=power.x*mix(0.47,0.08+1.28*plumes,resolved);
     let streak=smoothstep(0.135,0.39,advected.y+0.14*advected.x);
     let foam=0.62*min(1.,power.y)*smoothstep(0.08,0.29,power.y)*streak*meadow_fade(0.23,foot);
-    return vec2<f32>(density,foam);
+    return vec4<f32>(density,foam,advected.zw);
 }
 fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     let to_eye=globals.view_position.xyz-in.world;
@@ -2514,9 +2517,10 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
         slope+=fine*(current_ripples(p,flow,meadow_wave_noise(p)*4.)*min(0.025/max(0.001,length(flow)),0.034)
             +0.105*globals.film_water.z*rain_rings(p,globals.film_water.y));
     }
-    if entrained.x>0.001 && fine>0. {
-        slope+=min(1.,entrained.x)*fine*0.12*current_ripples(p,stream,2.4)/max(1.,length(stream));
-    }
+    // Break the coherent mirror on steep crests with the same moving
+    // parcels that carry the bubbles. Quiet water retains its reflections.
+    let churn=smoothstep(0.08,0.72,entrained.x);
+    slope+=churn*fine*0.21*entrained.zw;
     slope*=mix(0.24,1.,smoothstep(0.,0.22,depth));
     let pressure=select(vec3<f32>(0.),vec3<f32>(in.rest.x,0.,in.rest.z),in.material_projection_weights.z>1.5);
     let n=normalize(base-pressure-globals.film_x.xyz*slope.x-globals.film_z.xyz*slope.y);
@@ -2529,7 +2533,7 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     let illumination=ambient+direct*max(0.,dot(light,up));
     // Dielectric water. Fresnel is about two percent at normal incidence.
     // Unresolved capillary waves broaden the highlight at the horizon.
-    let rough=0.065+0.085*smoothstep(0.025,0.38,foot);
+    let rough=0.065+0.085*smoothstep(0.025,0.38,foot)+0.36*churn;
     // Taper the coherent reflection over the wet bank independently of
     // absorption. Even a very shallow, muddy pool can obscure the bed.
     let fresnel=0.0204+surface*(0.9796-rough)*pow(1.-facing,5.);

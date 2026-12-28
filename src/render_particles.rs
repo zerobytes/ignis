@@ -18,6 +18,7 @@ pub(crate) struct Gpu {
     key: Option<(Arc<Document>, u64, u32)>,
     pub uploads: u64,
     rain_impacts: usize,
+    channel_drops: usize,
 }
 impl Gpu {
     pub fn new(
@@ -72,6 +73,7 @@ impl Gpu {
             key: None,
             uploads: 0,
             rain_impacts: 0,
+            channel_drops: 0,
         }
     }
     /// Sizes the instance stream for a declared particle budget up front.
@@ -99,6 +101,7 @@ impl Gpu {
         // View-dependent precipitation may be the only sprite source on
         // a planetary surface. It has no authored placement cache key.
         self.rain_impacts = frame.rain_impacts;
+        self.channel_drops = frame.channel_drops;
         let reusable = frame.cache_key().filter(|_| frame.weather_start.is_none());
         if let Some((doc, tick)) = reusable
             && self
@@ -152,6 +155,6 @@ impl Gpu {
         }
     }
     pub fn inspect(&self) -> serde_json::Value {
-        serde_json::json!({"alive":self.staging.len(),"rain_impacts":self.rain_impacts,"instance_stride":80,"capacity_bytes":self.capacity*80,"uploads":self.uploads,"draws":usize::from(!self.staging.is_empty())})
+        serde_json::json!({"alive":self.staging.len(),"rain_impacts":self.rain_impacts,"channel_drops":self.channel_drops,"instance_stride":80,"capacity_bytes":self.capacity*80,"uploads":self.uploads,"draws":usize::from(!self.staging.is_empty())})
     }
 }

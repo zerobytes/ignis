@@ -152,6 +152,7 @@ pub(crate) struct World {
     pub channel_wake_strength: f32,
     pub channel_foam_strength: f32,
     pub channel_aeration_strength: f32,
+    pub channel_spray_strength: f32,
     pub channel_materials: Option<Arc<crate::render::channel::Images>>,
     last_prepare_ms: f64,
     pub config: Config,
@@ -321,6 +322,7 @@ impl World {
             channel_wake_strength: 1.,
             channel_foam_strength: 1.,
             channel_aeration_strength: 1.,
+            channel_spray_strength: 1.,
             last_prepare_ms: 0.,
             config,
             sampler,
@@ -988,6 +990,7 @@ impl World {
             "visited_faces":self.faces,"geometry_immutable_per_tile":true,"geometric_query_only":false});
         report["channel_foam_strength"] = json!(self.channel_foam_strength);
         report["channel_aeration_strength"] = json!(self.channel_aeration_strength);
+        report["channel_spray_strength"] = json!(self.channel_spray_strength);
         report["channel_foam_potential"] = json!(energy.map(|e| e * self.channel_foam_strength));
         report["channel_aeration_potential"] = json!(energy.map(|e| e * self.channel_aeration_strength));
         report

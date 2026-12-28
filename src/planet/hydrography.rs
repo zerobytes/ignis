@@ -3,6 +3,7 @@ use super::*;
 use crate::terrain_workshop::hydrography::{Bed, Geology, Lithology, Network, Settings, Water};
 use glam::{DMat3, DVec2};
 use std::sync::{Arc, Mutex};
+mod spray;
 mod stones;
 mod wakes;
 pub(crate) use wakes::Wakes;
@@ -471,6 +472,7 @@ pub(super) fn bed_vertex(rock: Lithology, bed: Bed, xz: DVec2) -> [f32; 3] {
 /// local frame. No edits to discharge, bed height or collision geometry.
 #[derive(Clone, Copy)]
 pub(crate) struct Obstacle {
+    pub seed: u64,
     pub center: glam::Vec3,
     pub velocity: glam::Vec3,
     pub current: glam::Vec3,
@@ -490,10 +492,12 @@ impl Map {
         let speed = DVec2::from(water.velocity_m_s).length() as f32;
         let froude = speed / (self.gravity * depth.max(0.055)).sqrt();
         let rough = water.bed.map_or(0.25, |b| b.exposure.max(0.65 * b.gravel));
-        wakes::fade((speed - 0.65) / 1.45)
+        // Fast flow alone can remain clear. Reserve a small background
+        // contribution for exposed riffles, independent of obstacle impacts.
+        wakes::fade((speed - 0.85) / 1.8)
             * wakes::fade((depth - 0.01) / 0.07)
-            * wakes::fade((froude - 0.72) / 0.78)
-            * (0.39 + 0.34 * rough)
+            * wakes::fade((froude - 0.92) / 0.95)
+            * (0.035 + 0.22 * rough * rough)
     }
 
     pub(super) fn current(&self, anchor: residency::Anchor, water: Water) -> glam::Vec3 {
@@ -503,6 +507,11 @@ impl Map {
 }
 
 impl Obstacle {
+    fn breaking(self) -> f32 {
+        wakes::fade((self.current.x.hypot(self.current.z) - 0.65) / 1.65)
+            * wakes::fade((self.head / self.radius - 0.04) / 0.24)
+    }
+
     pub fn wet(
         lo: glam::Vec3,
         hi: glam::Vec3,
@@ -533,6 +542,7 @@ impl Obstacle {
                 .min(0.56 * radius).min(0.46 * depth).min(0.29) * gain
         } else { 0. };
         Some(Self {
+            seed: u64::from(radius.to_bits()),
             center,
             velocity,
             current,
@@ -776,7 +786,7 @@ pub(crate) fn visible_chunks(
                         aeration: p.aeration,
                     }
                 });
-                wakes.emit(face, 3, *optics, &mut vertices);
+                wakes.emit(face, 5, *optics, &mut vertices);
                 if vertices.len() >= 393216 { flush(&mut vertices); }
             }
             continue;

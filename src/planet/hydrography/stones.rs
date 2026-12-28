@@ -233,7 +233,7 @@ pub(in crate::planet) fn place(
             map.current(anchor, water),
             map.gravity,
         ) {
-            obstacles.push(body);
+            obstacles.push(super::Obstacle { seed, ..body });
         }
         faces.extend(rock.triangles.into_iter().map(|f| f.map(|i| base + i)));
     }

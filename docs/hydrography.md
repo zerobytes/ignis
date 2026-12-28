@@ -380,7 +380,7 @@ forces and water inventory stay unchanged. No trail persists after removal.
   and [free-surface profiles around cylinders](https://pdfs.semanticscholar.org/ddfe/92e40ad5906badbc626d35690da1d13ae06c.pdf#page=12).
 - A 32 by 32 index of 6 m cells limits the search to 24 influences per
   cell, prioritizing live bodies. Within 32 m, shared edges near obstacles
-  can split up to three times. Beyond that the existing mesh carries the
+  can split up to five times. Beyond that the existing mesh carries the
   disturbance, fading over 60–94 m. Dry points retain their original
   elevation. Rock footprints use the permanent water level.
 - The project field `channel_wake_strength` defaults to 1. Set 0 to skip
@@ -392,24 +392,29 @@ forces and water inventory stay unchanged. No trail persists after removal.
 
 ### Breaking water
 
-The planet project link exposes two independent scales from 0 (off)
-through 1 (default) to 2. Neither changes wave height.
+The planet project link exposes three independent scales from 0 (off)
+through 1 (default) to 2. Wave height follows the hydraulic wake.
 
 - `channel_aeration_strength` models light scattered by suspended bubbles
   along the refracted ray in the top 34 cm. The bed grows less distinct
   with optical path length. The water still reflects the sky and objects.
 - `channel_foam_strength` covers a fraction of the surface in the strongest
   streaks, reducing both reflection and transmission.
+- `channel_spray_strength` controls the amount of airborne spray at breaking
+  shoulders. Droplets use the same instanced particle stream as precipitation
+  and can appear in dry weather.
 
 Turning off obstacle wakes still permits whitewater on fast shallow reaches.
-`inspect_planet_runtime` reports both scales and the source estimates
+`inspect_planet_runtime` reports all three scales and the source estimates
 `channel_aeration_potential` and `channel_foam_potential` at the actor
 before local obstacles and shading.
 
 The renderer estimates aeration from speed, depth, rock and gravel
 exposure, and the Froude number `speed / sqrt(gravity * depth)`. The depth
-term has a 5.5 cm floor. A speed ramp from 0.65 to 2.1 m/s and a Froude
-ramp from 0.72 to 1.5 suppress slow films and deep quiet reaches. The
+term has a 5.5 cm floor. A speed ramp from 0.85 to 2.65 m/s and a Froude
+ramp from 0.92 to 1.87 suppress slow films and deep quiet reaches.
+Exposed rough bed raises the background potential quadratically, with
+a ceiling of 0.255 before the project scales. The
 second source is pressure relative to obstacle radius and incident speed,
 concentrated along the shoulders and downstream shear layers. These
 thresholds are visual tuning parameters. They do not predict air volume.
@@ -419,3 +424,15 @@ offset. The sequence wraps with the existing 600 second water clock.
 Both components receive sun, shadow and ambient light. These are optical
 approximations with no persistent inventory or transport after the source
 disappears. The regional river does not add a dye to Earthwork liquid columns.
+
+Within 28 m two crossing wave trains modulate the shoulder height and
+normal in the flow frame. Breaking crests increase local scattering.
+The spray pass samples water on both sides of up to 32 nearby obstacles
+within 26 m. It reconstructs up to 768 drops from the last half second of
+simulation ticks. Their launch energy derives from the obstacle head.
+Gravity acts relative to a local downhill tangent estimated over one metre.
+Capture metadata reports the number of submitted droplets separately from
+precipitation under `adapter.particles.channel_drops`. This is a frame
+count before occlusion. A moving emitter uses its current velocity
+to estimate the launch position. Drops have no secondary collision solver,
+mass exchange or feedback into discharge.
