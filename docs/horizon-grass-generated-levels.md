@@ -115,20 +115,12 @@ simulate buoyancy, individual stem inertia or underwater turbulence.
 
 ## Distant meadow
 
-Generated planet fields also rasterize the resident terrain into a coarse
-384 × 384 lattice when the root window moves. Each accepted sample stores
-a position and two packed grades in 16 bytes (2.25 MiB maximum GPU buffer).
-It uses the near field's regional, slope, habitat and hydrographic filters.
-The grid is fixed to the grass anchor and independent of camera rotation.
+The terrain evaluates grass in the grass anchor's coordinates. Its base
+coverage uses the recipe's blade area per square metre. The surface grain
+uses the same root cell pitch, seed and hash as the generated field, plus
+a finer rotated octave. Pixel footprint filters both toward their mean.
+Authored dry patches and wind crests continue across the geometry fade.
 
-One instanced draw renders two triangles per sample with a cutout silhouette
-and no extra shadow pass. The cards follow the grade, receive shadows, sample
-wind and snow, and suppress wind under water. They approximate the canopy
-without simulating individual stems or contacts. They overlap the blade fade
-from 0.72 × fade start to 0.9 × fade end, thinning from 1.75 to 2.75 × fade
-end. The window follows the player, so a detached camera can leave it.
-The terrain retains filtered variation and reduced wet soil glare under
-dense cover. Open water retains its own reflection.
-
-The renderer's planet grass statistic `meadow_tufts` counts resident
-instances submitted before vertex rejection, not visible tufts.
+This is a statistical surface approximation. It does not reproduce each
+blade, its parallax or the silhouette above a ridge. It requires no second
+root lattice, camera-facing cards or additional draw call.

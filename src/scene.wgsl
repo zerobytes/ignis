@@ -66,6 +66,20 @@ fn meadow_corner(c:vec2<i32>,seed:u32)->f32{
 fn meadow_fade(cell:f32,footprint:f32)->f32{
     return 1.0-smoothstep(0.25*cell,0.7*cell,footprint);
 }
+// Use the same cell identity as field_surface. Interpolate cell variation
+// instead of drawing a camera-facing silhouette for a group of plants.
+fn meadow_cell(c:vec2<i32>,seed:u32)->f32 {
+    let id=meadow_hash(bitcast<u32>(c.x)^(bitcast<u32>(c.y)*0x9e3779b9u)^seed);
+    return f32(meadow_hash(id)&65535u)/65536.-0.5;
+}
+fn meadow_grain(q:vec2<f32>,seed:u32)->f32 {
+    let c=vec2<i32>(floor(q));
+    let f=fract(q);
+    let w=f*f*(3.-2.*f);
+    let a=mix(meadow_cell(c,seed),meadow_cell(c+vec2<i32>(1,0),seed),w.x);
+    let b=mix(meadow_cell(c+vec2<i32>(0,1),seed),meadow_cell(c+vec2<i32>(1,1),seed),w.x);
+    return mix(a,b,w.y);
+}
 fn meadow_patch(xz:vec2<f32>,footprint:f32)->f32{
     let seed=bitcast<u32>(globals.grass_far[1].y);
     var sum=0.0;var amp=0.5;var q=xz/globals.grass_far[1].x;var cell=globals.grass_far[1].x;
@@ -1980,16 +1994,22 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
         // past the blades, so the field does not end where they thin out.
         let cover=globals.grass_far[1].z;
         if cover>0.0 {
-            // Smooth grain at about a blade's spacing. Near the eye the real
-            // blades stand in front of it, and its cells would read as
-            // squares; far away single blades fade before they alias, and
-            // the tuft scale stays.
-            let grain=meadow_wave_noise(p.xz/0.14+vec2<f32>(3.0,11.0));
-            let d=distance(in.world,globals.view_position.xyz);
-            let fine=mix(0.5,grain,smoothstep(6.0,14.0,d)*(1.0-smoothstep(55.0,120.0,d))*meadow_fade(0.14,ground_footprint));
-            let tuft=mix(0.5,meadow_wave_noise(p.xz/1.6+vec2<f32>(31.0,7.0)),meadow_fade(1.6,ground_footprint));
-            let swath=mix(0.5,meadow_wave_noise(p.xz/6.4+vec2<f32>(43.,9.)),meadow_fade(6.4,ground_footprint));
-            meadow*=mix(1.0,(0.38+0.44*fine)*(0.6+0.8*tuft)*(0.75+0.5*swath),cover);
+            // Filter each scale toward zero variation, keeping mean coverage
+            // fixed even when the camera looks straight down at the field.
+            let pitch=max(globals.grass_far[1].w,0.001);
+            let seed=bitcast<u32>(globals.grass_far[1].y);
+            let cells=p.xz/pitch;
+            let cell_weight=meadow_fade(pitch,ground_footprint);
+            let leaf_weight=meadow_fade(pitch*0.25,ground_footprint);
+            var variation=0.;
+            if cell_weight>0. {
+                variation+=0.46*cell_weight*meadow_grain(cells-0.5,seed);
+            }
+            if leaf_weight>0. {
+                let fine=vec2<f32>(0.8*cells.x+0.6*cells.y,0.8*cells.y-0.6*cells.x);
+                variation+=0.64*leaf_weight*meadow_grain(fine*4.,seed^0x85ebca6bu);
+            }
+            meadow*=mix(1.,0.60+variation,cover);
             // Wet turf scatters the highlight. Keep the open water surface intact.
             let turf=slope*region*height*cover*(1.-snow)*(1.-smoothstep(0.01,0.12,film.water_depth));
             soil_exposure=1.-0.92*turf;

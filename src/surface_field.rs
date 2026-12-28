@@ -661,7 +661,6 @@ pub struct Stats {
     pub visible_blocks: usize,
     pub buried_by_snow: bool,
     pub hydraulic_bend: bool,
-    pub meadow_tufts: usize,
     pub selected_sites: usize,
     pub triangles: usize,
     pub gpu_bytes: u64,
@@ -681,9 +680,7 @@ pub struct Stats {
 }
 pub(crate) struct Gpu {
     pack: Arc<Pack>,
-    meadow: Option<wgpu::Buffer>,
     pipeline: wgpu::RenderPipeline,
-    meadow_pipelines: Option<[wgpu::RenderPipeline; 2]>,
     shadow: wgpu::RenderPipeline,
     reverse_pipeline: wgpu::RenderPipeline,
     reverse_depth: bool,
@@ -876,7 +873,6 @@ impl Variant {
 pub(crate) struct FieldPipelines {
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
-    meadow_pipelines: Option<[wgpu::RenderPipeline; 2]>,
     reverse_pipeline: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
     /// Compacted per-occurrence draws, then per-organ draws; normal and reverse depth.
@@ -1035,7 +1031,6 @@ pub(crate) fn pipelines(
             write_mask: wgpu::ColorWrites::ALL,
         })];
         let make = |shadow: bool, reverse: bool, compacted: Option<&'static str>| {
-            let meadow = compacted == Some("vs_meadow");
             crate::render_pipelines::render(device, &wgpu::RenderPipelineDescriptor {
                 label: Some("IGFLD1 mesh field"),
                 layout: Some(if shadow { &shadow_pl } else { &pl }),
@@ -1055,7 +1050,7 @@ pub(crate) fn pipelines(
                         constants: &[("uniform_material", 1.)],
                         ..Default::default()
                     },
-                    buffers: if variant.shared && !meadow {
+                    buffers: if variant.shared {
                         &[]
                     } else {
                         &field_buffers
@@ -1063,9 +1058,7 @@ pub(crate) fn pipelines(
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
-                    entry_point: Some(if meadow {
-                        "fs_meadow"
-                    } else if shadow {
+                    entry_point: Some(if shadow {
                         "fs_shadow"
                     } else if front_only {
                         "fs_field_front"
@@ -1083,7 +1076,7 @@ pub(crate) fn pipelines(
                     targets: if shadow { &[] } else { &targets },
                 }),
                 primitive: wgpu::PrimitiveState {
-                    cull_mode: (front_only && !shadow && !meadow).then_some(wgpu::Face::Back),
+                    cull_mode: (front_only && !shadow).then_some(wgpu::Face::Back),
                     ..Default::default()
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
@@ -1113,19 +1106,14 @@ pub(crate) fn pipelines(
                 make(false, true, Some("vs_field_organ")),
             ]
         });
-        let meadow_pipelines = sheet.then(|| {
-            [false, true].map(|reverse| make(false, reverse, Some("vs_meadow")))
-        });
         FieldPipelines {
             layout,
             pipeline,
-            meadow_pipelines,
             reverse_pipeline,
             shadow,
             compact_pipelines,
         }
 }
-pub(crate) const MEADOW_SIDE: usize = 384;
 impl Gpu {
     pub fn new(
         device: &wgpu::Device,
@@ -1151,7 +1139,7 @@ impl Gpu {
         } else {
             Faces::Front
         };
-        let mut gpu = Self::new_with_exclusion(
+        Self::new_with_exclusion(
             device,
             queue,
             scene,
@@ -1160,25 +1148,7 @@ impl Gpu {
             frame.pack.clone(),
             frame.exclusion.as_deref(),
             faces,
-        )?;
-        if frame.config.rendering.generated() {
-            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("Distant meadow roots"),
-                size: (MEADOW_SIDE * MEADOW_SIDE * 16) as u64,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            gpu.stats.gpu_bytes += buffer.size();
-            gpu.meadow = Some(buffer);
-            gpu.upload_meadow(queue, frame);
-        }
-        Ok(gpu)
-    }
-    fn upload_meadow(&mut self, queue: &wgpu::Queue, frame: &crate::planet::grass::Frame) {
-        self.stats.meadow_tufts = frame.meadow.len();
-        if let Some(buffer) = &self.meadow && !frame.meadow.is_empty() {
-            queue.write_buffer(buffer, 0, bytemuck::cast_slice(frame.meadow.as_slice()));
-        }
+        )
     }
     #[allow(clippy::too_many_arguments)]
     fn new_with_exclusion(
@@ -1390,7 +1360,6 @@ impl Gpu {
         let FieldPipelines {
             layout,
             pipeline,
-            meadow_pipelines,
             reverse_pipeline,
             shadow,
             compact_pipelines,
@@ -1472,9 +1441,7 @@ impl Gpu {
         let _ = queue;
         Ok(Self {
             pack,
-            meadow: None,
             pipeline,
-            meadow_pipelines,
             shadow,
             reverse_pipeline,
             reverse_depth: false,
@@ -1544,7 +1511,6 @@ impl Gpu {
                 .and_then(|c| c.plant_mask.as_ref())
                 .ok_or_else(|| anyhow::anyhow!("Grass mask missing"))?;
             queue.write_buffer(&self.mask_buffer, 0, bytemuck::cast_slice(mask));
-            self.upload_meadow(queue, frame);
             self.bounds = field_bounds(&frame.pack);
             self.stats.population = mask.iter().map(|m| m.count_ones() as usize).sum();
             self.pack = frame.pack.clone();
@@ -1781,14 +1747,6 @@ impl Gpu {
         shadow: bool,
     ) {
         if self.stats.buried_by_snow { return; }
-        if !shadow && let (Some(buffer), Some(pipelines)) = (&self.meadow, &self.meadow_pipelines) {
-            pass.set_pipeline(&pipelines[usize::from(self.reverse_depth)]);
-            pass.set_bind_group(0, scene, &[]);
-            pass.set_bind_group(1, &self.bind, &[]);
-            pass.set_bind_group(crate::render_wind::GROUP, wind, &[]);
-            pass.set_vertex_buffer(0, buffer.slice(..));
-            pass.draw(0..6, 0..self.stats.meadow_tufts as u32);
-        }
         pass.set_pipeline(if shadow {
             &self.shadow
         } else if self.compact_active() {

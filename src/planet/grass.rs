@@ -384,7 +384,6 @@ pub(crate) struct State {
     pub anchor: Anchor,
     pub origin_cells: [i32; 2],
     pub pack: Arc<Pack>,
-    pub meadow: Arc<Vec<[u32; 4]>>,
     pub templates: Arc<Templates>,
     pub sources: Arc<Vec<Source>>,
 }
@@ -396,7 +395,6 @@ pub(crate) struct Frame {
     pub config: Config,
     pub exclusion: Option<Arc<super::groundcover::Baked>>,
     pub pack: Arc<Pack>,
-    pub meadow: Arc<Vec<[u32; 4]>>,
     pub source_hash: [u8; 32],
     pub transform: Mat4,
     pub radius: f32,
@@ -434,7 +432,6 @@ impl State {
                 }),
             exclusion: self.exclusion.clone(),
             pack: self.pack.clone(),
-            meadow: self.meadow.clone(),
             transform: Mat4::from_rotation_translation(q, self.anchor.origin_in(current).as_vec3()),
             radius: self.anchor.radius as f32,
             terrain_materials: materials as u32,

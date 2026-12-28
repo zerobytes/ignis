@@ -2247,7 +2247,7 @@ impl Renderer {
                         * (c.blade_height_meters[0] + c.blade_height_meters[1])
                         * c.blade_width_meters;
                     let cover = 1. - (-0.5 * area).exp();
-                    [dry, [patch, f32::from_bits(g.config.seed), cover, 0.], waves[0], waves[1]]
+                    [dry, [patch, f32::from_bits(g.config.seed), cover, c.spacing()], waves[0], waves[1]]
                 }),
                 contact: scene.meshes.contact.as_ref().map_or([[0.; 4]; 2], |c| [c.origin, c.params]),
                 contact_body: scene.meshes.contact.as_ref().map_or([[0.; 4]; 32], |c| c.boundary),
