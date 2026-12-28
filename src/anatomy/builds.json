@@ -6,12 +6,12 @@
   },
   "bodybuilder": {
     "stature_scale": 1.0,
-    "frame": {"shoulders":1.33,"chest":1.24,"waist":1.01,"hips":1.13,"limb_width":1.24,"arm_length":1.0,"leg_length":1.0,"neck":1.30,"head_forward":0.0,"jaw":1.0,"shoulder_lift":0.017,"arm_bulk":0.19,"stance":0.018},
+    "frame": {"shoulders":1.33,"chest":1.24,"waist":1.01,"hips":1.13,"limb_width":1.24,"arm_length":1.0,"leg_length":1.0,"neck":1.30,"head_forward":0.0,"jaw":1.0,"arm_outset":0.023,"shoulder_lift":0.029,"arm_bulk":0.19,"stance":0.018},
     "growth": {"chest":1.96,"abdomen":1.42,"back":1.84,"shoulders":1.89,"arms":1.88,"forearms":1.47,"hips":1.36,"thighs":1.79,"calves":1.57,"neck":1.27}
   },
   "orc": {
     "stature_scale": 1.30,
-    "frame": {"shoulders":1.67,"chest":1.69,"waist":1.36,"hips":1.45,"limb_width":1.56,"arm_length":1.14,"leg_length":0.93,"neck":1.78,"head_forward":0.064,"jaw":1.46,"head_drop":0.034,"shoulder_lift":0.025,"arm_bulk":0.46,"stance":0.035},
+    "frame": {"shoulders":1.67,"chest":1.69,"waist":1.36,"hips":1.45,"limb_width":1.56,"arm_length":1.14,"leg_length":0.93,"neck":1.59,"head_forward":0.043,"jaw":1.23,"head_drop":0.018,"arm_outset":0.021,"shoulder_lift":0.032,"arm_bulk":0.46,"stance":0.035},
     "growth": {"chest":1.83,"abdomen":1.52,"back":1.68,"shoulders":1.79,"arms":1.68,"forearms":1.73,"hips":1.36,"thighs":1.48,"calves":1.47,"neck":1.42}
   }
 }

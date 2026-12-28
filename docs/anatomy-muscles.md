@@ -998,3 +998,31 @@ and scale 1.5 adds 10 mm forward at a fully mobile peak. Mirror the lateral
 component for the opposite side. Author the vector in the mesh frame.
 This bias is independent of the optional thickness axis and reverses below
 scale one. It does not compute bone contact.
+
+### Shoulder and sheet controls
+
+`frame.arm_outset` is the lateral offset per elbow as a fraction of
+source stature (0–0.04, default zero). It fades in from the shoulder and
+continues down the forearm. Use this for an open stance independently of
+arm thickness. It is a rest-space adjustment, not joint rotation. The
+neck warp distinguishes posterior support from forward facial translation.
+Shoulder lift acts most strongly on the medial posterior girdle.
+
+`anatomy.growth.radial_gain` (optional, 0–1, default one) attenuates
+centreline expansion before adding the projection term. For a flat fan
+use a transverse path across the sheet, a small radial gain and a broad
+projection away from the support. This avoids amplifying the initial
+convexity as much as fusiform growth would. The projection still obeys
+mobility and protected ends. Use the same path for adjacent slips when
+their independently fitted axes would create discontinuous peaks.
+
+For the external atlas study (millimetres, Z up, negative Y forward),
+the heavy builds use zero radial gain on the pectoralis major and upper
+trapezius. The transverse paths run from the midline toward each arm,
+with lengths of 190 and 177 mm respectively times the shoulder factor.
+Pectoral projection is forward, strongest on the clavicular slip and
+weakest on the abdominal slip. For the upper trapezius, taper upward
+motion with smoothstep over the first 85 mm above the inferior edge
+and fade it toward the spine. These are authoring choices in the local
+catalogue recipe. The templates alone supply frame and group scales,
+without mesh-specific paths, masks or atlas geometry.

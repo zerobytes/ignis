@@ -29,13 +29,17 @@ pub struct MuscleGrowth {
     /// Broaden the belly around its peak without moving protected attachments.
     #[serde(default)]
     pub fullness: f32,
+    /// Optional gain for centreline expansion alone (defaults to one).
+    pub radial_gain: Option<f32>,
 }
 
 impl MuscleGrowth {
     /// Keep vertex order for the source indices, weights and material coordinates.
     pub fn deform(&self) -> Result<Vec<[f32; 3]>> {
         let n = self.positions.len();
+        let gain = self.radial_gain.unwrap_or(1.);
         if !(1..=131072).contains(&n)
+            || !(0.0..=1.).contains(&gain)
             || !(2..=64).contains(&self.path.len())
             || !(0.5..=2.).contains(&self.scale)
             || !(0.0..=1.).contains(&self.fullness)
@@ -120,7 +124,7 @@ impl MuscleGrowth {
             };
             let falloff = x * x * (3. - 2. * x);
             let profile = falloff + self.fullness * falloff * (1. - falloff);
-            let offset = (direction + projection) * profile;
+            let offset = (direction * gain + projection) * profile;
             *p = (v + offset * (weight * (self.scale - 1.))).into();
         }
         Ok(out)
