@@ -6,7 +6,9 @@ impl Engine {
             || config
                 .appearance
                 .as_ref()
-                .is_some_and(|appearance| appearance.ground_cover.is_some())
+                .is_some_and(|appearance| {
+                    appearance.ground_cover.is_some() || !appearance.ground_cover_layers.is_empty()
+                })
         {
             return Err(invalid(
                 "Open the overworld through its file loader to resolve project assets",

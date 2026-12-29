@@ -24,20 +24,70 @@ pub struct Settings {
     pub relief_meters: f32,
     pub patch_meters: u32,
     pub biomes: BTreeMap<String, f32>,
+    #[serde(default = "default_minimum_cover")]
+    pub minimum_cover: f32,
     #[serde(default)]
     pub grass_suppression: f32,
 }
 
+fn default_minimum_cover() -> f32 {
+    0.24
+}
+
 #[derive(Clone)]
 pub(crate) struct Prepared {
+    pub layers: Vec<Layer>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Layer {
     pub material: Arc<PlanarOverlay>,
     occupancy: [f32; MAX_BIOMES],
     patch: Compiled,
+    minimum_cover: f32,
     grass_suppression: f32,
 }
 
 impl Prepared {
     pub fn load(
+        world: &super::Config,
+        resolve: impl Fn(&str) -> Result<PathBuf>,
+    ) -> Result<Option<Self>> {
+        let Some(appearance) = &world.appearance else {
+            return Ok(None);
+        };
+        let settings = appearance.ground_cover.iter().chain(&appearance.ground_cover_layers);
+        if settings.clone().count() > 2 {
+            return Err(invalid("Overworld supports at most two ground cover layers"));
+        }
+        let layers = settings
+            .map(|settings| Layer::load(settings, world, &resolve))
+            .collect::<Result<Vec<_>>>()?;
+        for (index, layer) in layers.iter().enumerate() {
+            if layers[..index].iter().any(|previous| {
+                previous.occupancy.iter().zip(layer.occupancy)
+                    .any(|(&a, b)| a > 0. && b > 0.)
+            }) {
+                return Err(invalid("Ground cover layers must target distinct biomes"));
+            }
+        }
+        Ok((!layers.is_empty()).then_some(Self { layers }))
+    }
+
+    pub fn grass_share(&self, point: Position, weights: [f64; MAX_BIOMES]) -> Result<f32> {
+        let mut share = 1.;
+        for layer in &self.layers {
+            if layer.grass_suppression > 0. {
+                share -= layer.grass_suppression * layer.mask(point, weights, 0.)?;
+            }
+        }
+        Ok(share.clamp(0., 1.))
+    }
+
+}
+
+impl Layer {
+    fn load(
         settings: &Settings,
         world: &super::Config,
         resolve: impl Fn(&str) -> Result<PathBuf>,
@@ -47,6 +97,7 @@ impl Prepared {
             || !(0. ..=0.05).contains(&settings.relief_meters)
             || !(16..=1024).contains(&settings.patch_meters)
             || !settings.patch_meters.is_power_of_two()
+            || !(0. ..=1.).contains(&settings.minimum_cover)
             || !(0. ..=1.).contains(&settings.grass_suppression)
             || settings.biomes.is_empty()
         {
@@ -132,6 +183,7 @@ impl Prepared {
                 ],
             }),
             patch,
+            minimum_cover: settings.minimum_cover,
             occupancy,
             grass_suppression: settings.grass_suppression,
         })
@@ -154,14 +206,7 @@ impl Prepared {
             t * t * (3. - 2. * t)
         };
         Ok(share as f32
-            * (0.24 + 0.76 * smooth((roll - 0.22) / 0.47))
+            * (self.minimum_cover + (1. - self.minimum_cover) * smooth((roll - 0.22) / 0.47))
             * (1. - smooth((slope - 18.) / 26.)))
-    }
-
-    pub fn grass_share(&self, point: Position, weights: [f64; MAX_BIOMES]) -> Result<f32> {
-        if self.grass_suppression == 0. {
-            return Ok(1.);
-        }
-        Ok(1. - self.grass_suppression * self.mask(point, weights, 0.)?)
     }
 }

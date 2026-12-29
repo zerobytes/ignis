@@ -53,6 +53,8 @@ pub struct Appearance {
     pub rock_material_resolution: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ground_cover: Option<ground_cover::Settings>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ground_cover_layers: Vec<ground_cover::Settings>,
     /// Legacy surface material. Accepted when loading older worlds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub water_material: Option<Material>,
@@ -415,7 +417,11 @@ impl Source {
         let ground_cover = self
             .ground_cover
             .as_ref()
-            .map(|cover| cover.mask(horizontal, sample.weights, 0.))
+            .map(|cover| {
+                cover.layers.iter().try_fold(0., |total, layer| {
+                    Ok::<_, crate::model::Error>(total + layer.mask(horizontal, sample.weights, 0.)?)
+                })
+            })
             .transpose()?;
         Ok(serde_json::json!({
             "position": point, "height_meters": sample.height, "climate": sample.climate,
@@ -650,6 +656,7 @@ impl Tile {
             .then(|| Self::slopes(origin, &vertices, source))
             .transpose()?;
         let mut samples = Vec::with_capacity(crate::materials::recipe::sample_count(TEXTURE));
+        let mut active_ground_layers = [false; 2];
         for z in 0..tex {
             for x in 0..tex {
                 let offset = [x, z].map(|s| {
@@ -669,14 +676,23 @@ impl Tile {
                     ..Default::default()
                 };
                 if let Some(cover) = &source.ground_cover {
-                    sample.response[1] = cover.mask(point, weights, slope)?;
+                    sample.response[1] = 0.;
+                    // Masks use spare channels in the atlas, separate from the
+                    // height and emission of the sampled surface layers.
+                    for (index, layer) in cover.layers.iter().enumerate() {
+                        let weight = layer.mask(point, weights, slope)?;
+                        if index == 0 {
+                            sample.response[1] = weight;
+                        } else {
+                            sample.emission[0] = weight;
+                        }
+                        active_ground_layers[index] |= weight > 0.;
+                    }
                 }
                 samples.push(sample);
             }
         }
         let appearance = source.config.appearance.as_ref();
-        let use_ground_cover =
-            source.ground_cover.is_some() && samples.iter().any(|sample| sample.response[1] > 0.);
         let mut ground_material = crate::terrain_workshop::atlas_material(samples, TEXTURE)?;
         if appearance.is_some_and(|a| a.terrain_grain) {
             ground_material.terrain_grain = Some([1.5 / f32::from(TEXTURE),
@@ -684,11 +700,12 @@ impl Tile {
         } else {
             ground_material.detail = appearance.and_then(|a| a.terrain_detail.clone());
         }
-        if use_ground_cover {
-            ground_material.planar_overlay = source
-                .ground_cover
-                .as_ref()
-                .map(|cover| cover.material.clone());
+        if let Some(cover) = &source.ground_cover {
+            for (index, layer) in cover.layers.iter().enumerate() {
+                if active_ground_layers[index] {
+                    ground_material.planar_overlays[index] = Some(layer.material.clone());
+                }
+            }
         }
         let ground = mesh(id, vertices, faces, Some(uv), ground_material);
         let water = water::surface(&ground.geometry, &water, &source.config.biomes);

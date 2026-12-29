@@ -49,7 +49,7 @@ pub const SHADOW_SCENE_VERSION: u32 = 122;
 pub struct Material {
     #[serde(skip)]
     #[schemars(skip)]
-    pub planar_overlay: Option<Arc<recipe::PlanarOverlay>>,
+    pub planar_overlays: [Option<Arc<recipe::PlanarOverlay>>; 2],
     /// Converts padded terrain-atlas UVs to one normalized, periodic terrain tile.
     #[serde(skip)]
     #[schemars(skip)]
@@ -181,7 +181,7 @@ impl PartialEq for Material {
             (None, None) => true,
             (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
             _ => false,
-        }) && (match (&self.planar_overlay, &other.planar_overlay) {
+        }) && self.planar_overlays.iter().zip(&other.planar_overlays).all(|pair| match pair {
             (None, None) => true,
             (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
             _ => false,
@@ -416,18 +416,18 @@ impl Material {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             _ => false,
         };
-        let overlay = match (&self.planar_overlay, &other.planar_overlay) {
+        let overlays = self.planar_overlays.iter().zip(&other.planar_overlays).all(|pair| match pair {
             (None, None) => true,
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             _ => false,
-        };
-        procedural && detail && overlay
+        });
+        procedural && detail && overlays
     }
 
     pub(crate) fn programs(&self) -> impl Iterator<Item = &Arc<recipe::Procedural>> {
         self.procedural
             .iter()
-            .chain(self.planar_overlay.iter().map(|overlay| &overlay.program))
+            .chain(self.planar_overlays.iter().flatten().map(|overlay| &overlay.program))
     }
     pub fn transparent(&self) -> bool {
         self.surface.as_ref().is_some_and(Surface::transparent)

@@ -1974,9 +1974,10 @@ impl Service {
                     return Err(invalid("Overworld path requires a .ignis-world file"));
                 }
                 let config: crate::overworld::Config = self.read(path)?;
-                let ground_cover = config.appearance.as_ref().and_then(|appearance| appearance.ground_cover.as_ref())
-                    .map(|settings| crate::overworld::ground_cover::Prepared::load(settings, &config, |path| self.resolve(path)))
-                    .transpose()?;
+                let ground_cover = crate::overworld::ground_cover::Prepared::load(
+                    &config,
+                    |path| self.resolve(path),
+                )?;
                 let vegetation = config.vegetation.as_deref().map(|path| {
                     let settings = self.read(path)?;
                     let cache = self.resolve("artifacts/overworld-vegetation/templates").ok()

@@ -2004,16 +2004,21 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
         var result:ReliefSample;
         if (info.w&0x80000000u)!=0u {
             let at=info.w&0x7fffffffu;
-            let base=recipe_tile_sample(info,uv,max(length(dx),length(dy)));
-            overlay_weight=base.response.y;
+            let footprint=max(length(dx),length(dy));
+            var base=recipe_tile_sample(info,uv,footprint);
+            let weights=vec2<f32>(base.response.y,base.emission.x);
+            base.emission.x=0.0;
             var sample=base;
-            if overlay_weight>0.0 {
-                let image=vec4<u32>(procedural_data.items[at]);
-                let mapping=procedural_data.items[at+1u];
+            for(var index=0u;index<2u;index++) {
+                let weight=weights[index];
+                if weight<=0.0 {continue;}
+                let image=vec4<u32>(procedural_data.items[at+index*2u]);
+                if image.x==0u {continue;}
+                let mapping=procedural_data.items[at+index*2u+1u];
                 let scale=1.0-2.0*mapping.w;
                 let chart=(uv-vec2<f32>(mapping.w))/scale;
                 let q=chart*mapping.x+vec2<f32>(mapping.y);
-                let fp=max(length(dx),length(dy))*mapping.x/scale;
+                let fp=footprint*mapping.x/scale;
                 // Mix two orientations in broad, periodic patches. Tile edges
                 // share both the image phase and the orientation weights.
                 let blend=smoothstep(0.36,0.64,periodic_noise(chart,vec2<i32>(31),4471u));
@@ -2028,8 +2033,16 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
                         layer.emission+=texel.emission*weight;
                     }
                 }
-                sample=sample_mix(base,layer,overlay_weight);
-                overlay_height=(layer.response.y-0.5)*mapping.z*overlay_weight;
+                // Retain the original base weight while mixing both layers.
+                if overlay_weight==0.0 {
+                    sample=sample_mix(base,layer,weight);
+                } else {
+                    sample.color=sample.color+weight*(layer.color-base.color);
+                    sample.response=sample.response+weight*(layer.response-base.response);
+                    sample.emission=sample.emission+weight*(layer.emission-base.emission);
+                }
+                overlay_weight+=weight;
+                overlay_height+=(layer.response.y-0.5)*mapping.z*weight;
             }
             result=ReliefSample(sample,1.0,uv);
         } else if prepared_anatomy {

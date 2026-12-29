@@ -899,8 +899,8 @@ pub(crate) fn storage_bytes(
             }
         }
     }
-    let overlays = source.iter().filter(|m| m.planar_overlay.is_some()).count() as u64;
-    bytes.saturating_add(overlays * 32).max(16)
+    let overlays = source.iter().filter(|m| m.planar_overlays.iter().any(Option::is_some)).count() as u64;
+    bytes.saturating_add(overlays * 64).max(16)
 }
 pub(crate) fn pack(source: &[super::Material]) -> (Vec<super::GpuMaterial>, Vec<[f32; 4]>) {
     pack_gpu(source, &Default::default())
@@ -1049,10 +1049,16 @@ pub(crate) fn pack_gpu(
         let mut gpu = super::GpuMaterial::from(material);
         if let Some(p) = &material.procedural {
             gpu.procedural = offsets[&(Arc::as_ptr(p) as usize)];
-            if let Some(overlay) = &material.planar_overlay {
+            if material.planar_overlays.iter().any(Option::is_some) {
                 let at = data.len() as u32;
-                data.push(offsets[&(Arc::as_ptr(&overlay.program) as usize)].map(|v| v as f32));
-                data.push(overlay.coordinates);
+                for overlay in &material.planar_overlays {
+                    if let Some(overlay) = overlay {
+                        data.push(offsets[&(Arc::as_ptr(&overlay.program) as usize)].map(|v| v as f32));
+                        data.push(overlay.coordinates);
+                    } else {
+                        data.extend([[0.; 4]; 2]);
+                    }
+                }
                 gpu.procedural[3] = at | PLANAR_OVERLAY;
             }
         }
