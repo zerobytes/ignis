@@ -2328,8 +2328,8 @@ impl Engine {
         if let Some(world) = &self.simulation.planet {
             frame.distant_meshes = world.packs.clone();
         }
-        frame.mesh_lods = self.simulation.overworld.as_ref().and_then(|w| w.vegetation())
-            .map_or_else(|| self.mesh_lods.clone(), |p| p.lods.clone());
+        frame.mesh_lods = self.simulation.overworld.as_ref().and_then(|w| w.lods())
+            .cloned().unwrap_or_else(|| self.mesh_lods.clone());
         frame.mesh_lod_settings = self.mesh_lod_settings;
         frame.camera = lod_camera.clone();
         frame.light = light;

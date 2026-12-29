@@ -77,6 +77,7 @@ impl Engine {
             "controller": self.simulation.character_controllers.get("player"), "tick": self.simulation.tick,
             "uses_scene_file": false, "vegetation": world.vegetation_info(),
             "water": world.water_info(),
+            "massifs": world.massif_info()?,
             "lighting": {"shadow": light.shadow, "cloud_cover": weather.cloud_cover},
             "camera_clip": world.camera_clip(),
         }))

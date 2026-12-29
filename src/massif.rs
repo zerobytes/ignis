@@ -1221,13 +1221,18 @@ pub(crate) fn lod_pack(
     scene: &crate::model::Scene,
     m: &Massif,
 ) -> Result<Option<crate::horizon_lod::generated::Pack>> {
+    lod_pack_for_assets(&scene.meshes.assets, m)
+}
+
+pub(crate) fn lod_pack_for_assets(
+    assets: &[crate::meshes::Asset],
+    m: &Massif,
+) -> Result<Option<crate::horizon_lod::generated::Pack>> {
     if m.lod.is_none() {
         return Ok(None);
     }
     let prefix = asset_prefix(&m.id);
-    let source: Vec<_> = scene
-        .meshes
-        .assets
+    let source: Vec<_> = assets
         .iter()
         .filter(|a| generated_by(&m.id, &a.id))
         .map(|a| (a.id.clone(), a.geometry.clone()))
@@ -2199,14 +2204,11 @@ pub(crate) fn remove_outputs(scene: &mut crate::model::Scene, id: &str) -> bool 
 /// Builds massif `m` into the scene, replacing meshes generated earlier
 /// under the same id. The recipe itself is not stored here.
 pub(crate) fn install(scene: &mut crate::model::Scene, m: &Massif) -> Result<serde_json::Value> {
-    let (pieces, mut report) = build(m)?;
+    let (assets, mut report) = build_assets(m)?;
     let replaced = remove_outputs(scene, &m.id);
     let rotation = rotation(m);
     let origin = DVec3::from_array(m.position.map(f64::from));
-    let palette = colours(m);
-    for (n, piece) in pieces.into_iter().enumerate() {
-        let colour = palette[piece.colour];
-        let asset = format!("{}{n}", asset_prefix(&m.id));
+    for (n, (asset, colour)) in assets.into_iter().enumerate() {
         let instance = format!("{}-{n}", m.id);
         if scene.meshes.instances.iter().any(|i| i.id == instance) {
             return Err(invalid(format!(
@@ -2214,17 +2216,11 @@ pub(crate) fn install(scene: &mut crate::model::Scene, m: &Massif) -> Result<ser
                 m.id
             )));
         }
-        scene.meshes.assets.push(crate::meshes::Asset {
-            id: asset.clone(),
-            geometry: std::sync::Arc::new(placed(piece)),
-            shading: crate::meshes::Shading::Flat,
-            material: m.material.as_deref().cloned().unwrap_or_default(),
-            rig: None,
-            clips: Vec::new(),
-        });
+        let asset_id = asset.id.clone();
+        scene.meshes.assets.push(asset);
         scene.meshes.instances.push(crate::meshes::Instance {
             id: instance.clone(),
-            asset,
+            asset: asset_id,
             position: origin.as_vec3().to_array(),
             rotation: rotation.as_quat().to_array(),
             scale: 1.,
@@ -2239,6 +2235,32 @@ pub(crate) fn install(scene: &mut crate::model::Scene, m: &Massif) -> Result<ser
     report["massif"] = serde_json::json!(m.id);
     report["replaced_previous"] = serde_json::json!(replaced);
     Ok(report)
+}
+
+pub(crate) fn build_assets(
+    m: &Massif,
+) -> Result<(Vec<(crate::meshes::Asset, [f32; 3])>, serde_json::Value)> {
+    let (pieces, report) = build(m)?;
+    let palette = colours(m);
+    let material = m.material.as_deref().cloned().unwrap_or_default();
+    let prefix = asset_prefix(&m.id);
+    let assets = pieces
+        .into_iter()
+        .enumerate()
+        .map(|(index, piece)| {
+            let colour = palette[piece.colour];
+            let asset = crate::meshes::Asset {
+                id: format!("{prefix}{index}"),
+                geometry: std::sync::Arc::new(placed(piece)),
+                shading: crate::meshes::Shading::Flat,
+                material: material.clone(),
+                rig: None,
+                clips: Vec::new(),
+            };
+            (asset, colour)
+        })
+        .collect();
+    Ok((assets, report))
 }
 
 /// Rebuilds stored recipes whose meshes are absent, as after loading a

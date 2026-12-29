@@ -16,8 +16,11 @@ type TileKey = [i64; 2];
 
 mod grass;
 pub(crate) mod ground_cover;
+mod massifs;
 pub(crate) mod vegetation;
 mod water;
+
+pub use massifs::Rule as MassifRule;
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -69,6 +72,8 @@ pub struct Biome {
     pub water_appearance: Option<BiomeWater>,
     #[serde(default)]
     pub rocks: Vec<RockRule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub massifs: Option<Box<MassifRule>>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
@@ -98,19 +103,28 @@ pub struct RockRule {
     pub scale: [f32; 2],
     pub color: [f32; 3],
     pub collision: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<Box<Material>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variants: Option<u8>,
 }
 
 struct RockAsset {
     biome: usize,
-    asset: Asset,
     rule: RockRule,
     scales: [f32; 4],
+    variants: Vec<RockVariant>,
+}
+
+struct RockVariant {
+    asset: Asset,
     half_height: f32,
     shapes: Option<Vec<SharedShape>>,
 }
 
 struct Prop {
     asset: usize,
+    variant: usize,
     position: [f32; 3],
     yaw: f32,
     scale: usize,
@@ -122,6 +136,7 @@ pub(crate) struct Source {
     detail: Compiled,
     relief: Vec<Compiled>,
     rocks: Vec<RockAsset>,
+    massifs: massifs::Catalog,
     ground_cover: Option<ground_cover::Prepared>,
     config: Arc<Config>,
 }
@@ -292,6 +307,7 @@ impl Source {
             detail,
             relief,
             rocks,
+            massifs: massifs::prepare(&config.biomes)?,
             ground_cover,
             config,
         })
@@ -410,6 +426,7 @@ struct Tile {
     shape: SharedShape,
     water: Vec<crate::planet::hydrography::StillWater>,
     props: Vec<Prop>,
+    massif: Option<massifs::Placement>,
 }
 
 fn mesh(
@@ -436,27 +453,20 @@ fn mesh(
 
 impl RockAsset {
     fn new(biome: usize, index: usize, rule: RockRule) -> Result<Self> {
+        let variant_count = rule.variants.unwrap_or(1);
         if !rule.scale.iter().all(|v| (0.05..=12.).contains(v))
             || rule.scale[0] > rule.scale[1]
             || !rule.color.iter().all(|v| (0. ..=1.).contains(v))
-            || rule.recipe.detail.is_some_and(|value| value > 2)
+            || rule.recipe.detail.is_some_and(|value| value > 4)
+            || !(1..=4).contains(&variant_count)
             || rule
                 .recipe
                 .size
                 .is_some_and(|size| size.iter().any(|v| *v > 50.))
         {
-            return Err(invalid(
-                "Invalid overworld rock scale, color, size or detail",
-            ));
+            return Err(invalid("Invalid overworld rock scale, color, size, detail or variant count"));
         }
-        let rock = crate::rocks::generate(&rule.recipe)?;
-        let half_height = rock.extents()[1] * 0.5;
-        let mut asset = mesh(
-            format!("world_rock_{biome}_{index}"),
-            rock.geometry.positions,
-            rock.geometry.triangles,
-            None,
-            Material {
+        let material = rule.material.as_deref().cloned().unwrap_or_else(|| Material {
                 pattern: Some(crate::materials::Pattern {
                     kind: crate::materials::PatternKind::Ridged,
                     frequency: [1.26, 1.42, 1.13],
@@ -469,13 +479,28 @@ impl RockAsset {
                     contrast: 1.36,
                 }),
                 ..Default::default()
-            },
-        );
-        asset.shading = Shading::Flat;
+        });
+        material.validate()?;
         let [min, max] = rule.scale;
         let scales = std::array::from_fn(|i| min + (max - min) * i as f32 / 3.);
-        let shapes = if rule.collision {
-            Some(
+        let variants = (0..variant_count).map(|variant| {
+            let mut recipe = rule.recipe.clone();
+            recipe.seed ^= u64::from(variant).wrapping_mul(0x9e3779b97f4a7c15);
+            let mut rock = crate::rocks::generate(&recipe)?;
+            let half_height = rock.extents()[1] * 0.5;
+            if rule.material.is_none() {
+                rock.geometry.material_coordinates = None;
+            }
+            let id = if variant == 0 {
+                format!("world_rock_{biome}_{index}")
+            } else {
+                format!("world_rock_{biome}_{index}_{variant}")
+            };
+            let asset = Asset {
+                id, geometry: Arc::new(rock.geometry), shading: Shading::Flat,
+                material: material.clone(), rig: None, clips: Vec::new(),
+            };
+            let shapes = rule.collision.then(|| {
                 scales
                     .iter()
                     .map(|&scale| {
@@ -491,18 +516,15 @@ impl RockAsset {
                         )
                         .map_err(|error| invalid(error.to_string()))
                     })
-                    .collect::<Result<Vec<_>>>()?,
-            )
-        } else {
-            None
-        };
+                    .collect::<Result<Vec<_>>>()
+            }).transpose()?;
+            Ok(RockVariant { asset, half_height, shapes })
+        }).collect::<Result<_>>()?;
         Ok(Self {
             biome,
-            asset,
             rule,
             scales,
-            half_height,
-            shapes,
+            variants,
         })
     }
 }
@@ -675,19 +697,23 @@ impl Tile {
                     continue;
                 }
                 let scale = (random(2) * 4.) as usize;
+                let variant = (random(4) * rock.variants.len() as f64) as usize;
                 props.push(Prop {
                     asset,
+                    variant,
                     scale,
                     yaw: (random(3) * std::f64::consts::TAU) as f32,
-                    position: [x, height + rock.half_height * rock.scales[scale] * 0.48, z],
+                    position: [x, height + rock.variants[variant].half_height * rock.scales[scale] * 0.48, z],
                 });
             }
         }
+        let massif = massifs::place(key, seed, source, &ground.geometry)?;
         Ok(Self {
             ground,
             shape,
             water,
             props,
+            massif,
         })
     }
 }
@@ -700,6 +726,7 @@ pub(crate) struct World {
     tiles: BTreeMap<TileKey, Tile>,
     water: Vec<crate::planet::hydrography::Draw>,
     vegetation: Option<vegetation::State>,
+    lods: Option<Arc<crate::mesh_lods::Document>>,
     terrain_meshes: Option<Document>,
 }
 
@@ -710,6 +737,12 @@ impl World {
         ground_cover: Option<ground_cover::Prepared>,
     ) -> Result<Self> {
         let source = Source::new(config.clone(), ground_cover)?;
+        let mut lods = vegetation.as_ref().map(|plants| plants.lods.clone());
+        let generated: Vec<_> = massifs::lods(&source.massifs).cloned().collect();
+        if !generated.is_empty() {
+            let document = Arc::make_mut(lods.get_or_insert_with(Default::default));
+            document.generated.extend(generated);
+        }
         let start: Coordinates = config.start.into();
         let center = [start.cell[0], start.cell[2]];
         let mut world = Self {
@@ -720,6 +753,7 @@ impl World {
             tiles: BTreeMap::new(),
             water: Vec::new(),
             vegetation: vegetation.map(vegetation::State::new),
+            lods,
             terrain_meshes: None,
         };
         world.move_to(center)?;
@@ -783,7 +817,11 @@ impl World {
         let start: Coordinates = self.config.start.into();
         let x = start.offset[0] as f32;
         let z = start.offset[2] as f32;
-        let (y, _) = surface_height(&self.tiles[&self.center].ground.geometry, x, z);
+        let tile = &self.tiles[&self.center];
+        let (y, _) = surface_height(&tile.ground.geometry, x, z);
+        let y = tile.massif.as_ref().map_or(y, |placement| {
+            massifs::height_at(&self.source.massifs, placement, x, z, y)
+        });
         Ok([x, y + half + 0.1, z])
     }
 
@@ -816,7 +854,8 @@ impl World {
         let mut meshes = Document::default();
         meshes
             .assets
-            .extend(self.source.rocks.iter().map(|rock| rock.asset.clone()));
+            .extend(self.source.rocks.iter().flat_map(|rock| &rock.variants).map(|variant| variant.asset.clone()));
+        meshes.assets.extend(massifs::assets(&self.source.massifs).cloned());
         let mut surfaces = Vec::with_capacity(keys.len());
         for (key, tile) in &self.tiles {
             let x = ((i128::from(key[0]) - i128::from(center[0])) as f64 * CELL_METERS) as f32;
@@ -845,19 +884,20 @@ impl World {
             self.water.extend(tile.water.iter().map(|batch| batch.draw(water_offset)));
             for (index, prop) in tile.props.iter().enumerate() {
                 let rock = &self.source.rocks[prop.asset];
+                let variant = &rock.variants[prop.variant];
                 let id = format!("rock_{}_{}_{index}", key[0], key[1]);
                 let position = [x + prop.position[0], prop.position[1], z + prop.position[2]];
-                if let Some(shapes) = &rock.shapes {
+                if let Some(shapes) = &variant.shapes {
                     surfaces.push(crate::surfaces::Surface {
                         id: id.clone(),
-                        asset: rock.asset.id.clone(),
+                        asset: variant.asset.id.clone(),
                         pose: Isometry::new(position.into(), vector![0., prop.yaw, 0.]),
                         shape: shapes[prop.scale].clone(),
                     });
                 }
                 meshes.instances.push(Instance {
                     id,
-                    asset: rock.asset.id.clone(),
+                    asset: variant.asset.id.clone(),
                     position,
                     rotation: glam::Quat::from_rotation_y(prop.yaw).to_array(),
                     scale: rock.scales[prop.scale],
@@ -865,6 +905,9 @@ impl World {
                     playback: None,
                     attachment: None,
                 });
+            }
+            if let Some(placement) = &tile.massif {
+                massifs::append(&self.source.massifs, placement, *key, [x, 0., z], &mut meshes, &mut surfaces);
             }
         }
         if self.vegetation.is_some() {
@@ -898,6 +941,20 @@ impl World {
 
     pub fn vegetation(&self) -> Option<&Arc<vegetation::Prepared>> {
         self.vegetation.as_ref().map(|state| &state.prepared)
+    }
+
+    pub fn lods(&self) -> Option<&Arc<crate::mesh_lods::Document>> {
+        self.lods.as_ref()
+    }
+
+    pub fn massif_info(&self) -> Result<Vec<serde_json::Value>> {
+        self.tiles.iter().filter_map(|(key, tile)| {
+            tile.massif.as_ref().map(|placement| {
+                let position = translated(datum(*key)?, placement.position.map(f64::from))?;
+                Ok(serde_json::json!({"id": massifs::id(&self.source.massifs, placement),
+                    "position": position}))
+            })
+        }).collect()
     }
 
     pub(crate) fn ground_cover(&self) -> Option<&ground_cover::Prepared> {
