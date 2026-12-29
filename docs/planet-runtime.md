@@ -251,6 +251,7 @@ manobrar. Ele não classifica os lagos por área total.
 | S | Frear e depois engatar a ré |
 | Soltar W e S | Reduzir a potência e seguir por inércia |
 | Mouse, roda e Tab | Olhar, ajustar zoom e alternar a câmera |
+| L | Alternar as ondas grandes no lago atual |
 | Espaço | Retirar o barco e iniciar o voo de inspeção |
 
 A API da sessão e o MCP aceitam a operação abaixo. Um objeto vazio seleciona
@@ -270,14 +271,52 @@ amostras da esteira. `config: null` remove o barco no ponto atual e devolve
 o jogador à física de caminhada, que pode levá-lo ao fundo. Use Espaço para
 sair sobre água profunda. O barco só existe na sessão.
 
-A simulação de passo fixo usa empuxo do motor limitado por potência, arrasto
-longitudinal e lateral relativo à corrente, quatro amostras da superfície e
-retorno amortecido em altura. O casco inclina ao acelerar e virar. Sondagens
-no perímetro e na quilha interrompem o avanço contra o fundo ou obstáculos
-nas superfícies residentes. A colisão é aproximada e pode deixar passar um
-objeto estreito entre sondagens. A câmera e o jogador acompanham o convés.
+A resistência e a propulsão dependem da imersão. Se a popa sair da água,
+o motor perde tração até voltar a mergulhar. Sondagens no perímetro e na
+quilha interrompem o avanço contra o fundo ou obstáculos nas superfícies
+residentes. A colisão é aproximada e pode deixar passar um objeto estreito
+entre sondagens. A câmera e o jogador acompanham o convés.
 
-A proa e a popa alimentam o sistema de interferências com o fluxo relativo.
-A esteira guarda posições anteriores da popa, com dispersão lateral, aeração
-e decaimento ao longo de até 2,5 segundos ou 32 m. Essa deformação é visual.
-Ela não altera a vazão da bacia nem retroalimenta a flutuação de outro corpo.
+## Ondas e flutuação em uma bacia
+
+**L** ativa a ondulação no lago sob o jogador. Pressione novamente para
+desligar. Isso funciona independentemente de haver um barco. A configuração
+é local à sessão e se aplica a uma única bacia conectada. Os valores padrão
+são uma condição de teste para marola forte. A direção indica para onde as
+ondas viajam em graus no referencial local da ativação, com zero em −Z.
+
+```json
+{"op":"set_lake_waves","config":{"significant_height_m":1.45,"peak_wavelength_m":16,"travel_degrees":190}}
+{"op":"sample_planet_water","local_xz_m":[2,0]}
+{"op":"set_lake_waves","config":null}
+```
+
+A altura significativa define a escala estatística de oito componentes de
+períodos, amplitudes e direções diferentes. As cristas individuais variam.
+A velocidade de fase depende da gravidade e do comprimento de onda. As
+amplitudes diminuem na margem rasa. A configuração não estima a altura com
+base no vento ou no tamanho da bacia. A física e a malha usam as mesmas
+fases e uma leve assimetria entre crista e vale. A superfície visível ainda
+inclui o detalhe de vento, chuva e turbulência.
+
+`sample_planet_water` consulta a posição em metros no sistema local do
+jogador e retorna nível relativo à origem, profundidade, gradiente e
+velocidade da água, ou `null` em terra. A flutuação usa a altura local e
+a velocidade de entrada na água em pontos distribuídos pelo corpo.
+`Surface::support_n` calcula a força vertical por coluna com base no volume
+imerso, gravidade, massa suportada e amortecimento. Corpos rígidos dinâmicos
+recebem impulsos nos pontos de apoio. O modo planetário de passeio continua
+limitado a um jogador, sem composição livre de atores. O casco integra
+altura, arfagem e balanço com inércia e limites de rotação. Não simula
+capotagem, alagamento ou quebra estrutural. A leitura `boat` inclui
+`wet_stations`, `vertical_m_s`, `support_g` e `slam_count`.
+
+A pressão lateral, a proa e o retorno do casco à água excitam o mesmo
+campo de ondas de contato descrito em [Weather](weather.md). O campo do
+casco usa 241 × 241 amostras espaçadas em 40 cm e duas etapas a cada tick.
+A janela acompanha o barco em células inteiras e absorve as ondas perto
+do limite de 48 m. As alturas alimentam a malha e o empuxo. O estado da
+esteira se perde ao retirar ou reposicionar o barco. A espuma de popa
+acompanha o caminho por até 2,5 segundos ou 32 m e pode sumir enquanto
+as ondas ainda se propagam. A vazão média e o volume da bacia permanecem
+inalterados.

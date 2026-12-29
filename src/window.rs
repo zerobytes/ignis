@@ -322,7 +322,7 @@ impl App {
                 ))
             } else {
                 let help = if service.engine.planet_boat_active() {
-                    "W acelerar · A/D virar · S frear/ré · Shift potência máxima · B reposicionar · Espaço voar"
+                    "W acelerar · A/D virar · S frear/ré · L ondas · Shift potência máxima · B reposicionar · Espaço voar"
                 } else if service.engine.inspection_flight_active() {
                     "VOO · Espaço subir · Option/Alt descer · V caminhar · WASD mover · Shift rápido · Ctrl devagar · clique olhar · Tab 1ª/3ª · Esc soltar"
                 } else if service.engine.planet_view_active() {
@@ -835,6 +835,10 @@ impl ApplicationHandler for App {
                     }
                     if down && !event.repeat {
                         match code {
+                            KeyCode::KeyL if self.service.lock().unwrap().engine.planet_active() => {
+                                let active = self.service.lock().unwrap().engine.lake_waves_active();
+                                self.command(Command::SetLakeWaves { config: (!active).then(Default::default) });
+                            }
                             KeyCode::KeyB if self.service.lock().unwrap().engine.planet_active() => {
                                 self.command(Command::SetPlanetBoat { config: Some(Default::default()) });
                             }

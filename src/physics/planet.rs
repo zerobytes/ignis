@@ -3,6 +3,51 @@ use super::*;
 use crate::model::{Result, invalid};
 
 impl Simulation {
+    /// Distribute support over a rigid body's footprint. The four vertical
+    /// columns share its true volume. Distinct impulses produce pitch and roll.
+    pub(super) fn float_in_planet_water(&mut self) {
+        let Some(world) = &self.planet else { return };
+        let gravity = world.config.document.surface_gravity_mps2 as f32;
+        for (_, body) in self.bodies.iter_mut() {
+            if !body.is_dynamic() || !body.is_enabled() { continue; }
+            let volume: f32 = body.colliders().iter().map(|&h| &self.colliders[h])
+                .filter(|c| c.is_enabled() && !c.is_sensor())
+                .map(|c| c.shape().mass_properties(1.).mass()).sum();
+            if volume <= 0. { continue; }
+            let mut total = vector![0., 0., 0.];
+            let mut torque = vector![0., 0., 0.];
+            for &h in body.colliders() {
+                let c = &self.colliders[h];
+                if !c.is_enabled() || c.is_sensor() { continue; }
+                let bounds = c.compute_aabb();
+                let half = bounds.half_extents();
+                let center = bounds.center();
+                let part = c.shape().mass_properties(1.).mass() * 0.25;
+                let mass = body.mass() * part / volume;
+                let height = (2. * half.y).max(0.01);
+                let area = part / height;
+                for (x,z) in [(-0.58,-0.58),(0.58,-0.58),(-0.58,0.58),(0.58,0.58)] {
+                    let p = point![center.x + x * half.x, center.y, center.z + z * half.z];
+                    let Some(water) = world.water_surface(glam::Vec3::new(p.x,p.y,p.z)) else {continue};
+                    let v = body.velocity_at_point(&p);
+                    let v = glam::Vec3::new(v.x,v.y,v.z);
+                    let lift = water.support_n(bounds.mins.y, height, area, mass, v, gravity);
+                    if lift <= 0. { continue; }
+                    let [sx, sz] = water.gradient;
+                    let flow = glam::Vec3::from(water.velocity_m_s);
+                    let drag = (flow-v) * (mass*1.4);
+                    let impulse = vector![drag.x-0.22*lift*sx,lift,drag.z-0.22*lift*sz] * super::FIXED_DT;
+                    total += impulse;
+                    torque += (p - body.center_of_mass()).cross(&impulse);
+                }
+            }
+            if total.y > 0. {
+                body.apply_impulse(total, true);
+                body.apply_torque_impulse(torque, true);
+            }
+        }
+    }
+
     /// Use live body transforms, including the just-rebased character. Ignore
     /// sensors, disabled bodies and objects clear of the water column.
     pub(crate) fn current_obstacles(&self, out: &mut Vec<crate::planet::hydrography::Obstacle>) {
@@ -258,6 +303,9 @@ impl Simulation {
         let body = &mut self.bodies[self.handles[id]];
         let previous = world.anchor;
         let q = world.transport((*body.translation()).into(), half);
+        if let Some(swell) = &mut world.swell {
+            swell.tick = self.tick;
+        }
         if let Some(h) = self.wood_collider {
             let [x, y, z, w] = q.as_quat().to_array();
             self.colliders[h].set_position(Isometry::from_parts(

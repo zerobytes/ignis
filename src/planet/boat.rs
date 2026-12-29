@@ -34,8 +34,17 @@ pub(crate) struct State {
     roll: f32,
     velocity: Vec3,
     heave: f32,
+    pitch_rate: f32,
+    roll_rate: f32,
+    load_g: f32,
+    wet_stations: usize,
+    wet_mask: u8,
+    slams: u64,
     throttle: f32,
     grounded: bool,
+    pub(crate) waves: crate::earthwork::water::waves::Field,
+    // Integrated travel is independent of the rain patch's periodic recentering.
+    path: Vec2,
     trail: Vec<Obstacle>,
     spacing: f32,
 }
@@ -81,6 +90,8 @@ impl State {
         }
         let boat = Self {
             config,
+            wet_stations: 4,
+            wet_mask: 15,
             yaw: config.heading_degrees.rem_euclid(360.).to_radians(),
             ..Default::default()
         };
@@ -105,9 +116,20 @@ impl State {
             if self.grounded { " · raso" } else { "" }
         )
     }
+    pub(crate) fn displacement(&self, offset: Vec2) -> f32 {
+        self.waves.displacement(self.path + offset)
+    }
+    pub(crate) fn wave_mapping(&self, gpu: &mut super::wet::Gpu) {
+        let film_center = Vec2::new(gpu.axis_x[3] + gpu.origin[0], gpu.axis_z[3] + gpu.origin[1]);
+        gpu.wave_map = self.waves.mapping(self.path - film_center);
+        gpu.wave_body = [0.; 4];
+        let q = self.attitude();
+        gpu.hull = [Vec3::X, Vec3::Y, Vec3::Z].map(|v| (q * v).extend(1.).to_array());
+    }
     pub(crate) fn inspect(&self) -> Value {
-        json!({"config":self.config,"speed_kmh":self.velocity.length()*3.6,"heading_degrees":self.yaw.to_degrees().rem_euclid(360.),
-            "throttle":self.throttle,"grounded":self.grounded,"pitch_degrees":self.pitch.to_degrees(),"roll_degrees":self.roll.to_degrees(),"wake_samples":self.trail.len()})
+        json!({"config":self.config,"speed_kmh":self.velocity.length()*3.6,
+            "vertical_m_s":self.heave,"support_g":self.load_g,"wet_stations":self.wet_stations,"slam_count":self.slams,"heading_degrees":self.yaw.to_degrees().rem_euclid(360.),
+            "throttle":self.throttle,"grounded":self.grounded,"pitch_degrees":self.pitch.to_degrees(),"roll_degrees":self.roll.to_degrees(),"wake_samples":self.trail.len(),"waves":self.waves.reading(self.path)})
     }
     pub(crate) fn step(
         &mut self,
@@ -115,7 +137,7 @@ impl State {
         input: crate::physics::Input,
         tick: u64,
     ) -> (Vec3, f32) {
-        let (surface, _, current) = world.current_column(Vec3::ZERO).unwrap_or_default();
+        let (surface, _, current) = world.still_column(Vec3::ZERO).unwrap_or_default();
         let flow = current * Vec3::new(1., 0., 1.);
         let relative = self.velocity - flow;
         let forward = Quat::from_rotation_y(-self.yaw) * Vec3::NEG_Z;
@@ -134,26 +156,29 @@ impl State {
         // Limit static thrust and shaft power; the keel resists lateral slip.
         let thrust = 0.56 * self.config.power_kw * 1000. * self.throttle / (speed.abs() + 6.);
         let drag = speed * (42. + 11. * speed.abs());
-        let accel = (thrust - drag) / self.config.mass_kg;
-        self.velocity += (forward * accel - right * slip * (2.6 + 0.18 * speed.abs())) * DT;
-        let steering = input.x * (speed / 5. + 0.45 * self.throttle).clamp(-1., 1.);
+        let immersed = self.wet_stations as f32 * 0.25;
+        let prop = if self.wet_mask & 12 == 0 { 0. } else { 1. };
+        let accel = (thrust * prop - drag * immersed) / self.config.mass_kg;
+        self.velocity +=
+            (forward * accel - right * slip * immersed * (2.6 + 0.18 * speed.abs())) * DT;
+        let steering = immersed * input.x * (speed / 5. + 0.45 * self.throttle).clamp(-1., 1.);
         self.turn += (steering * 0.86 - self.turn) * DT * 4.;
         let mut turn = self.turn * DT;
         let mut delta = self.velocity * DT;
         let dir = Quat::from_rotation_y(-turn) * forward;
         let beam = dir.cross(Vec3::Y);
         // Do not commit a turn or translation through a bank or resident stone.
-        let mut levels = [0.; 4];
+        let mut stations = [super::swell::Surface::default(); 4];
         let (frame, wind, strength) = world.pond_frame();
         let origin = world.anchor.origin_in(frame).as_vec3();
         let rotation = world.anchor.rotation_to(frame).as_quat();
         let time = (tick % 36000) as f32 * DT;
         self.grounded = false;
         for (i, (z, x)) in [
-            (1.75, -0.64),
-            (1.75, 0.64),
-            (-1.55, -0.64),
-            (-1.55, 0.64),
+            (1.55, -0.70),
+            (1.55, 0.70),
+            (-1.55, -0.70),
+            (-1.55, 0.70),
             (2.65, 0.),
             (-2.1, 0.),
             (0., -0.98),
@@ -164,14 +189,17 @@ impl State {
         .enumerate()
         {
             let p = delta + dir * z + beam * x;
-            let (level, depth, _) = world.current_column(p).unwrap_or_default();
-            let mut keel = p + Vec3::Y * (self.freeboard() - 0.64);
+            let (_, depth, _) = world.still_column(p).unwrap_or_default();
+            let mut keel = p + Vec3::Y * (surface + self.freeboard() - 0.64);
             if depth < 0.68 - self.freeboard() || world.limit_flight_descent(&mut keel, 0.) {
                 self.grounded = true;
                 break;
             }
             if i < 4 {
-                levels[i] = level + strength * swell((origin + rotation * p).xz(), wind, time);
+                let mut water = world.water_surface(p).unwrap_or_default();
+                water.level_m += self.displacement(p.xz())
+                    + strength * swell((origin + rotation * p).xz(), wind, time);
+                stations[i] = water;
             }
         }
         if self.grounded {
@@ -179,18 +207,81 @@ impl State {
             self.velocity = Vec3::ZERO;
             self.turn = 0.;
             turn = 0.;
-            levels.fill(surface);
+            stations.fill(world.water_surface(Vec3::ZERO).unwrap_or_default());
         }
-        let [a, b, c, d] = levels;
         self.yaw = (self.yaw + turn).rem_euclid(std::f32::consts::TAU);
+        let gravity = world.config.document.surface_gravity_mps2 as f32;
+        let mass = self.config.mass_kg;
+        let mut force = 0.;
+        let mut pitch_torque = 0.;
+        let mut roll_torque = 0.;
+        let mut drift = Vec2::ZERO;
+        let previous = self.wet_mask;
+        self.wet_stations = 0;
+        self.wet_mask = 0;
+        let mut impacts = [0.0_f32; 4];
         let plane = (speed.max(0.) / 12.).min(1.);
-        let lift = 0.25 * (a + b + c + d) + self.freeboard() + 0.065 * plane;
-        self.heave += (lift * 44. - self.heave * 9.) * DT;
+        for (i, water) in stations.iter().enumerate() {
+            let z = if i < 2 { 1.55 } else { -1.55 };
+            let x = if i % 2 == 0 { -0.70 } else { 0.70 };
+            let bottom = -0.44 + z * self.pitch.sin() + x * self.roll.sin();
+            let v =
+                self.velocity + Vec3::Y * (self.heave + z * self.pitch_rate + x * self.roll_rate);
+            let mut lift = water.support_n(bottom, 0.84, 4.5 / 4., mass / 4., v, gravity);
+            if water.level_m > bottom {
+                self.wet_stations += 1;
+                self.wet_mask |= 1 << i;
+                if previous & (1 << i) == 0 {
+                    let entry =
+                        water.velocity_m_s[1] + Vec2::from(water.gradient).dot(v.xz()) - v.y;
+                    if entry > 1.2 {
+                        impacts[i] = (entry * 0.27).min(1.5);
+                    }
+                }
+                let wet = ((water.level_m - bottom) / 0.12).clamp(0., 1.);
+                lift += wet * gravity * mass * 0.25 * plane * if i < 2 { 0.60 } else { 0.10 };
+            }
+            force += lift;
+            pitch_torque += lift * z;
+            roll_torque += lift * x;
+            drift -= Vec2::from(water.gradient) * lift;
+        }
+        self.load_g = force / (mass * gravity).max(0.001);
+        self.heave += (force / mass - gravity) * DT;
         delta.y = self.heave * DT;
-        let trim = (a + b - c - d) / 6.6 + plane * 0.055 + accel * 0.004;
-        let bank = (b + d - a - c) / 2.56 - self.turn * speed * 0.017;
-        self.pitch += (trim.clamp(-0.14, 0.18) - self.pitch) * DT * 5.;
-        self.roll += (bank.clamp(-0.27, 0.27) - self.roll) * DT * 5.5;
+        self.velocity += Vec3::new(drift.x, 0., drift.y) * (0.22 * DT / mass);
+        let contact = self.wet_stations as f32 * 0.25;
+        self.pitch_rate +=
+            (pitch_torque / (mass * 2.45) + contact * accel * 0.22 - 0.85 * self.pitch_rate) * DT;
+        self.roll_rate += (roll_torque / (mass * 0.63)
+            - contact * self.turn * speed * 0.76
+            - 1.3 * self.roll_rate)
+            * DT;
+        self.pitch = (self.pitch + self.pitch_rate * DT).clamp(-0.62, 0.62);
+        self.roll = (self.roll + self.roll_rate * DT).clamp(-0.79, 0.79);
+        if self.pitch.abs() >= 0.62 {
+            self.pitch_rate = 0.;
+        }
+        if self.roll.abs() >= 0.79 {
+            self.roll_rate = 0.;
+        }
+        if impacts.iter().any(|&impact| impact > 0.) {
+            self.slams += 1;
+        }
+        self.path += delta.xz();
+        self.waves.step_hull(
+            self.path,
+            dir.xz(),
+            (self.velocity - flow).xz(),
+            world.config.document.surface_gravity_mps2 as f32,
+            world.channel_wake_strength * contact,
+            impacts,
+            |p| {
+                world
+                    .still_column(delta + Vec3::new(p.x, 0., p.y))
+                    .map_or(0., |c| c.1)
+            },
+        );
         self.trail.retain_mut(|sample| {
             sample.center += flow * DT - delta;
             let age = sample.trail_age.get_or_insert(0.);
@@ -199,7 +290,7 @@ impl State {
             *age < 2.5 && sample.center.length_squared() < 32. * 32.
         });
         self.spacing += relative.length() * DT;
-        if self.spacing >= 1.18 && relative.length() > 0.7 && !self.grounded {
+        if self.spacing >= 1.18 && relative.length() > 0.7 && !self.grounded && contact > 0. {
             self.spacing = 0.;
             self.trail.push(Obstacle {
                 trail_age: Some(0.),

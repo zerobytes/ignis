@@ -124,6 +124,9 @@ pub(crate) struct Gpu {
     pub snow_tracks: [[f32; 4]; tracks::COUNT],
     pub water_color: [f32; 4],
     pub water_lens: [f32; 4],
+    pub basin: [f32; 4],
+    pub swell: [[f32; 4]; 8],
+    pub hull: [[f32; 4]; 3],
 }
 
 impl Gpu {

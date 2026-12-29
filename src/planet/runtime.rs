@@ -149,6 +149,7 @@ struct Resource {
     normals: Arc<Vec<[f32; 3]>>,
 }
 pub(crate) struct World {
+    pub(crate) swell: Option<super::swell::State>,
     pub(crate) boat: Option<super::boat::State>,
     pub channel_wake_strength: f32,
     pub channel_foam_strength: f32,
@@ -320,6 +321,7 @@ impl World {
         let mut out = Self {
             contact: None,
             channel_materials: None,
+            swell: None,
             boat: None,
             channel_wake_strength: 1.,
             channel_foam_strength: 1.,
@@ -661,7 +663,7 @@ impl World {
             normals: Arc::new(normals),
         })
     }
-    pub(crate) fn current_column(&self, center: glam::Vec3) -> Option<(f32, f32, glam::Vec3)> {
+    pub(crate) fn still_column(&self, center: glam::Vec3) -> Option<(f32, f32, glam::Vec3)> {
         let map = self.sampler.hydro.as_ref()?;
         let (unit, _) = self.anchor.unproject(center.as_dvec3());
         let bed = self.sampler.height(unit);

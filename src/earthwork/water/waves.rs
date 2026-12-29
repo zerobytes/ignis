@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 mod drops;
 mod impact;
+mod hull;
 pub const MAX_SIDE: usize = 481;
 pub const MIN_CELL: f32 = 0.01875;
 
@@ -180,7 +181,7 @@ impl Field {
                 v.resize(n * n, 0.);
             }
         } else if delta != IVec2::ZERO {
-            for v in [&mut self.height, &mut self.last, &mut self.air] {
+            for v in [&mut self.height, &mut self.last, &mut self.air, &mut self.depth] {
                 self.scratch.fill(0.);
                 if delta.abs().max_element() < n as i32 {
                     let start = (-delta).max(IVec2::ZERO);
@@ -352,22 +353,7 @@ impl Field {
             }
             self.body_pressure(c.point, c.radius, velocity, vertical, entering, gain);
         }
-        // dxu/wobble-fx waves.js advance(). Two fixed steps per physics tick.
-        // Dry cells remain at rest. River advection transports both time levels.
-        let k = (1.48 * impact::DT / dx).powi(2);
-        for _ in 0..2 {
-            for i in n + 1..n * (n - 1) - 1 {
-                if self.depth[i] == 0. {
-                    continue;
-                }
-                let y = &self.height;
-                let sides = y[i - 1] + y[i + 1] + y[i - n] + y[i + n];
-                let corners = y[i - n - 1] + y[i - n + 1] + y[i + n - 1] + y[i + n + 1];
-                let laplace = (4. * sides + corners - 20. * y[i]) / 6.;
-                self.last[i] = y[i] + self.fringe[i] * (y[i] - self.last[i] + k * laplace);
-            }
-            std::mem::swap(&mut self.height, &mut self.last);
-        }
+        self.propagate(1.48);
         for a in &mut self.air {
             *a *= 0.934;
         }
@@ -402,6 +388,26 @@ impl Field {
             self.last.fill(0.);
             self.air.fill(0.);
             self.peak = 0.;
+        }
+    }
+
+    fn propagate(&mut self, speed: f32) {
+        // dxu/wobble-fx waves.js advance(). Two fixed steps per physics tick.
+        // Dry cells remain at rest. River advection transports both time levels.
+        let n = self.side;
+        let k = (speed * impact::DT / self.dx).powi(2);
+        for _ in 0..2 {
+            for i in n + 1..n * (n - 1) - 1 {
+                if self.depth[i] <= 0. {
+                    continue;
+                }
+                let y = &self.height;
+                let sides = y[i - 1] + y[i + 1] + y[i - n] + y[i + n];
+                let corners = y[i - n - 1] + y[i - n + 1] + y[i + n - 1] + y[i + n + 1];
+                let laplace = (4. * sides + corners - 20. * y[i]) / 6.;
+                self.last[i] = y[i] + self.fringe[i] * (y[i] - self.last[i] + k * laplace);
+            }
+            std::mem::swap(&mut self.height, &mut self.last);
         }
     }
 
@@ -448,7 +454,7 @@ impl Field {
             .take(n * (n - 1) - 1)
             .skip(n + 1)
         {
-            if self.depth[i] == 0. {
+            if self.depth[i] <= 0. {
                 continue;
             }
             let slope =

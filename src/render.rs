@@ -2327,6 +2327,7 @@ impl Renderer {
             self.channel.wakes.prepare(
                 &scene.meshes.current_obstacles,
                 scene.meshes.water_film.as_ref().map_or(0., |film| film.water[1]),
+                !scene.meshes.vehicle_vertices.is_empty() && scene.meshes.contact_waves.is_some(),
             );
             crate::planet::hydrography::visible_chunks(
                 &scene.meshes.perennial, vp, &self.channel.wakes, &mut combined,

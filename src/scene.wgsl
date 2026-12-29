@@ -47,6 +47,9 @@ struct Globals {
     snow_tracks:array<vec4<f32>,24>,
     water_color:vec4<f32>,
     water_lens:vec4<f32>,
+    basin:vec4<f32>,
+    swell:array<vec4<f32>,8>,
+    hull:array<vec4<f32>,3>,
     water_projection:vec4<f32>,
     channel_metric:vec4<f32>,
 };
@@ -1593,6 +1596,23 @@ fn mixing_roll(p:vec2<f32>,flow:vec2<f32>,amount:f32,depth:f32)->vec3<f32>{
                     @location(4) material:u32, @location(5) weights:vec3<f32>)->VertexOut{
     var out:VertexOut;
     var world=position;
+    var water_rest=rest;
+    var column=weights;
+    if weights.z>1.5 && globals.basin.x>0. && material==u32(globals.basin.x) {
+        let fade=smoothstep(0.,globals.basin.y,weights.y);
+        var rise=0.;
+        var slope=vec2<f32>(0.);
+        for(var i=0u;i<8u;i++){
+            let band=globals.swell[i];
+            let phase=dot(position.xz,band.xy)+band.z;
+            let s=sin(phase);
+            rise+=band.w*(s+0.16*(s*s-0.5));
+            slope+=band.xy*(band.w*cos(phase)*(1.+0.32*s));
+        }
+        world+=ambient_up()*(rise*fade);
+        water_rest+=vec3<f32>(slope.x,0.,slope.y)*fade;
+        column.y+=rise*fade;
+    }
     if weights.z>0.5 && weights.y>0. {
         let p=vec2<f32>(dot(globals.film_x.xyz,position)+globals.film_x.w,
                         dot(globals.film_z.xyz,position)+globals.film_z.w)+globals.film_origin.xy;
@@ -1612,9 +1632,9 @@ fn mixing_roll(p:vec2<f32>,flow:vec2<f32>,amount:f32,depth:f32)->vec3<f32>{
     out.clip=globals.view_projection*vec4<f32>(world,1.);
     out.normal=normal;
     out.color=color;
-    out.rest=rest;
+    out.rest=water_rest;
     out.material=material;
-    out.material_projection_weights=weights;
+    out.material_projection_weights=column;
     return out;
 }
 // Compact radial height kernels at the corners of an equilateral
@@ -2904,6 +2924,13 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
 @fragment fn fs_water(in:VertexOut,@builtin(front_facing) front:bool)->TransparentOut {
     let dx=dpdx(in.world);
     let dy=dpdy(in.world);
+    if globals.hull[0].w>0. {
+        let x=abs(dot(in.world,globals.hull[0].xyz));
+        let y=dot(in.world,globals.hull[1].xyz);
+        let z=dot(in.world,globals.hull[2].xyz);
+        let width=min(0.96,0.92*(z+3.08));
+        if z<1.78 && x<width && y> -0.24 {discard;}
+    }
     if outside_horizon(in.world) { discard; }
     if in.material_projection_weights.z>0.5 {
         return lake_surface(in,dx,dy);

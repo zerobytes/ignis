@@ -823,6 +823,12 @@ pub enum Command {
     StyleMeshBySlope {
         style: Box<crate::mesh_slope::Style>,
     },
+    SetLakeWaves {
+        config: Option<crate::planet::swell::Config>,
+    },
+    SamplePlanetWater {
+        local_xz_m: [f32; 2],
+    },
     SetPlanetBoat {
         config: Option<crate::planet::boat::Config>,
     },
@@ -3742,6 +3748,10 @@ impl Engine {
                 let (edits, report) = crate::mesh_slope::plan(&self.scene, *style)?;
                 self.apply_edits(edits.into_iter())?;
                 return Ok(json!({"revision":self.revision,"partition":report}));
+            }
+            Command::SetLakeWaves { config } => return self.set_lake_waves(config),
+            Command::SamplePlanetWater { local_xz_m } => {
+                return Ok(json!(self.sample_planet_water(local_xz_m)?));
             }
             Command::SetPlanetBoat { config } => return self.set_planet_boat(config),
             Command::SetInspectionFlight { config } => return self.set_inspection_flight(config),

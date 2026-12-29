@@ -28,6 +28,7 @@ struct Influence {
 pub(crate) struct Wakes {
     cells: Vec<Vec<Influence>>,
     active: bool,
+    hull_waves: bool,
 }
 
 fn cell(x: f32) -> usize {
@@ -40,9 +41,10 @@ pub(super) fn fade(x: f32) -> f32 {
 }
 
 impl Wakes {
-    pub(crate) fn prepare(&mut self, bodies: &[Obstacle], seconds: f32) {
-        self.active = false;
-        if bodies.is_empty() {
+    pub(crate) fn prepare(&mut self, bodies: &[Obstacle], seconds: f32, hull_waves: bool) {
+        self.hull_waves = hull_waves;
+        self.active = hull_waves;
+        if bodies.is_empty() && !hull_waves {
             return;
         }
         self.cells.resize_with(SIDE * SIDE, Vec::new);
@@ -99,6 +101,11 @@ impl Wakes {
         if len2 <= floor * floor {
             return false;
         }
+        // Resolve the travelling field even after the last foam patch has
+        // disappeared. The texture supplies finer slopes beyond this radius.
+        if self.hull_waves && len2 > (0.38 + 0.0016 * dist2).powi(2) {
+            return true;
+        }
         self.nearby(mid).iter().any(|influence| {
             let o = &influence.body;
             let r = o.radius;
@@ -151,15 +158,12 @@ impl Wakes {
                     Vec3::new(h, -2. * k * a * h, -2. * m * b * h)
                 };
                 if let Some(age) = b.trail_age {
-                    // Each old stern position launches two outward-moving crests.
-                    // The central prop wash dies sooner than the diverging waves.
+                    // Only the bubbles follow the old stern samples. Heights
+                    // and normals now travel independently in the wave field.
                     let cross = v.abs() - (0.88 + 1.85 * age);
                     let shoulder = lobe(u, cross, 1.3, 7.) - 0.48 * lobe(u, cross + 0.51, 1.3, 6.);
                     let wash = lobe(u, v, 1.3, 2.4 / (1. + age)).x * (-1.65 * age).exp();
                     let amount = support * b.blockage;
-                    let amplitude = amount * b.head;
-                    rise += amplitude * shoulder.x;
-                    slope += (axis * shoulder.y + across * (v.signum() * shoulder.z)) * (amplitude / r);
                     bubbles += amount * (0.33 * shoulder.x.max(0.) + 0.92 * wash);
                     caps += amount * (0.42 * shoulder.x.max(0.) + 0.28 * wash);
                     agitation += amount * (wash + shoulder.x.abs());
@@ -255,6 +259,7 @@ impl Wakes {
             (p.current + Vec3::new(change.x, 0., change.y) * scale).to_array(),
         );
         let grad = (slope * scale).clamp_length_max(1.45);
+        vertex.material = p.lake;
         vertex.rest_position = [grad.x, agitation.min(1.).max(p.mixing), grad.y];
         let air = p.aeration + (1. - p.aeration) * (bubbles * scale).min(1.);
         let foam = p.aeration + (1. - p.aeration) * (caps * scale).min(1.);
@@ -281,6 +286,7 @@ impl Wakes {
                 let mid = |a: &Corner, b: &Corner| {
                     let (a, b) = (a.point, b.point);
                     let point = Point {
+                        lake: a.lake.max(b.lake),
                         pos: (a.pos + b.pos) * 0.5,
                         normal: (a.normal + b.normal) * 0.5,
                         fall: (a.fall + b.fall) * 0.5,

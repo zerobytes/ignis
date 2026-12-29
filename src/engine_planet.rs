@@ -31,6 +31,23 @@ impl Engine {
             .map_or_else(String::new, |b| b.label());
         format!(" | {kind}{speed} · X {x:.1} Y {y:.1} Z {z:.1} m")
     }
+    pub fn lake_waves_active(&self) -> bool {
+        self.simulation.planet.as_ref().is_some_and(|w| w.swell.is_some())
+    }
+    pub fn set_lake_waves(&mut self, config: Option<crate::planet::swell::Config>) -> Result<Value> {
+        let world = self.simulation.planet.as_mut().ok_or_else(|| invalid("Lake waves require a planet"))?;
+        world.swell = config.map(|c| crate::planet::swell::State::new(world, c, self.simulation.tick)).transpose()?;
+        self.view_revision += 1;
+        Ok(json!({"lake":world.swell.as_ref().map(|s|s.lake),"config":config}))
+    }
+    pub fn sample_planet_water(&self, local_xz_m: [f32; 2]) -> Result<Option<crate::planet::swell::Surface>> {
+        let world = self.simulation.planet.as_ref().ok_or_else(|| invalid("Water sampling requires a planet"))?;
+        let [x,z] = local_xz_m;
+        if !x.is_finite() || !z.is_finite() {
+            return Err(invalid("Expected finite local offsets"));
+        }
+        Ok(world.water_surface(glam::Vec3::new(x,0.,z)).filter(|s|s.depth_m>0.))
+    }
     pub fn planet_boat_active(&self) -> bool {
         self.simulation.planet.as_ref().is_some_and(|w| w.boat.is_some())
     }
@@ -147,6 +164,7 @@ impl Engine {
     pub fn inspect_planet_runtime(&self) -> Value {
         if let Some(world) = &self.simulation.planet {
             let mut report = world.inspect();
+            report["lake_waves"] = json!(world.swell.as_ref().map(|s|json!({"lake":s.lake,"config":s.config})));
             report["boat"] = json!(world.boat.as_ref().map(|b| b.inspect()));
             let mut obstacles = Vec::new();
             self.simulation.current_obstacles(&mut obstacles);

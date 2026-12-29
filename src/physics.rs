@@ -2056,6 +2056,7 @@ impl Simulation {
         let at = self.extension_systems(crate::extensions::SystemPhase::BeforePhysics, at);
         self.step_earthwork();
         self.float_in_earthwork_water();
+        self.float_in_planet_water();
         let at = self.tick_profile.record(8, at);
         self.update_wind_emitters();
         self.prepare_wind_kinematics(substeps);

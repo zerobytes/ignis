@@ -250,6 +250,9 @@ impl World {
     }
 
     pub(crate) fn contact_waves(&self, particles: &mut particles::Frame) -> Option<std::sync::Arc<Vec<[u16; 4]>>> {
+        if let Some(boat) = &self.boat {
+            return boat.waves.samples().map(std::sync::Arc::new);
+        }
         let state = self.precipitation.as_ref().filter(|s| s.settings.event.surfaces.enabled)?;
         let patch = state.patch.as_ref()?;
         patch.spray(self.anchor, particles);
@@ -266,10 +269,13 @@ impl World {
         let Some((state, patch)) = state.filter(|_| settings.enabled)
             .and_then(|s| Some((s, s.patch.as_ref()?))) else {
             return self.sampler.hydro.as_ref().map(|_| {
-                std::sync::Arc::new(super::wet::Gpu::perennial(tick, &settings))
+                let mut gpu = super::wet::Gpu::perennial(tick, &settings);
+                self.configure_water(&mut gpu);
+                std::sync::Arc::new(gpu)
             });
         };
         let mut gpu = patch.gpu(self.anchor, &settings, tick);
+        self.configure_water(&mut gpu);
         gpu.snow_color[..3].copy_from_slice(&snow);
         gpu.wave_light[0] = state.motion.wind.x as f32;
         gpu.wave_light[1] = state.motion.wind.z as f32;

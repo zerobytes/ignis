@@ -56,6 +56,7 @@ pub(super) struct Map {
     softness: f64,
     cut: Vec<f64>,
     wet_prefix: Vec<u32>,
+    basins: Vec<u32>,
     bed: Vec<f64>,
     data: Network,
 }
@@ -104,7 +105,27 @@ impl Map {
                 wet_prefix[(z + 1) * (w + 1) + x + 1] = wet_prefix[z * (w + 1) + x + 1] + row;
             }
         }
+        // Label connected standing water separately even at the same elevation.
+        let mut basins = vec![0; w*w];
+        let mut stack = Vec::new();
+        let wet = |i: usize| data.water[i].depth_m > 0. && data.water[i].discharge_m3_s == 0.;
+        for seed in 0..w*w {
+            if basins[seed] != 0 || !wet(seed) { continue; }
+            let id = seed as u32 + 1;
+            basins[seed] = id;
+            stack.push(seed);
+            while let Some(i) = stack.pop() {
+                for j in [i.wrapping_sub(w), i+w, i.wrapping_sub(1), i+1] {
+                    if j < w*w && (j%w).abs_diff(i%w)<=1 && basins[j]==0 && wet(j)
+                        && (heights[j]+data.water[j].depth_m-heights[i]-data.water[i].depth_m).abs() < 0.01 {
+                        basins[j] = id;
+                        stack.push(j);
+                    }
+                }
+            }
+        }
         let map = Arc::new(Self {
+            basins,
             wet_prefix,
             gravity: doc.surface_gravity_mps2 as f32,
             bed: heights,
@@ -158,6 +179,13 @@ impl Map {
             }
         }
         center
+    }
+
+    pub(super) fn lake_id(&self, unit: DVec3) -> u32 {
+        self.weights(unit).and_then(|weights| weights.into_iter()
+            .filter(|&(i,t)| t > 0. && self.basins[i] != 0)
+            .max_by(|a,b| a.1.total_cmp(&b.1)))
+            .map_or(0, |(i,_)| self.basins[i])
     }
 
     pub fn covers(&self, unit: DVec3, pad: f64) -> bool {
@@ -671,6 +699,7 @@ impl Obstacle {
 // deferred to the current player frame, independent of the rain window.
 #[derive(Clone, Copy)]
 pub(super) struct Point {
+    lake: u32,
     pos: glam::Vec3,
     normal: glam::Vec3,
     fall: f32,
@@ -798,6 +827,7 @@ pub(super) fn surface(
                 0.
             };
             out.push(Point {
+                lake: map.lake_id(u),
                 pos: anchor.project(u, h).as_vec3(),
                 normal,
                 fall,
@@ -938,7 +968,7 @@ pub(crate) fn visible_chunks(
         let world = glam::Mat4::from_rotation_translation(*rotation, *offset);
         let local = wakes.active() && bounds.distance_squared(rotation.inverse() * -*offset) < 96.*96.;
         let mut visible = *bounds;
-        visible.expand(if local { 0.5 } else { 0.12 });
+        visible.expand(4.);
         if !visible.visible(vp, world) {
             continue;
         }
@@ -947,6 +977,7 @@ pub(crate) fn visible_chunks(
                 let face = [0, 1, 2].map(|i| {
                     let p = tri[i];
                     Point {
+                        lake: p.lake,
                         pos: *rotation * p.pos + *offset,
                         normal: *rotation * p.normal,
                         fall: p.fall,
@@ -961,7 +992,7 @@ pub(crate) fn visible_chunks(
                 let mut area = crate::render_visibility::Bounds::points(
                     face.iter().map(|p| p.pos.to_array()),
                 );
-                area.expand(0.5);
+                area.expand(4.);
                 if !area.visible(vp, glam::Mat4::IDENTITY) {
                     continue;
                 }
@@ -976,6 +1007,7 @@ pub(crate) fn visible_chunks(
                 (*rotation * p.surface_normal()).to_array(),
                 (*rotation * p.current).to_array(),
             );
+            v.material = p.lake;
             v.rest_position = [0., p.mixing, 0.];
             v.material_projection_weights = optics.weights(p.depth, p.aeration, p.aeration);
             vertices.push(v);

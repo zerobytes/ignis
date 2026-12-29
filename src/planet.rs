@@ -25,6 +25,7 @@ pub(crate) mod wet;
 pub use wet::{Hydraulics as SurfaceHydraulics, Reading as SurfaceWetness, SnowBalance};
 pub mod residency;
 pub mod runtime;
+pub mod swell;
 pub mod view;
 pub const VERSION: u16 = 3;
 pub const MAX_OPERATIONS: usize = 32;
