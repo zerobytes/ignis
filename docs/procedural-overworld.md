@@ -116,6 +116,24 @@ dynamics belong to the planetary runtime.
 `inspect_overworld` reports the water renderer and the resident water
 batch and triangle counts.
 
+### Massif chains
+
+A biome's `massifs.chains` can assemble shared massif templates into ridgelines.
+Each layout names an `anchor` template and one to three ordered `members`.
+A member names its `template` and gives `offset_meters` as X and Z from the
+anchor in the anchor's rotated local space, plus a relative `yaw_degrees`.
+Author overlapping foothills using the template shapes and their rotations.
+When multiple layouts share an anchor, the tile seed selects the layout.
+
+The engine anchors each member to terrain and stops at a member that would
+leave the tile, cross out of the eligible biome, enter standing water or exceed
+the existing ground-placement limits. The members share their templates'
+meshes, distance LODs and collision shapes. Talus can form at the exposed toes
+of each member. `inspect_overworld` lists the resident placements with their
+positions, yaw and `chain_index` (zero for the anchor).
+
+### Ground cover
+
 `appearance.ground_cover` lays a tileable material over terrain selected by
 the `biomes` strength map. `diffuse`, `arm` and `displacement` refer to
 matching square PNGs in the project root. The renderer uses linearized color,

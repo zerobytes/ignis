@@ -24,7 +24,7 @@ mod rock_deposits;
 pub(crate) mod vegetation;
 mod water;
 
-pub use massifs::Rule as MassifRule;
+pub use massifs::{Chain as MassifChain, ChainMember as MassifChainMember, Rule as MassifRule};
 pub use rock_deposits::Placement as RockPlacement;
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
@@ -478,7 +478,7 @@ struct Tile {
     shape: SharedShape,
     water: Vec<crate::planet::hydrography::StillWater>,
     props: Vec<Prop>,
-    massif: Option<massifs::Placement>,
+    massifs: Vec<massifs::Placement>,
 }
 
 fn mesh(
@@ -817,11 +817,9 @@ impl Tile {
             ^ crate::procedural_fields::random(key[1] as u64)
                 .to_bits()
                 .rotate_left(41);
-        let massif = massifs::place(key, seed, source, &ground.geometry)?;
+        let massifs = massifs::place(key, seed, source, &ground.geometry)?;
         let aprons = if source.rock_exposure.is_some() {
-            massif.as_ref().map_or_else(Vec::new, |placement| {
-                massifs::aprons(&source.massifs, placement, &ground.geometry, seed)
-            })
+            massifs::aprons(&source.massifs, &massifs, &ground.geometry, seed)
         } else {
             Vec::new()
         };
@@ -855,9 +853,7 @@ impl Tile {
                         placement, source, position, &ground.geometry, &candidate, height, slope,
                     )?;
                     if random(5) >= biome_density * f64::from(probability)
-                        || massif.as_ref().is_some_and(|massif| {
-                            massifs::height_at(&source.massifs, massif, x, z, height) > height + 0.24
-                        })
+                        || massifs::chain_height(&source.massifs, &massifs, x, z, height) > height + 0.24
                     {
                         continue;
                     }
@@ -879,7 +875,7 @@ impl Tile {
             shape,
             water,
             props,
-            massif,
+            massifs,
         })
     }
 }
@@ -989,9 +985,7 @@ impl World {
         let z = start.offset[2] as f32;
         let tile = &self.tiles[&self.center];
         let (y, _) = surface_height(&tile.ground.geometry, x, z);
-        let y = tile.massif.as_ref().map_or(y, |placement| {
-            massifs::height_at(&self.source.massifs, placement, x, z, y)
-        });
+        let y = massifs::chain_height(&self.source.massifs, &tile.massifs, x, z, y);
         Ok([x, y + half + 0.1, z])
     }
 
@@ -1077,8 +1071,16 @@ impl World {
                     attachment: None,
                 });
             }
-            if let Some(placement) = &tile.massif {
-                massifs::append(&self.source.massifs, placement, *key, [x, 0., z], &mut meshes, &mut surfaces);
+            for (chain_index, placement) in tile.massifs.iter().enumerate() {
+                massifs::append(
+                    &self.source.massifs,
+                    placement,
+                    *key,
+                    chain_index,
+                    [x, 0., z],
+                    &mut meshes,
+                    &mut surfaces,
+                );
             }
         }
         if self.vegetation.is_some() {
@@ -1119,11 +1121,11 @@ impl World {
     }
 
     pub fn massif_info(&self) -> Result<Vec<serde_json::Value>> {
-        self.tiles.iter().filter_map(|(key, tile)| {
-            tile.massif.as_ref().map(|placement| {
+        self.tiles.iter().flat_map(|(key, tile)| {
+            tile.massifs.iter().enumerate().map(move |(chain_index, placement)| {
                 let position = translated(datum(*key)?, placement.position.map(f64::from))?;
                 Ok(serde_json::json!({"id": massifs::id(&self.source.massifs, placement),
-                    "position": position}))
+                    "position": position, "chain_index": chain_index, "yaw_degrees": placement.yaw.to_degrees()}))
             })
         }).collect()
     }
