@@ -17,10 +17,12 @@ type TileKey = [i64; 2];
 mod grass;
 pub(crate) mod ground_cover;
 mod massifs;
+mod rock_deposits;
 pub(crate) mod vegetation;
 mod water;
 
 pub use massifs::Rule as MassifRule;
+pub use rock_deposits::Placement as RockPlacement;
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -111,6 +113,18 @@ pub struct RockRule {
     pub material: Option<Box<Material>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variants: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<RockPlacement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lod: Option<RockLod>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RockLod {
+    /// Distances for the unscaled rock. Horizon accounts for instance scale.
+    pub distances_meters: [f32; 2],
+    pub details: [u8; 2],
 }
 
 struct RockAsset {
@@ -124,6 +138,7 @@ struct RockVariant {
     asset: Asset,
     half_height: f32,
     shapes: Option<Vec<SharedShape>>,
+    lod: Option<Arc<crate::horizon_lod::generated::Pack>>,
 }
 
 struct Prop {
@@ -140,6 +155,7 @@ pub(crate) struct Source {
     detail: Compiled,
     relief: Vec<Compiled>,
     rocks: Vec<RockAsset>,
+    rock_exposure: Option<Compiled>,
     massifs: massifs::Catalog,
     ground_cover: Option<ground_cover::Prepared>,
     config: Arc<Config>,
@@ -309,12 +325,26 @@ impl Source {
         } else {
             default_detail.prepare()?.compile(domain)?
         };
+        let rock_exposure = rocks.iter().any(|rock| rock.rule.placement.is_some()).then(|| {
+            Draft {
+                nodes: vec![crate::terrain::surface::Node::Noise {
+                    seed: (config.seed ^ config.seed.rotate_left(32)) as u32 ^ 0xa41b7c22,
+                    period_meters: 256,
+                    octaves: 3,
+                    persistence: 0.58,
+                    amplitude_meters: 1.,
+                    style: crate::terrain::NoiseKind::Smooth,
+                }],
+                output: 0,
+            }.prepare()?.compile(domain)
+        }).transpose()?;
         Ok(Self {
             temperature,
             moisture,
             detail,
             relief,
             rocks,
+            rock_exposure,
             massifs: massifs::prepare(&config.biomes, rock_resolution)?,
             ground_cover,
             config,
@@ -475,10 +505,26 @@ fn bake_rock_material(material: &mut Material, resolution: Option<u16>) -> Resul
 impl RockAsset {
     fn new(biome: usize, index: usize, rule: RockRule, resolution: Option<u16>) -> Result<Self> {
         let variant_count = rule.variants.unwrap_or(1);
+        if let Some(placement) = rule.placement {
+            placement.validate()?;
+        }
+        let detail = rule.recipe.resolve().detail;
+        if let Some(lod) = rule.lod {
+            let [near, far] = lod.distances_meters;
+            let [medium_detail, far_detail] = lod.details;
+            if !(1. ..=250.).contains(&near)
+                || !(near..=1000.).contains(&far) || far <= near
+                || medium_detail >= detail || far_detail >= medium_detail
+            {
+                return Err(invalid(
+                    "Overworld rock LOD needs increasing distances and decreasing mesh detail",
+                ));
+            }
+        }
         if !rule.scale.iter().all(|v| (0.05..=12.).contains(v))
             || rule.scale[0] > rule.scale[1]
             || !rule.color.iter().all(|v| (0. ..=1.).contains(v))
-            || rule.recipe.detail.is_some_and(|value| value > 4)
+            || rule.recipe.detail.is_some_and(|value| value > if rule.lod.is_some() { 5 } else { 4 })
             || !(1..=4).contains(&variant_count)
             || rule
                 .recipe
@@ -509,7 +555,8 @@ impl RockAsset {
             let mut recipe = rule.recipe.clone();
             recipe.seed ^= u64::from(variant).wrapping_mul(0x9e3779b97f4a7c15);
             let mut rock = crate::rocks::generate(&recipe)?;
-            let half_height = rock.extents()[1] * 0.5;
+            let extent = rock.extents();
+            let half_height = extent[1] * 0.5;
             if rule.material.is_none() {
                 rock.geometry.material_coordinates = None;
             }
@@ -519,9 +566,49 @@ impl RockAsset {
                 format!("world_rock_{biome}_{index}_{variant}")
             };
             let asset = Asset {
-                id, geometry: Arc::new(rock.geometry), shading: Shading::Flat,
-                material: material.clone(), rig: None, clips: Vec::new(),
+                id,
+                geometry: Arc::new(rock.geometry),
+                shading: if rule.lod.is_some() { Shading::Smooth } else { Shading::Flat },
+                material: material.clone(),
+                rig: None,
+                clips: Vec::new(),
             };
+            let lod = rule.lod.map(|settings| {
+                use crate::horizon_lod::generated::{Level, Pack};
+                let levels = settings.distances_meters.into_iter().zip(settings.details)
+                    .enumerate().map(|(index, (distance_m, detail))| {
+                        let mut recipe = recipe.clone();
+                        recipe.detail = Some(detail);
+                        let coarse = crate::rocks::generate(&recipe)?;
+                        let coarse_extent = coarse.extents();
+                        let mut geometry = coarse.geometry;
+                        // Both meshes are centered by the generator. Fit their
+                        // extents so switching keeps the sole on the ground.
+                        for point in &mut geometry.positions {
+                            for axis in 0..3 {
+                                point[axis] *= extent[axis] / coarse_extent[axis].max(1e-6);
+                            }
+                        }
+                        geometry.material_coordinates = rule.material.as_ref()
+                            .map(|_| geometry.positions.clone());
+                        let mut mesh = asset.clone();
+                        mesh.id = format!("{}_lod{}", asset.id, index + 1);
+                        mesh.geometry = Arc::new(geometry);
+                        Ok(Level { distance_m, assets: vec![(mesh, rule.color)] })
+                    }).collect::<Result<Vec<_>>>()?;
+                let pack = Pack {
+                    owner: format!("rock:{}", asset.id),
+                    source: vec![(asset.id.clone(), asset.geometry.clone())],
+                    source_triangles: asset.geometry.triangles.len(),
+                    center: [0.; 3],
+                    half_extents: None,
+                    hysteresis: 0.12,
+                    levels,
+                    clusters: None,
+                };
+                pack.validate()?;
+                Ok::<_, crate::model::Error>(Arc::new(pack))
+            }).transpose()?;
             let shapes = rule.collision.then(|| {
                 scales
                     .iter()
@@ -540,7 +627,7 @@ impl RockAsset {
                     })
                     .collect::<Result<Vec<_>>>()
             }).transpose()?;
-            Ok(RockVariant { asset, half_height, shapes })
+            Ok(RockVariant { asset, half_height, shapes, lod })
         }).collect::<Result<_>>()?;
         Ok(Self {
             biome,
@@ -717,35 +804,62 @@ impl Tile {
             ^ crate::procedural_fields::random(key[1] as u64)
                 .to_bits()
                 .rotate_left(41);
+        let massif = massifs::place(key, seed, source, &ground.geometry)?;
+        let aprons = if source.rock_exposure.is_some() {
+            massif.as_ref().map_or_else(Vec::new, |placement| {
+                massifs::aprons(&source.massifs, placement, &ground.geometry, seed)
+            })
+        } else {
+            Vec::new()
+        };
         for (asset, rock) in source.rocks.iter().enumerate() {
             for candidate in 0..u64::from(rock.rule.candidates) {
                 let id = seed
                     ^ (asset as u64).rotate_left(32)
                     ^ candidate.wrapping_mul(0x9e3779b97f4a7c15);
                 let random = |salt| crate::procedural_fields::random(id ^ salt);
-                let x = (random(0) * CELL_METERS) as f32;
-                let z = (random(1) * CELL_METERS) as f32;
-                let (_, weights) =
-                    source.weights(translated(origin, [f64::from(x), 0., f64::from(z)])?)?;
-                if weights[rock.biome] < 0.46 {
+                let candidate = rock_deposits::candidate(rock.rule.placement, &aprons, id);
+                let [x, z] = candidate.point.to_array();
+                if rock.rule.placement.is_some()
+                    && (x < 0. || z < 0. || x >= CELL_METERS as f32 || z >= CELL_METERS as f32)
+                {
+                    continue;
+                }
+                let position = translated(origin, [f64::from(x), 0., f64::from(z)])?;
+                let (_, weights) = source.weights(position)?;
+                let minimum_weight = if rock.rule.placement.is_some() { 0.4 } else { 0.46 };
+                if weights[rock.biome] < minimum_weight {
                     continue;
                 }
                 let (height, slope) = surface_height(&ground.geometry, x, z);
                 if slope > 0.95 || source.water(weights).is_some_and(|level| height < level) {
                     continue;
                 }
-                let scale = (random(2) * 4.) as usize;
+                if let Some(placement) = rock.rule.placement {
+                    let blend = ((weights[rock.biome] - 0.4) / 0.36).clamp(0., 1.);
+                    let biome_density = blend * blend * (3. - 2. * blend);
+                    let probability = rock_deposits::acceptance(
+                        placement, source, position, &ground.geometry, &candidate, height, slope,
+                    )?;
+                    if random(5) >= biome_density * f64::from(probability)
+                        || massif.as_ref().is_some_and(|massif| {
+                            massifs::height_at(&source.massifs, massif, x, z, height) > height + 0.24
+                        })
+                    {
+                        continue;
+                    }
+                }
+                let scale = ((candidate.size * 4.) as usize).min(3);
                 let variant = (random(4) * rock.variants.len() as f64) as usize;
                 props.push(Prop {
                     asset,
                     variant,
                     scale,
-                    yaw: (random(3) * std::f64::consts::TAU) as f32,
+                    yaw: candidate.yaw,
                     position: [x, height + rock.variants[variant].half_height * rock.scales[scale] * 0.48, z],
                 });
             }
         }
-        let massif = massifs::place(key, seed, source, &ground.geometry)?;
         Ok(Self {
             ground,
             shape,
@@ -776,7 +890,9 @@ impl World {
     ) -> Result<Self> {
         let source = Source::new(config.clone(), ground_cover)?;
         let mut lods = vegetation.as_ref().map(|plants| plants.lods.clone());
-        let generated: Vec<_> = massifs::lods(&source.massifs).cloned().collect();
+        let generated: Vec<_> = massifs::lods(&source.massifs).chain(
+            source.rocks.iter().flat_map(|rock| &rock.variants).filter_map(|variant| variant.lod.as_ref()),
+        ).cloned().collect();
         if !generated.is_empty() {
             let document = Arc::make_mut(lods.get_or_insert_with(Default::default));
             document.generated.extend(generated);

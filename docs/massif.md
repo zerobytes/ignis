@@ -32,10 +32,10 @@ edit the recipe rather than the instances. A 5-massif demo scene went from
 | `base_depth` | Solid kept below the base, so it sits in the ground |
 | `resolution`, `tile` | Sampling interval and mesh tile edge (metres) |
 | `palette` (≤ 6) | Colours; with strata each layer takes one |
-| `collision`, `material` | Static mesh collision per tile; optional surface material |
+| `collision`, `material`, `shading` | Static mesh collision per tile, optional surface material, and `flat` or `smooth` vertex lighting |
 | `bodies[]` (≤ 8) | Other rock inside: `id` (rock type, e.g. `marble`, `iron_ore`), `color`, `density` (kg/m³ of its stones), `tags`, `noise` (irregular edge, m) and `shape`: `vein` (sheet through `point`, `azimuth_degrees`, `dip_degrees` 0 bed..90 dyke, `thickness`, `waviness`, optional `extent` radius), `pocket` (`centre`, `radii`) or `nodules` (`count` pockets of about `radius` in a box). They change colour and what extracted stones are, not the shape |
 | `cuts[]` (≤ 256) | Rock removed (written by `rocks.break_massif`): `centre` (massif frame), `shape` sphere or box, `roughness` |
-| `lod` | `levels` (1..3 coarse levels, each twice as coarse) and `distance` (where the first starts, m; 0 = 600 × resolution). Horizon draws them by distance; see [generated LODs](horizon-generated-lods.md) |
+| `lod` | `levels` (1..3), `distance` in metres, and optional `coarse_scale` for the spacing of the first coarse level relative to `resolution` (default 2). Later levels double their spacing and switching distance. A distance of 0 uses 300 times the first coarse spacing. With `distance_from_bounds`, Horizon measures to the oriented box enclosing the mesh. By default, Horizon measures to the centre. See [generated LODs](horizon-generated-lods.md). |
 
 The report gives pieces, tiles, vertices, triangles, density samples and time.
 Running a massif again with the same `id` replaces it. Example recipes for the

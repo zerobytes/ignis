@@ -13,8 +13,9 @@ A `generated::Pack` describes one generated object:
 - `source`: the object's source assets with their exact geometry identity.
   A pack applies only while those geometries are in the scene; any edit makes
   it stale and the full source is drawn.
-- `center`: in the source frame; distances are measured from it, scaled with
-  the instance.
+- `center`: in the source frame. Distances account for the instance scale.
+  With `half_extents`, they are measured to the oriented box around the
+  centre. Otherwise they are measured to the centre itself.
 - `levels` (1..4): each with the distance where it starts and its own assets
   (and colours) in the source frame. Levels need not map part for part to the
   source: a coarse level may be tiled differently.

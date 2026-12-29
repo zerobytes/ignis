@@ -8,7 +8,7 @@ use crate::{
     procedural_fields::random,
     surfaces::Surface,
 };
-use glam::{Quat, Vec3};
+use glam::{Quat, Vec2, Vec3};
 use rapier3d::prelude::*;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -37,6 +37,7 @@ struct Template {
     parts: Vec<Part>,
     lod: Option<Arc<generated::Pack>>,
     radius: f64,
+    footprint: Vec2,
     base_depth: f32,
     ceiling: f32,
     yaw: f32,
@@ -134,6 +135,7 @@ pub(super) fn prepare(biomes: &[super::Biome], resolution: Option<u16>) -> Resul
                         parts,
                         lod,
                         radius,
+                        footprint: Vec2::new(recipe.shape.width, recipe.shape.depth) * 0.5,
                         base_depth: recipe.base_depth,
                         ceiling: hi.y as f32,
                         yaw: recipe.yaw_degrees.to_radians(),
@@ -271,6 +273,58 @@ pub(super) fn id<'a>(catalog: &'a Catalog, placement: &Placement) -> &'a str {
     &catalog[placement.biome].as_ref().unwrap().templates[placement.template].id
 }
 
+pub(super) fn aprons(
+    catalog: &Catalog,
+    placement: &Placement,
+    ground: &Geometry,
+    seed: u64,
+) -> Vec<super::rock_deposits::Apron> {
+    let template = &catalog[placement.biome].as_ref().unwrap().templates[placement.template];
+    let root = Vec2::new(placement.position[0], placement.position[2]);
+    let tagged = |i: u64, salt: u64| random(seed ^ (i * 19 + salt) ^ 0xa69787);
+    (0..5)
+        .filter_map(|i| {
+            let yaw = placement.yaw + ((i as f64 + tagged(i, 0)) / 5. * std::f64::consts::TAU) as f32;
+            let outward = Vec2::new(yaw.sin(), yaw.cos());
+            let local_yaw = yaw - placement.yaw;
+            let local = Vec2::new(local_yaw.sin(), local_yaw.cos());
+            let assumed_toe = 1. / (local / template.footprint).length();
+            let mut distance = assumed_toe;
+            // Find the last exposed rock along this sector when the massif
+            // has a collider. Step from beyond the nominal footprint inward.
+            for step in 0..10 {
+                let trial = assumed_toe * (1.44 - 0.085 * step as f32);
+                let point = root + outward * trial;
+                if point.min_element() < 0. || point.max_element() > CELL_METERS as f32 {
+                    continue;
+                }
+                let (height, _) = surface_frame(ground, point.x, point.y);
+                if height_at(catalog, placement, point.x, point.y, height) > height + 0.8 {
+                    distance = trial + 3.;
+                    break;
+                }
+            }
+            let toe = root + outward * distance;
+            if toe.min_element() <= 0. || toe.max_element() >= CELL_METERS as f32 {
+                return None;
+            }
+            let (_, normal) = surface_frame(ground, toe.x, toe.y);
+            let downhill = Vec2::new(normal.x, normal.z);
+            let grade = downhill.dot(outward);
+            if grade < -0.17 {
+                return None;
+            }
+            let direction = (outward + 1.5 * downhill).normalize_or(outward);
+            Some(super::rock_deposits::Apron {
+                toe,
+                outward: direction,
+                length_factor: (0.72 + tagged(i, 1) as f32 * 0.44)
+                    * (1. + grade.clamp(-0.15, 0.24)),
+            })
+        })
+        .collect()
+}
+
 pub(super) fn height_at(
     catalog: &Catalog,
     placement: &Placement,
@@ -279,6 +333,9 @@ pub(super) fn height_at(
     terrain: f32,
 ) -> f32 {
     let template = &catalog[placement.biome].as_ref().unwrap().templates[placement.template];
+    if (x - placement.position[0]).hypot(z - placement.position[2]) > template.radius as f32 {
+        return terrain;
+    }
     let top = terrain.max(placement.position[1] + template.ceiling) + 1.;
     let ray = Ray::new(point![x, top, z], vector![0., -1., 0.]);
     let pose = Isometry::new(placement.position.into(), vector![0., placement.yaw, 0.]);

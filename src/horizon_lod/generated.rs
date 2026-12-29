@@ -37,6 +37,8 @@ pub struct Pack {
     pub source_triangles: usize,
     /// Centre in the source frame.
     pub center: [f32; 3],
+    /// When supplied, measure distance to the oriented box around the centre.
+    pub half_extents: Option<[f32; 3]>,
     /// Fractional widening of each switching distance against the previous
     /// choice, so a camera at a boundary does not flicker.
     pub hysteresis: f32,
@@ -55,6 +57,9 @@ impl Pack {
             || self.levels.is_empty()
             || self.levels.len() > MAX_LEVELS
             || !Vec3::from(self.center).is_finite()
+            || self.half_extents.is_some_and(|extents| {
+                extents.into_iter().any(|extent| !extent.is_finite() || extent < 0.)
+            })
             || !(0. ..=0.5).contains(&self.hysteresis)
         {
             return Err(invalid(
@@ -103,6 +108,7 @@ impl Pack {
             "owner": self.owner,
             "source_assets": self.source.len(),
             "source_triangles": self.source_triangles,
+            "half_extents": self.half_extents,
             "clusters": self.clusters.as_ref().map(|d| serde_json::json!({
                 "clusters": d.clusters.len(),
                 "levels": d.levels(),
@@ -135,6 +141,26 @@ struct Group {
     unique: Vec<std::ops::Range<usize>>,
 }
 
+struct DistanceFrame {
+    center: Vec3,
+    inverse_scale: f32,
+    bounds: Option<(Quat, Vec3)>,
+}
+
+impl DistanceFrame {
+    fn distance(&self, eye: Vec3) -> f32 {
+        let delta = eye - self.center;
+        match self.bounds {
+            Some((rotation, half_extents)) => {
+                ((rotation * delta * self.inverse_scale).abs() - half_extents)
+                    .max(Vec3::ZERO)
+                    .length()
+            }
+            None => delta.length() * self.inverse_scale,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Selector {
     packs: Vec<Arc<Pack>>,
@@ -145,7 +171,7 @@ pub(crate) struct Selector {
     groups: Vec<Group>,
     /// Per group: world centre and inverse instance scale, so the per-frame
     /// level choice reads one compact array.
-    centers: Vec<[f32; 4]>,
+    distance_frames: Vec<DistanceFrame>,
     /// Per pack: switching distances and triangles per level.
     ladders: Vec<(Vec<f32>, Vec<usize>, f32)>,
     prior: Vec<usize>,
@@ -240,9 +266,9 @@ impl Selector {
         }
         let eye = Vec3::from(input.camera.position);
         let mut levels = vec![0usize; self.groups.len()];
-        for (gi, (g, c)) in self.groups.iter().zip(&self.centers).enumerate() {
+        for (gi, (g, frame)) in self.groups.iter().zip(&self.distance_frames).enumerate() {
             let (distances, triangles, hysteresis) = &self.ladders[g.pack];
-            let d = Vec3::new(c[0], c[1], c[2]).distance(eye) * c[3];
+            let d = frame.distance(eye);
             let old = self.prior[gi];
             let mut level = distances.iter().filter(|l| d >= **l).count();
             // Stay at the previous level until the camera is clearly past it.
@@ -480,20 +506,20 @@ impl Selector {
                 )
             })
             .collect();
-        self.centers = self
+        self.distance_frames = self
             .groups
             .iter()
             .map(|g| {
                 let p = &self.packs[g.pack];
                 let root = &source.instances[g.members[0]];
-                let center = Quat::from_array(root.rotation) * (Vec3::from(p.center) * root.scale)
+                let rotation = Quat::from_array(root.rotation);
+                let center = rotation * (Vec3::from(p.center) * root.scale)
                     + Vec3::from(root.position);
-                [
-                    center.x,
-                    center.y,
-                    center.z,
-                    1. / root.scale.abs().max(1e-6),
-                ]
+                DistanceFrame {
+                    center,
+                    inverse_scale: 1. / root.scale.abs().max(1e-6),
+                    bounds: p.half_extents.map(|e| (rotation.conjugate(), Vec3::from(e))),
+                }
             })
             .collect();
     }

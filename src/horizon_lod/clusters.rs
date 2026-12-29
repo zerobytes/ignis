@@ -392,6 +392,7 @@ fn pack(asset: &crate::meshes::Asset) -> crate::model::Result<super::generated::
         source: vec![(asset.id.clone(), g.clone())],
         source_triangles: g.triangles.len(),
         center,
+        half_extents: None,
         hysteresis: 0.,
         // Clusters choose their own detail at every distance.
         levels: vec![super::generated::Level {
