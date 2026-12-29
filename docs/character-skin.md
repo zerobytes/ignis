@@ -58,3 +58,28 @@ pálpebras e olheiras `oculi01_*`, `orbicularis03_*`, `orbicularis04_*`
   pedem relevo por região ou malha mais densa.
 - O primeiro desenho depois de mudar `scene.wgsl` compila o shader principal
   (cerca de 2,5 min no Mac de desenvolvimento); depois fica em cache.
+
+## Baking an outer surface
+
+Use `anatomy.skin` on an existing outward-wound, indexed body surface in
+metres. Pass an asset ID, not an instance. Omit publish for a dry run.
+For example, replace the revision and position with the target scene values.
+
+```json
+{"asset":"body","layer":{"thickness_mm":1.5,"tension":0.65,
+"material":{"melanin":0.38,"seed":5}},
+"position":[1,0,0],"publish":{"id":"body_skin","expected_revision":42}}
+```
+
+Rust callers can use `anatomy::SkinLayer::bake`. Thickness ranges from 0 to
+5 mm. Tension (0 to 1) fills local recesses by up to 5 mm using twelve
+one-ring averaging passes. Results depend on mesh density. Zeroing both
+controls applies the material alone. The new asset replaces prior material
+and mapping, retaining triangle indices, weights and clips. Instance state,
+bindings to authoring sources and attachments are not copied. Rebuild from
+the original body to change thickness. Avoid displaying both surfaces
+at the same position.
+
+This operation preserves connectivity and limits local triangle inversion.
+It cannot extract an envelope from a dissection, undo existing bridges,
+resolve self-intersections or rig a static source.
