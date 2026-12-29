@@ -1,5 +1,6 @@
 //! Native spline/frame compiler; stable material addresses precede triangles.
 use super::*;
+mod collar;
 mod moss_growth;
 mod moss_layer;
 mod moss_habitat;
@@ -1298,7 +1299,7 @@ fn joint_ports(j: &Joint) -> Vec<(usize, f64)> {
 fn tube(
     b: &mut Builder,
     pose: &Pose,
-    collar: Option<f64>,
+    collar: Option<collar::Port>,
     index: usize,
     recipe: &Recipe,
     joints: &[Joint],
@@ -1309,7 +1310,7 @@ fn tube(
     // its polygon to stay within it; shaped and surfaced wood keeps its own.
     let plain = pose.wood_surface.is_none() && !super::root_sections::shaped(pose);
     // Tubes meeting a junction keep the ring the junction stitches to.
-    let joined = joints.iter().any(|j| {
+    let joined = collar.is_some_and(|port| port.sewn) || joints.iter().any(|j| {
         j.parent == index
             || j.child == index
             || j.incoming(index).is_some()
@@ -1347,7 +1348,7 @@ fn tube(
             s.samples as usize
         });
     let incoming = joints.iter().find_map(|j| j.incoming(index));
-    let start = incoming.or(collar).unwrap_or(0.);
+    let start = incoming.or(collar.map(|port| port.start)).unwrap_or(0.);
     let end = joints
         .iter()
         .find(|j| j.parent == index && j.terminal)
@@ -1491,7 +1492,7 @@ fn tube(
         }
     }
     for (i, flip) in [(0, true), (rings.len() - 1, false)] {
-        if (flip && incoming.is_some()) || (!flip && end < 1.) {
+        if (flip && (incoming.is_some() || collar.is_some_and(|port| port.sewn))) || (!flip && end < 1.) {
             continue;
         }
         let u = coordinates[i];
@@ -2317,10 +2318,14 @@ fn within_tolerance(last: usize, fits: impl Fn(usize, usize, usize) -> bool) -> 
 fn bundle_skin(
     b: &mut Builder,
     skin: &super::wood_bundle::Skin,
+    ports: &BTreeMap<usize, collar::Port>,
     poses: &[Pose],
     recipe: &Recipe,
 ) -> Result<()> {
     let surface = skin.mesh()?;
+    if !ports.is_empty() {
+        return collar::join(b, poses, recipe, ports, surface);
+    }
     let mut indices = Vec::with_capacity(surface.positions.len());
     for (j, point) in surface.positions.into_iter().enumerate() {
         let (organ, u) = surface.sites[j];
@@ -2454,19 +2459,22 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
             j.basal || !j.root_ports.is_empty() || poses[j.child].radius > LOOSE_JOINT * d.tolerance
         });
     }
+    let mut ports = BTreeMap::new();
     let mut builders = [Builder::new(), Builder::new()];
     for (i, p) in poses.iter().enumerate() {
         if p.width == 0. {
             if skin.as_ref().is_none_or(|s| !s.axes[i]) {
-                // Begin the closed sweep inside the flared cord volume. A cap
-                // at the stem axis can poke through a narrow or fluted stem.
+                // Both sides of a shared rim use the same arc-length station.
                 let collar = recipe.settings.cable_network.as_ref().and_then(|cfg| {
                     let parent = &poses[p.parent?];
                     (cfg.branch_flare > 0.
                         && recipe.source.organs[parent.source].id == cfg.stem
                         && recipe.source.organs[p.source].connection != Connection::Basal)
-                        .then(|| super::cable_network::crown_entry(p, parent, &recipe.source))
+                        .then(|| collar::Port::new(p, parent, recipe, cfg, detail))
                 });
+                if let Some(port) = collar.filter(|port| port.sewn) {
+                    ports.insert(i, port);
+                }
                 tube(&mut builders[0], p, collar, i, recipe, &joints, detail)?;
             }
         } else {
@@ -2498,7 +2506,7 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
         }
     }
     if let Some(skin) = &skin {
-        bundle_skin(&mut builders[0], skin, &poses, recipe)?;
+        bundle_skin(&mut builders[0], skin, &ports, &poses, recipe)?;
     }
     if builders.iter().map(|b| b.positions.len()).sum::<usize>() > MAX_VERTICES
         || builders.iter().map(|b| b.triangles.len()).sum::<usize>() > MAX_TRIANGLES

@@ -20,6 +20,9 @@ pub struct Network {
     /// Extra radius at a stem-to-crown collar, relative to the branch radius.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub branch_flare: f64,
+    /// Sew the volume to the first ring of each primary branch.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub continuous_collars: bool,
     pub stem: String,
     pub seed: u64,
     /// Radius of a unit-flow cord, relative to the current stem base radius.
@@ -52,6 +55,7 @@ impl Default for Network {
         Self {
             analytic_crown: false,
             branch_flare: 0.,
+            continuous_collars: false,
             stem: "trunk".into(),
             seed: 321,
             cord_radius: 0.24,
@@ -108,6 +112,7 @@ impl Network {
             ])
             || !(0. ..=1.).contains(&self.branch_flare)
             || (self.branch_flare > 0. && !self.analytic_crown)
+            || (self.continuous_collars && self.branch_flare == 0.)
             || self.cord_radius <= 0.
             || self.spread <= 0.
             || self.inner_spread <= 0.
@@ -703,13 +708,14 @@ pub fn generate(recipe: &Recipe, poses: &[Pose]) -> Result<Option<Graph>> {
                 // Continue the merged stem cords along the actual branch. The
                 // field narrows inside the analytic sweep before it ends.
                 let p = &poses[build.by_id[&branch.id]];
-                let reach = p.radius_at(&recipe.source, u).0 * (3. + 3. * cfg.branch_flare);
+                let reach = collar_length(p, &recipe.source, u, cfg);
                 let mut previous = u;
                 for j in 1..=4 {
                     let t = j as f64 / 4.;
-                    let at = p.offset(u, (reach.min(p.length * 0.28)) * t);
+                    let at = p.offset(u, reach * t);
                     let r = p.radius_at(&recipe.source, at).0;
-                    let gain = 1. + cfg.branch_flare * (1. - t).powi(2) - 0.45 * t.powi(4);
+                    let gain = 1. + cfg.branch_flare * (1. - t).powi(2)
+                        - if cfg.continuous_collars { 0. } else { 0.45 * t.powi(4) };
                     let next = build.node(
                         format!("crown:{}/collar/{j}", branch.id),
                         &branch.id, at, p.at(at), gain * r / (radius * flow.sqrt()), 0.,
@@ -728,6 +734,11 @@ pub fn generate(recipe: &Recipe, poses: &[Pose]) -> Result<Option<Graph>> {
     graph.set_arcs()?;
     Ok(Some(graph))
 }
+pub(super) fn collar_length(p: &Pose, source: &Source, u: f64, cfg: &Network) -> f64 {
+    let base = if cfg.continuous_collars { 5. } else { 3. };
+    (p.radius_at(source, u).0 * (base + 3. * cfg.branch_flare)).min(p.length * 0.28)
+}
+
 pub(super) fn crown_entry(p: &Pose, stem: &Pose, source: &Source) -> f64 {
     p.offset(0., stem.radius_at(source, p.insertion).0 * 0.65).min(0.65)
 }
@@ -890,6 +901,7 @@ pub fn editor(ui: &mut egui::Ui, cfg: &mut Network) {
     });
     ui.add(egui::DragValue::new(&mut cfg.seed).prefix("Semente "));
     if cfg.analytic_crown {
+        ui.checkbox(&mut cfg.continuous_collars, "Costurar a superfície dos galhos");
         ui.add(egui::DragValue::new(&mut cfg.branch_flare).range(0. ..=1.)
             .speed(0.01).prefix("Alargamento da base dos galhos "));
     }
