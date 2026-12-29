@@ -2543,7 +2543,9 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
         let geometry = meshes::Geometry {
             positions: b.positions,
             triangles: b.triangles,
-            material_edge: None, material_coordinates: if i == 0 && surface.is_some() {
+            material_edge: None, material_coordinates: if i == 0 && recipe.settings.bark_material.is_some() {
+                None
+            } else if i == 0 && surface.is_some() {
                 anatomical_coordinates.take()
             } else if !b.flow_coordinates.is_empty()
                 || recipe.wood_details.is_some()
@@ -2650,6 +2652,12 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
     if let Some(surface) = surface {
         document.assets[0].material = crate::materials::Material {
             procedural: Some(Arc::new(surface)),
+            ..Default::default()
+        };
+    }
+    if let Some(bark) = &recipe.settings.bark_material {
+        document.assets[0].material = crate::materials::Material {
+            procedural: Some(bark.build()?),
             ..Default::default()
         };
     }

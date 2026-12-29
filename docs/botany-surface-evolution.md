@@ -56,6 +56,22 @@ contracts. Setting snapshot age is distinct from a continuous gameplay clock.
 
 ## Tools and persistence
 
+### Fixed bark for repeated trees
+
+`settings.bark_material` accepts an opaque triplanar material recipe and a
+fixed resolution. The standard material baker produces mipmapped colour,
+roughness, height and indirect occlusion. The compiler samples in plant-local
+rest space and uses the existing image and geometry LODs. This path avoids
+fragment queries against the organ graph. It is an alternative to
+`settings.surface` and `settings.bark_pattern`. It does not track tissue
+age or orient texture along each branch. An independent `settings.moss_layer`
+can still use the wood as its substrate.
+
+Species profile2 axis rules accept `wood_surface`. Generated organs receive
+the same contour edit used by the botanical authoring tools. Provide contour
+stations in source metres and use material height for smaller fibres. Omit
+the field for rules that should use the default tapered tube.
+
 The Vegetation panel exposes “Superfície viva · casca e envelhecimento”:
 local metre scales, blend distance, initial radius reference, surface maturation,
 young/mature relief, radial response, authorial wetness, grid, preview/apply/cancel

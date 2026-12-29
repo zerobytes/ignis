@@ -218,6 +218,9 @@ pub struct Settings {
     pub position: [f32; 3],
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bark_pattern: Option<crate::materials::Pattern>,
+    /// Fixed, plant-local bark for large populations without anatomical charts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bark_material: Option<surface::BarkMaterial>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leaf_pattern: Option<crate::materials::Pattern>,
 }
@@ -249,6 +252,7 @@ impl Default for Settings {
             leaf_color: [0.16, 0.38, 0.10],
             position: [0.; 3],
             bark_pattern: None,
+            bark_material: None,
             leaf_pattern: None,
         }
     }
@@ -1001,6 +1005,12 @@ impl Recipe {
         }
         for pattern in [s.bark_pattern, s.leaf_pattern].into_iter().flatten() {
             pattern.validate()?;
+        }
+        if let Some(bark) = &s.bark_material {
+            if s.surface.is_some() || s.bark_pattern.is_some() {
+                return Err(invalid("Choose one bark material source"));
+            }
+            bark.validate()?;
         }
         if !(1..=VERSION).contains(&self.version)
             || !identifier(&self.prefix)
