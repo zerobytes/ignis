@@ -1,8 +1,9 @@
 # Asset catalog and native WebGPU previews
 
 The site exposes `catalog/` on both existing hosting destinations. Content lives
-independently in https://github.com/zerobytes/ignis-catalog. The portal currently lists 20 editable materials with CC BY 4.0 attribution,
-native thumbnails and GPU previews. Full rebuilds default to materials only.
+independently in https://github.com/zerobytes/ignis-catalog. The published collection is empty while the assets are being rebuilt.
+A normal deployment preserves that state. Only run the catalog builder when
+ready to republish content. Full rebuilds default to materials only.
 Use `--include-meshes` for a full rebuild with models or `--meshes-only` to
 explicitly restore models while keeping material packets. Mesh details below
 describe renderer support and earlier releases.
