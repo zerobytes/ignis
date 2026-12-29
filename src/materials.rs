@@ -51,6 +51,10 @@ pub struct Material {
     #[serde(skip)]
     #[schemars(skip)]
     pub planar_overlays: [Option<Arc<recipe::PlanarOverlay>>; 2],
+    /// Low 32 bits of the terrain tile's world coordinates, used to hash overlay samples.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub planar_overlay_tile: [u32; 2],
     /// Converts padded terrain-atlas UVs to one normalized, periodic terrain tile.
     #[serde(skip)]
     #[schemars(skip)]
@@ -187,6 +191,7 @@ impl PartialEq for Material {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
             _ => false,
         }) && self.terrain_grain == other.terrain_grain
+            && self.planar_overlay_tile == other.planar_overlay_tile
             && self.rain == other.rain
             && self.season_color == other.season_color
             && self.shadows == other.shadows
@@ -422,7 +427,7 @@ impl Material {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             _ => false,
         });
-        procedural && detail && overlays
+        procedural && detail && overlays && self.planar_overlay_tile == other.planar_overlay_tile
     }
 
     pub(crate) fn programs(&self) -> impl Iterator<Item = &Arc<recipe::Procedural>> {

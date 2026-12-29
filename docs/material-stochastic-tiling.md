@@ -49,6 +49,16 @@ Reference for the broader family of real-time techniques:
 The implementation here uses normalized height-aware blending, not the paper's
 complete contrast/histogram treatment.
 
+## Overworld ground cover
+
+An overworld surface in `appearance.ground_cover` or
+`appearance.ground_cover_layers` can opt in with the same `anti_tiling` settings.
+`width_meters` sets the source image scale. The renderer samples color, roughness,
+occlusion and height with shared placements. Staggered rows align with the
+terrain tile grid. Integer world tile coordinates anchor the placement hash,
+and tile-local UVs keep sampling precise across world-origin shifts. A layer
+without `anti_tiling` retains its two-orientation patch sampling.
+
 ## Native authoring evidence
 
 `artifacts/moss-layer/tiling-before.png` and `tiling-after.png` show the same

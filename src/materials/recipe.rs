@@ -235,6 +235,7 @@ pub struct PlanarOverlay {
 }
 
 const PLANAR_OVERLAY: u32 = 1 << 31;
+const PLANAR_OVERLAY_WORDS: u64 = 5;
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Procedural {
@@ -928,7 +929,7 @@ pub(crate) fn storage_bytes(
         }
     }
     let overlays = source.iter().filter(|m| m.planar_overlays.iter().any(Option::is_some)).count() as u64;
-    bytes.saturating_add(overlays * 64).max(16)
+    bytes.saturating_add(overlays * PLANAR_OVERLAY_WORDS * 16).max(16)
 }
 pub(crate) fn pack(source: &[super::Material]) -> (Vec<super::GpuMaterial>, Vec<[f32; 4]>) {
     pack_gpu(source, &Default::default())
@@ -1089,6 +1090,14 @@ pub(crate) fn pack_gpu(
                         data.extend([[0.; 4]; 2]);
                     }
                 }
+                // Integer halves survive the float buffer without precision loss or NaNs.
+                let [x, z] = material.planar_overlay_tile;
+                data.push([
+                    (x & 0xffff) as f32,
+                    (z & 0xffff) as f32,
+                    (x >> 16) as f32,
+                    (z >> 16) as f32,
+                ]);
                 gpu.procedural[3] = at | PLANAR_OVERLAY;
             }
         }

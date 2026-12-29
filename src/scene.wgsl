@@ -1092,6 +1092,9 @@ fn recipe_tile_sample(info:vec4<u32>,uv:vec2<f32>,footprint:f32)->SurfaceSample 
 // Triangular lattice blending: each shared lattice vertex owns one transform.
 // A vanishing edge weight gives the same field on either side of every seam.
 fn recipe_sample(info:vec4<u32>,uv:vec2<f32>,footprint:f32)->SurfaceSample {
+    return recipe_sample_lattice(info,uv,footprint,vec2<u32>(0u),false);
+}
+fn recipe_sample_lattice(info:vec4<u32>,uv:vec2<f32>,footprint:f32,lattice_origin:vec2<u32>,terrain:bool)->SurfaceSample {
     // One recipe_tile_sample call site, looped once without the lattice and
     // three times with it: the Metal compiler inlines every call, and this
     // function is reached from many places (relief marching, triplanar,
@@ -1099,14 +1102,17 @@ fn recipe_sample(info:vec4<u32>,uv:vec2<f32>,footprint:f32)->SurfaceSample {
     let flag=procedural_data.items[info.y].w;let lattice=flag>=1.5;
     var options=vec4<f32>(0.0);if lattice {options=procedural_data.items[info.y+u32(flag)-2u];}
     let seed=u32(options.x)|(u32(options.y)<<16u);
-    let skew=vec2<f32>(uv.x-uv.y*0.57735026,uv.y*1.1547005);let cell=vec2<i32>(floor(skew));let f=fract(skew);
+    // Unit row spacing lets whole terrain tiles translate the lattice exactly.
+    let skew=select(vec2<f32>(uv.x-uv.y*0.57735026,uv.y*1.1547005),vec2<f32>(uv.x-uv.y*0.5,uv.y),terrain);
+    let cell=vec2<i32>(floor(skew));let f=fract(skew);
     var offsets=array<vec2<i32>,3>(vec2<i32>(0,0),vec2<i32>(1,0),vec2<i32>(0,1));var bary=vec3<f32>(1.0-f.x-f.y,f.x,f.y);
     if f.x+f.y>1.0 {offsets=array<vec2<i32>,3>(vec2<i32>(1,1),vec2<i32>(0,1),vec2<i32>(1,0));bary=vec3<f32>(f.x+f.y-1.0,1.0-f.x,1.0-f.y);}
     var result=SurfaceSample(vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0));var total=0.0;
     for(var i=0u;i<select(1u,3u,lattice);i++) {
-        var q=uv;let c=cell+offsets[i];let site=vec3<i32>(c,0);
+        var q=uv;let c=cell+offsets[i];
         if lattice {
-            let center=vec2<f32>(f32(c.x)+0.5*f32(c.y),f32(c.y)*0.8660254);let delta=uv-center;
+            let site=vec3<i32>(bitcast<vec2<i32>>(lattice_origin+bitcast<vec2<u32>>(c)),0);
+            let center=vec2<f32>(f32(c.x)+0.5*f32(c.y),f32(c.y)*select(0.8660254,1.0,terrain));let delta=uv-center;
             q=delta;var turn=0u;if options.w>0.5 {turn=u32(floor(hash_cell(site,seed+31u)*4.0))%4u;}
             if turn==1u {q=vec2<f32>(-delta.y,delta.x);}else if turn==2u {q=-delta;}else if turn==3u {q=vec2<f32>(delta.y,-delta.x);}
             q+=vec2<f32>(hash_cell(site,seed+11u),hash_cell(site,seed+23u));
@@ -2026,18 +2032,27 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
                 let chart=(uv-vec2<f32>(mapping.w))/scale;
                 let q=chart*mapping.x+vec2<f32>(mapping.y);
                 let fp=footprint*mapping.x/scale;
-                // Mix two orientations in broad, periodic patches. Tile edges
-                // share both the image phase and the orientation weights.
-                let blend=smoothstep(0.36,0.64,periodic_noise(chart,vec2<i32>(31),4471u));
                 var layer=SurfaceSample(vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0));
-                for(var i=0u;i<2u;i++) {
-                    let weight=select(1.0-blend,blend,i==1u);
-                    if weight>0.0 {
-                        let rotated=vec2<f32>(-q.y,q.x)+vec2<f32>(0.32,0.71);
-                        let texel=recipe_tile_sample(image,select(q,rotated,i==1u),fp);
-                        layer.color+=texel.color*weight;
-                        layer.response+=texel.response*weight;
-                        layer.emission+=texel.emission*weight;
+                if procedural_data.items[image.y].w>=1.5 {
+                    let packed=vec4<u32>(procedural_data.items[at+4u]);
+                    let tile=packed.xy|(packed.zw<<vec2<u32>(16u));
+                    let repeats=u32(mapping.x);
+                    // Hash world lattice sites while evaluating the UV in tile-local
+                    // space. The z step translates both axes of the staggered grid.
+                    let origin=vec2<u32>(tile.x*repeats-tile.y*(repeats/2u),tile.y*repeats);
+                    layer=recipe_sample_lattice(image,q,fp,origin,true);
+                } else {
+                    // Legacy layers mix two orientations in periodic patches.
+                    let blend=smoothstep(0.36,0.64,periodic_noise(chart,vec2<i32>(31),4471u));
+                    for(var i=0u;i<2u;i++) {
+                        let weight=select(1.0-blend,blend,i==1u);
+                        if weight>0.0 {
+                            let rotated=vec2<f32>(-q.y,q.x)+vec2<f32>(0.32,0.71);
+                            let texel=recipe_tile_sample(image,select(q,rotated,i==1u),fp);
+                            layer.color+=texel.color*weight;
+                            layer.response+=texel.response*weight;
+                            layer.emission+=texel.emission*weight;
+                        }
                     }
                 }
                 // Retain the original base weight while mixing both layers.

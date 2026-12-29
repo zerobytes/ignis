@@ -3,6 +3,7 @@ use super::{CELL_METERS, MAX_BIOMES, TEXTURE, datum};
 use crate::materials::{
     raster,
     recipe::{PlanarOverlay, Sample},
+    stochastic,
 };
 use crate::model::{Result, invalid};
 use crate::terrain::{
@@ -28,6 +29,8 @@ pub struct Settings {
     pub minimum_cover: f32,
     #[serde(default)]
     pub grass_suppression: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anti_tiling: Option<stochastic::Settings>,
 }
 
 fn default_minimum_cover() -> f32 {
@@ -105,6 +108,9 @@ impl Layer {
                 "Invalid overworld ground cover scale, biome mask or grass suppression",
             ));
         }
+        if let Some(anti_tiling) = &settings.anti_tiling {
+            anti_tiling.validate()?;
+        }
         let mut occupancy = [0.; MAX_BIOMES];
         for (name, &strength) in &settings.biomes {
             let index = world
@@ -169,9 +175,12 @@ impl Layer {
                 ..Default::default()
             })
             .collect();
-        let program = crate::terrain_workshop::atlas_material(samples, side as u16)?
+        let mut program = crate::terrain_workshop::atlas_material(samples, side as u16)?
             .procedural
             .ok_or_else(|| invalid("Missing compiled ground cover pixels"))?;
+        if let Some(anti_tiling) = &settings.anti_tiling {
+            Arc::make_mut(&mut program).recipe.anti_tiling = Some(anti_tiling.clone());
+        }
         Ok(Self {
             material: Arc::new(PlanarOverlay {
                 program,

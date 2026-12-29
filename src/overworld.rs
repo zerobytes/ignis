@@ -791,6 +791,7 @@ impl Tile {
             for (index, layer) in cover.layers.iter().enumerate() {
                 if active_ground_layers[index] {
                     ground_material.planar_overlays[index] = Some(layer.material.clone());
+                    ground_material.planar_overlay_tile = key.map(|coordinate| coordinate as u32);
                 }
             }
         }
