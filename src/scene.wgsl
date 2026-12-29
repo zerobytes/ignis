@@ -1621,6 +1621,8 @@ fn shore_surface(xz:vec2<f32>)->vec4<f32>{
     var world=position;
     var water_rest=rest;
     var column=weights;
+    let still_optics=weights.z>1.5 && rest.y<0.;
+    let current=select(color,vec3<f32>(0.),still_optics);
     let lake_id=material&0x00ffffffu;
     let rim=weights.z>1.5 && lake_id!=0u;
     if rim && lake_id==u32(globals.basin.x) {
@@ -1653,7 +1655,7 @@ fn shore_surface(xz:vec2<f32>)->vec4<f32>{
         let p=vec2<f32>(dot(globals.film_x.xyz,position)+globals.film_x.w,
                         dot(globals.film_z.xyz,position)+globals.film_z.w)+globals.film_origin.xy;
         let wake=local_wave(p);
-        let lake=select(0.,1.-smoothstep(0.03,0.55,length(color)),weights.z>1.5);
+        let lake=select(0.,1.-smoothstep(0.03,0.55,length(current)),weights.z>1.5);
         var lift=select(wake.x,0.,hull_shore);
         if hull_shore {
             column.y+=wake.x;
@@ -1662,7 +1664,7 @@ fn shore_surface(xz:vec2<f32>)->vec4<f32>{
         if lake>0. && globals.wave_light.z>0. {
             lift+=lake*globals.wave_light.z*pond_swells(p,globals.film_water.y,0.).x;
         }
-        let flow=select(rest.xz,vec2<f32>(dot(color,globals.film_x.xyz),dot(color,globals.film_z.xyz)),weights.z>1.5);
+        let flow=select(rest.xz,vec2<f32>(dot(current,globals.film_x.xyz),dot(current,globals.film_z.xyz)),weights.z>1.5);
         lift+=mixing_roll(p,flow,rest.y*globals.water_lens.w,weights.y).x;
         world+=ambient_up()*lift*smoothstep(0.,0.12,weights.y);
     } else if weights.z==0. && weights.y>0. {
@@ -2832,7 +2834,11 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     let surface=select(1.,smoothstep(0.,max(0.001,shore_depth),depth),shore_depth>0.);
     let coverage=smoothstep(0.,1.,in.material_projection_weights.x)*smoothstep(0.,0.035,depth);
     let fine=1.-smoothstep(0.025,0.16,foot);
-    let stream=vec2<f32>(dot(in.color,globals.film_x.xyz),dot(in.color,globals.film_z.xyz));
+    // Permanent still-water vertices can carry authored tint and clarity in
+    // place of current and mixing. They keep the same water optics and waves.
+    let still_optics=in.material_projection_weights.z>1.5 && in.rest.y<0.;
+    let current=select(in.color,vec3<f32>(0.),still_optics);
+    let stream=vec2<f32>(dot(current,globals.film_x.xyz),dot(current,globals.film_z.xyz));
     let lake=select(0.,1.-smoothstep(0.03,0.55,length(stream)),in.material_projection_weights.z>1.5);
     let wake=local_wave(p);
     let t=globals.film_water.y;
@@ -2925,7 +2931,9 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
         sky=textureSampleLevel(environment_specular,environment_sampler,ray,rough*globals.environment.y).rgb*globals.environment.x;
     }
     let opening=smoothstep(-0.12,0.16,dot(ray,up));
-    let scatter=globals.water_color.rgb*illumination;
+    let tint=select(globals.water_color.rgb,in.color,still_optics);
+    let clarity=select(globals.water_color.w,-in.rest.y,still_optics);
+    let scatter=tint*illumination;
     let environment=mix(scatter,sky,0.25+0.75*opening);
     let reflected=bank_reflection(start,ray,environment,smoothstep(0.024,0.105,fresnel));
     let gloss=2./(rough*rough);
@@ -2948,11 +2956,10 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     // keep their own colour at short paths. The water tint emerges with depth.
     // Keep the transmitted hue consistent with the authored deep colour.
     // Equal RGB channels give neutral extinction at the chosen clarity.
-    let tint=globals.water_color.rgb;
     let mean=dot(tint,vec3<f32>(1./3.));
     let peak=max(0.001,max(tint.r,max(tint.g,tint.b)));
     let extinction=mix(max(vec3<f32>(0.5),1.+(mean-tint)/peak),
-        vec3<f32>(2.96,1.1,0.84),lake)/globals.water_color.w;
+        vec3<f32>(2.96,1.1,0.84),lake)/clarity;
     let transmission=exp(-path*extinction);
     let air=air_path_transmission(in.world);
     let volume=atmosphere_through(scatter,in.world,air)*(1.-transmission);

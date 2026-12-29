@@ -929,12 +929,74 @@ impl Whitewater {
 }
 
 #[derive(Clone)]
-pub(crate) struct Draw {
+pub(crate) enum Draw {
+    Moving(MovingWater),
+    Still(StillWater),
+}
+
+#[derive(Clone)]
+pub(crate) struct MovingWater {
     optics: Whitewater,
     bounds: crate::render_visibility::Bounds,
     rotation: glam::Quat,
     offset: glam::Vec3,
     points: Arc<Vec<Point>>,
+}
+
+/// A resident body of still water in the current render origin.
+#[derive(Clone)]
+pub(crate) struct StillWater {
+    bounds: crate::render_visibility::Bounds,
+    chunk: crate::render_earthwork::Chunk,
+}
+
+impl StillWater {
+    pub(crate) fn new(vertices: Vec<crate::render::Vertex>) -> Self {
+        let bounds = crate::render_visibility::Bounds::points(vertices.iter().map(|v| v.position));
+        let revision = crate::earthwork::drawn::next_revision();
+        Self {
+            bounds,
+            chunk: crate::render_earthwork::Chunk {
+                key: crate::render_earthwork::WATER | (1 << 58) | revision,
+                revision,
+                level: 0,
+                centre: bounds.centre(),
+                vertices: Arc::new(vertices),
+            },
+        }
+    }
+
+    pub(crate) fn draw(&self, offset: glam::Vec3) -> Draw {
+        let mut water = self.clone();
+        if offset != glam::Vec3::ZERO {
+            water.bounds = water.bounds.translated(offset);
+            water.chunk.centre += offset;
+            water.chunk.revision = crate::earthwork::drawn::next_revision();
+            for vertex in Arc::make_mut(&mut water.chunk.vertices) {
+                vertex.position = (glam::Vec3::from(vertex.position) + offset).to_array();
+            }
+        }
+        Draw::Still(water)
+    }
+
+    pub(crate) fn triangles(&self) -> usize {
+        self.chunk.vertices.len() / 3
+    }
+}
+
+/// Use the permanent-water shader with the signed water column at a terrain
+/// vertex. In the still-water format RGB is the optical tint, and a negative
+/// rest Y carries clarity in metres instead of the current's mixing strength.
+pub(crate) fn still_vertex(
+    position: [f32; 3],
+    column_m: f32,
+    color: [f32; 3],
+    clarity_m: f32,
+) -> crate::render::Vertex {
+    let mut vertex = crate::earthwork::vertex(position, [0., 1., 0.], color);
+    vertex.rest_position = [0., -clarity_m, 0.];
+    vertex.material_projection_weights = [1., column_m, 2.];
+    vertex
 }
 
 pub(super) fn draw<'a>(
@@ -980,13 +1042,13 @@ pub(super) fn draw<'a>(
                     }
                 }
             }
-            out.push(Draw {
+            out.push(Draw::Moving(MovingWater {
                 optics,
                 bounds,
                 rotation,
                 offset,
                 points,
-            });
+            }));
         }
     }
 }
@@ -999,6 +1061,12 @@ pub(crate) fn visible_chunks(
 ) {
     use std::sync::atomic::{AtomicU64, Ordering};
     static REV: AtomicU64 = AtomicU64::new(1);
+    out.extend(batches.iter().filter_map(|draw| {
+        let Draw::Still(water) = draw else { return None };
+        let mut bounds = water.bounds;
+        bounds.expand(0.12);
+        bounds.visible(vp, glam::Mat4::IDENTITY).then(|| water.chunk.clone())
+    }));
     let mut vertices = Vec::new();
     let mut key = crate::render_earthwork::WATER | (1 << 60);
     let mut flush = |vertices: &mut Vec<_>| {
@@ -1015,13 +1083,13 @@ pub(crate) fn visible_chunks(
         key += 1;
     };
     for batch in batches {
-        let Draw {
+        let Draw::Moving(MovingWater {
             optics,
             rotation,
             offset,
             bounds,
             points,
-        } = batch;
+        }) = batch else { continue };
         let world = glam::Mat4::from_rotation_translation(*rotation, *offset);
         let distance2 = bounds.distance_squared(rotation.inverse() * -*offset);
         let local = (wakes.active() && distance2 < 96.*96.)

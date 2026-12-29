@@ -52,10 +52,22 @@ controls the blend between each biome's two ground colors. A biome's `surface`
 can add exposed colors on steeper faces and set roughness. Slopes at tile edges
 use the same neighboring heights on both sides. `appearance.terrain_detail`
 adds a standard Ignis detail layer in padded atlas UV coordinates.
-`appearance.water_material` sets the default material for shallow water.
-A biome with `water_level_meters` can set `water_appearance` to supply its own
-linear RGB `color` and Ignis `material`. Water is emitted where a biome
-dominates and the terrain falls below its water level.
+Water in an overworld uses Ignis hydrography. A biome's `water_level_meters`
+sets the standing water elevation wherever that biome dominates. The depth
+comes from the resident terrain triangles, including the shoreline where
+the water meets the bed. These surfaces use the same wave shading,
+screen-space reflections, refraction and depth-dependent absorption as
+permanent water on a planet.
+
+`water_appearance` can set the deep-water linear RGB `color` and
+`clarity_m` (0.05–100 metres). The older material fields still load in
+version-1 worlds. Hydrography takes its optical appearance from the biome's
+color and clarity, and its depth from terrain. Overworld biome rules supply
+standing water levels. Watersheds, rainfall runoff and shallow-water
+dynamics belong to the planetary runtime.
+
+`inspect_overworld` reports the water renderer and the resident water
+batch and triangle counts.
 
 `appearance.ground_cover` lays a tileable material over terrain selected by
 the `biomes` strength map. `diffuse`, `arm` and `displacement` refer to

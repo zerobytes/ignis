@@ -2338,6 +2338,7 @@ impl Engine {
         }
         if let Some(world) = &self.simulation.overworld {
             frame.meshes.planet_grass = world.grass_frame();
+            world.draw_water(&mut frame.meshes, self.simulation.tick);
         }
         if let Some(world) = &self.simulation.planet {
             frame.meshes.channel_materials.clone_from(&world.channel_materials);

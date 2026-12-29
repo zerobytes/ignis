@@ -17,6 +17,7 @@ type TileKey = [i64; 2];
 mod grass;
 pub(crate) mod ground_cover;
 pub(crate) mod vegetation;
+mod water;
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -47,6 +48,8 @@ pub struct Appearance {
     pub terrain_detail: Option<Arc<crate::materials::Detail>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ground_cover: Option<ground_cover::Settings>,
+    /// Legacy surface material. Accepted when loading older worlds.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub water_material: Option<Material>,
 }
 
@@ -72,7 +75,11 @@ pub struct Biome {
 #[serde(deny_unknown_fields)]
 pub struct BiomeWater {
     pub color: [f32; 3],
-    pub material: Material,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clarity_m: Option<f32>,
+    /// Legacy surface material. Water optics use color and clarity instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<Material>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, JsonSchema)]
@@ -215,12 +222,15 @@ impl Source {
             if let Some(water) = &biome.water_appearance {
                 if biome.water_level_meters.is_none()
                     || !water.color.iter().all(|value| (0. ..=1.).contains(value))
+                    || water.clarity_m.is_some_and(|m| !(0.05..=100.).contains(&m))
                 {
                     return Err(invalid(
-                        "Biome water appearance requires a level and valid RGB",
+                        "Biome water appearance requires a level, valid linear RGB and clarity0.05..100m",
                     ));
                 }
-                water.material.validate()?;
+                if let Some(material) = &water.material {
+                    material.validate()?;
+                }
             }
             if let Some(surface) = biome.surface {
                 let [first, full] = surface.exposed_slope_degrees;
@@ -398,7 +408,7 @@ impl Source {
 struct Tile {
     ground: Asset,
     shape: SharedShape,
-    water: Vec<(Asset, [f32; 3])>,
+    water: Vec<crate::planet::hydrography::StillWater>,
     props: Vec<Prop>,
 }
 
@@ -577,13 +587,7 @@ impl Tile {
                 let (x, z) = (u * CELL_METERS, v * CELL_METERS);
                 let sample = source.sample(translated(origin, [x, 0., z])?)?;
                 vertices.push([x as f32, sample.height as f32, z as f32]);
-                water.push(source.water_biome(sample.weights).map(|(biome, level)| {
-                    let material = source.config.biomes[biome]
-                        .water_appearance
-                        .as_ref()
-                        .map(|_| biome);
-                    (material, level)
-                }));
+                water.push(source.water_biome(sample.weights));
                 uv.push(
                     [u, v, 0.].map(|c| ((c * f64::from(tex - 3) + 1.5) / f64::from(tex)) as f32),
                 );
@@ -644,49 +648,7 @@ impl Tile {
                 .map(|cover| cover.material.clone());
         }
         let ground = mesh(id, vertices, faces, Some(uv), ground_material);
-        let geometry = &ground.geometry;
-        let mut water_meshes = BTreeMap::<Option<usize>, (Vec<[f32; 3]>, Vec<[u32; 3]>)>::new();
-        for face in &geometry.triangles {
-            let ids = face.map(|i| i as usize);
-            if let [Some(a), Some(b), Some(c)] = ids.map(|i| water[i])
-                && a == b
-                && a == c
-                && ids.iter().any(|&i| geometry.positions[i][1] < a.1)
-            {
-                let (water_positions, water_faces) = water_meshes.entry(a.0).or_default();
-                let start = water_positions.len() as u32;
-                water_positions.extend(ids.map(|i| {
-                    let [x, _, z] = geometry.positions[i];
-                    [x, a.1, z]
-                }));
-                water_faces.push([start, start + 1, start + 2]);
-            }
-        }
-        let multiple_water_materials = water_meshes.len() > 1;
-        let water = water_meshes
-            .into_iter()
-            .map(|(biome, (positions, faces))| {
-                let appearance_override =
-                    biome.and_then(|index| source.config.biomes[index].water_appearance.as_ref());
-                let color = appearance_override.map_or([0.061, 0.137, 0.122], |a| a.color);
-                let material = appearance_override
-                    .map(|a| a.material.clone())
-                    .or_else(|| appearance?.water_material.clone())
-                    .unwrap_or_else(|| Material {
-                        reflectance: Some(crate::materials::Reflectance {
-                            roughness: 0.38,
-                            f0: 0.03,
-                            metallic: 0.,
-                        }),
-                        ..Default::default()
-                    });
-                let mut id = format!("water_{}_{}", key[0], key[1]);
-                if multiple_water_materials && let Some(biome) = biome {
-                    id.push_str(&format!("_{biome}"));
-                }
-                (mesh(id, positions, faces, None, material), color)
-            })
-            .collect();
+        let water = water::surface(&ground.geometry, &water, &source.config.biomes);
         let mut props = Vec::new();
         let seed = source.config.seed
             ^ crate::procedural_fields::random(key[0] as u64)
@@ -736,6 +698,7 @@ pub(crate) struct World {
     pub meshes: Document,
     pub center: TileKey,
     tiles: BTreeMap<TileKey, Tile>,
+    water: Vec<crate::planet::hydrography::Draw>,
     vegetation: Option<vegetation::State>,
     terrain_meshes: Option<Document>,
 }
@@ -755,6 +718,7 @@ impl World {
             meshes: Document::default(),
             center,
             tiles: BTreeMap::new(),
+            water: Vec::new(),
             vegetation: vegetation.map(vegetation::State::new),
             terrain_meshes: None,
         };
@@ -848,6 +812,7 @@ impl World {
         self.tiles.retain(|key, _| keys.contains(key));
         self.tiles.extend(prepared);
         self.center = center;
+        self.water.clear();
         let mut meshes = Document::default();
         meshes
             .assets
@@ -876,9 +841,8 @@ impl World {
                 });
             };
             add(&tile.ground, [1.; 3]);
-            for (water, color) in &tile.water {
-                add(water, *color);
-            }
+            let water_offset = glam::Vec3::new(x, 0., z);
+            self.water.extend(tile.water.iter().map(|batch| batch.draw(water_offset)));
             for (index, prop) in tile.props.iter().enumerate() {
                 let rock = &self.source.rocks[prop.asset];
                 let id = format!("rock_{}_{}_{index}", key[0], key[1]);
@@ -946,6 +910,23 @@ impl World {
 
     pub fn grass_frame(&self) -> Option<crate::planet::grass::Frame> {
         self.vegetation.as_ref()?.grass_frame(self.center)
+    }
+
+    pub(crate) fn draw_water(&self, frame: &mut crate::meshes::Frame, tick: u64) {
+        if !self.water.is_empty() {
+            frame.perennial.clone_from(&self.water);
+            frame.water_film = Some(Arc::new(water::frame(tick, self.origin_from_start())));
+        }
+    }
+
+    pub(crate) fn water_info(&self) -> serde_json::Value {
+        let triangles = self.tiles.values().flat_map(|tile| &tile.water)
+            .map(crate::planet::hydrography::StillWater::triangles)
+            .sum::<usize>();
+        serde_json::json!({
+            "renderer": "hydrography", "resident_batches": self.water.len(),
+            "resident_triangles": triangles,
+        })
     }
 
     pub fn keys(&self) -> impl Iterator<Item = [i64; 2]> + '_ {

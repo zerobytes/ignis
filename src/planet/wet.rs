@@ -153,8 +153,8 @@ impl Gpu {
         ];
     }
 
-    // A permanent reach has optics even on a planet with no weather event.
-    pub(super) fn perennial(tick: u64, s: &Surfaces) -> Self {
+    // Permanent water has optics even without a weather event.
+    pub(crate) fn perennial(tick: u64, s: &Surfaces) -> Self {
         let mut gpu = Self::zeroed();
         gpu.axis_x = Vec3::X.extend(0.).to_array();
         gpu.axis_z = Vec3::Z.extend(0.).to_array();
