@@ -104,6 +104,29 @@ impl Service {
                 )
             }
 
+            Op::AddCoating {
+                asset,
+                preset,
+                rule,
+            } => {
+                let mut material = self.engine.scene.meshes.asset(asset)?.material.clone();
+                let p = material
+                    .procedural
+                    .as_mut()
+                    .ok_or_else(|| invalid("Choose a base procedural material first"))?;
+                let recipe = &mut Arc::make_mut(p).recipe;
+                if recipe.coatings.len() >= 2 {
+                    return Err(invalid("At most two geometry coatings"));
+                }
+                recipe.mapping = crate::materials::recipe::Mapping::Mesh;
+                recipe.adaptive.get_or_insert(Default::default());
+                let mut layer = crate::materials::coating::Coating::preset(*preset);
+                if let Some(rule) = rule {
+                    layer.rule = *rule;
+                }
+                recipe.coatings.push(layer);
+                apply(self, asset, material)
+            }
             Op::AnalyzeMesh {
                 asset,
                 offset,
@@ -113,16 +136,21 @@ impl Service {
                 if *offset >= a.geometry.positions.len() {
                     return Err(invalid("Vertex offset outside mesh"));
                 }
-                let cfg = settings.or(a.adaptation()).unwrap_or_default();
+                let cfg = settings.or(a.adaptation().map(|k| k.0)).unwrap_or_default();
                 let analysis = crate::materials::adaptive::analyze(&a.geometry, cfg)?;
                 let vertices = &analysis.vertices;
                 let end = vertices.len().min(*offset + 128);
+                let scores = a.adaptation().filter(|k| k.1[0].is_some()).map(|k| {
+                    crate::materials::coating::scores(&a.geometry, vertices, k.1)[*offset..end]
+                        .to_vec()
+                });
                 Ok(json!({
                     "asset":asset, "world_changed":false, "settings":cfg,
                     "frame_columns":analysis.frame.to_cols_array_2d(),
                     "vertex_count":vertices.len(), "offset":offset,
                     "next":(end < vertices.len()).then_some(end),
                     "thickness_hits":vertices.iter().filter(|v|v.thickness_m.is_some()).count(),
+                    "coating_scores":scores,
                     "masks":vertices[*offset..end].iter().map(|v|v.masks(cfg)).collect::<Vec<_>>(),
                     "vertices":&vertices[*offset..end]
                 }))

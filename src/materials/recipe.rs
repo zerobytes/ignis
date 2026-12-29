@@ -165,6 +165,8 @@ fn no_edge(value: &f32) -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Recipe {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub coatings: Vec<super::coating::Coating>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adaptive: Option<super::adaptive::Settings>,
     #[serde(default, skip_serializing_if = "no_edge")]
@@ -197,6 +199,7 @@ pub struct Recipe {
 impl Default for Recipe {
     fn default() -> Self {
         Self {
+            coatings: vec![],
             adaptive: None,
             edge_darkening: 0.,
             anti_tiling: None,
@@ -266,6 +269,14 @@ impl Procedural {
             return Err(invalid(
                 "Fiber mapping requires a positive integer repeat count",
             ));
+        }
+        if !r.coatings.is_empty() {
+            if r.adaptive.is_none() || r.coatings.len() > 2 {
+                return Err(invalid("Up to two coatings require adaptive mesh mapping"));
+            }
+            for c in &r.coatings {
+                c.validate()?;
+            }
         }
         if let Some(s) = r.adaptive {
             s.validate()?;
@@ -365,6 +376,19 @@ impl Procedural {
             || r.layers.iter().any(|l| l.target.response[0] > 0.);
         let transmission =
             r.base.emission[3] > 0. || r.layers.iter().any(|l| l.target.emission[3] > 0.);
+        let mut metal = metal;
+        let mut transmission = transmission;
+        for c in &r.coatings {
+            let layer = &c.program.recipe;
+            metal |= layer
+                .marble
+                .as_ref()
+                .is_some_and(|m| m.gold_strength * m.gold_metallic > 0.)
+                || layer.base.response[0] > 0.
+                || layer.layers.iter().any(|l| l.target.response[0] > 0.);
+            transmission |= layer.base.emission[3] > 0.
+                || layer.layers.iter().any(|l| l.target.emission[3] > 0.);
+        }
         if metal && transmission {
             return Err(invalid(
                 "Procedural metal and thin transmission cannot be mixed",
@@ -406,6 +430,7 @@ impl Procedural {
         // geometry must not force an identical 2D field to be generated again.
         let mut key = self.recipe.clone();
         key.anatomy = None;
+        key.coatings.clear();
         let cache = FIXED_CACHE.get_or_init(|| Mutex::new(vec![]));
         {
             let mut entries = cache
@@ -528,13 +553,31 @@ impl Procedural {
         footprint: f32,
         masks: [f32; 3],
     ) -> Sample {
+        let (masks, scores) = super::coating::unpack(masks);
+        self.sample_coated(p, normal, footprint, masks, scores)
+    }
+    /// Full relief span, including additive surface layers, in local meters.
+    pub fn coated_span(&self) -> f32 {
+        self.recipe
+            .coatings
+            .iter()
+            .fold(self.recipe.height_m, |span, c| span + c.program.height_m())
+    }
+    pub fn sample_coated(
+        &self,
+        p: [f32; 3],
+        normal: [f32; 3],
+        footprint: f32,
+        masks: [f32; 3],
+        scores: [f32; 2],
+    ) -> Sample {
         let scale = normal
             .iter()
             .map(|n| n.abs())
             .fold(0f32, f32::max)
             .max(1e-30);
         let w = normal.map(|n| (n.abs() / scale).powi(4));
-        let w = if self.recipe.adaptive.is_some() {
+        let w = if self.recipe.adaptive.is_some() || masks[2] > 0. {
             w.map(|x| x + (x * x - x) * masks[2])
         } else {
             w
@@ -556,10 +599,25 @@ impl Procedural {
             out.add_scaled(self.sample(uv, fp), weight / total);
         }
         if self.recipe.adaptive.is_some() {
-            super::adaptive::finish(out, masks)
-        } else {
-            out
+            out = super::adaptive::finish(out, masks);
         }
+        if self.recipe.coatings.is_empty() {
+            return out;
+        }
+        let mut rise = out.response[1] * self.recipe.height_m;
+        for (coat, score) in self.recipe.coatings.iter().zip(scores) {
+            if score <= 0. || coat.strength == 0. {
+                continue;
+            }
+            let layer = coat
+                .program
+                .sample_mesh(p, normal, footprint, [0., 0., masks[2]]);
+            let weight = coat.coverage(score, layer.response[1]);
+            rise += weight * layer.response[1] * coat.program.height_m();
+            out = out.mix(layer, weight);
+        }
+        out.response[1] = (rise / self.coated_span().max(1e-8)).clamp(0., 1.);
+        out
     }
     pub fn instance(&self, id: &str) -> Option<Self> {
         if self.fixed.is_some() || !self.recipe.unique_instances {
@@ -929,7 +987,8 @@ pub(crate) fn storage_bytes(
         }
     }
     let overlays = source.iter().filter(|m| m.planar_overlays.iter().any(Option::is_some)).count() as u64;
-    bytes.saturating_add(overlays * PLANAR_OVERLAY_WORDS * 16).max(16)
+    let coatings=source.iter().filter(|m|m.procedural.as_ref().is_some_and(|p| !p.recipe.coatings.is_empty())).count() as u64;
+    bytes.saturating_add(overlays * PLANAR_OVERLAY_WORDS * 16).saturating_add(coatings*64).max(16)
 }
 pub(crate) fn pack(source: &[super::Material]) -> (Vec<super::GpuMaterial>, Vec<[f32; 4]>) {
     pack_gpu(source, &Default::default())
@@ -1080,7 +1139,18 @@ pub(crate) fn pack_gpu(
         let mut gpu = super::GpuMaterial::from(material);
         if let Some(p) = &material.procedural {
             gpu.procedural = offsets[&(Arc::as_ptr(p) as usize)];
-            if material.planar_overlays.iter().any(Option::is_some) {
+            if !p.recipe.coatings.is_empty() {
+                let at = data.len() as u32;
+                for slot in 0..2 {
+                    if let Some(c) = p.recipe.coatings.get(slot) {
+                        data.push(offsets[&(Arc::as_ptr(&c.program) as usize)].map(|v| v as f32));
+                        data.push([c.threshold, c.softness, c.breakup, c.strength]);
+                    } else {
+                        data.extend([[0.; 4]; 2]);
+                    }
+                }
+                gpu.procedural[3] = at | 0x40000000;
+            } else if material.planar_overlays.iter().any(Option::is_some) {
                 let at = data.len() as u32;
                 for overlay in &material.planar_overlays {
                     if let Some(overlay) = overlay {

@@ -52,3 +52,40 @@ Dirt, wear and stretch are percentages from 0 to 100. The thin threshold is 1 to
 - `dirt` favors recesses and upward faces in local +Y. `wear` favors convex bends and thin sections. Filtered tile height breaks up both masks. Dirt darkens and warms the color, increases roughness and height, and reduces indirect light. Wear brightens, polishes and lowers the surface. These are static artistic estimates. No contact history, particle deposition, water flow, erosion or visibility integral is simulated.
 
 The renderer caches projected positions and masks by geometry identity and settings. A change can rebuild a triangle acceleration structure and cast one ray per face synchronously. Very coarse meshes interpolate over broad regions. The adaptive height uses screen derivatives after composition, including when the tile requests pixel filtering. Parallax traversal and relief shadows still follow the underlying tile. Displacement baking uses the combined height at source vertices and recomputes masks on the resulting geometry. Deformation, instance scaling and world rotation do not update the rest analysis.
+
+## Distributing materials over a mesh
+
+Choose an opaque procedural base in the mesh editor. Enable **Projetar pela malha em metros** and **Adaptar à geometria**, then click **Musgo nas fissuras**. Open **Camada 1** to adjust the rule, texture size and relief. **Adicionar outro material** applies another preset. Removing a layer leaves the base in place. Turning off adaptation clears the layers. For a fixed base, return to runtime mode to edit its recipe.
+
+The same operation is available through MCP. Replace `stone` with the mesh asset ID.
+
+```json
+{"op":"material","operation":{"kind":"add_coating","asset":"stone","preset":"moss"}}
+```
+
+This switches the recipe to mesh projection and enables adaptive settings if needed. The operation returns the complete recipe. Use `material.generate` with the edited recipe for a custom layer or to change ordering. To put a second material on upward faces, for example, use
+
+```json
+{"op":"material","operation":{"kind":"add_coating","asset":"stone","preset":"ceramic","rule":{"recess":0,"shelter":0,"upward":100,"ridge":0,"low":0,"spread_mm":0}}}
+```
+
+Each of the two optional entries in `recipe.coatings` carries an independent opaque runtime `program` with mesh projection, bump relief and its own seed, tile size and surface channels. Nested coatings, adaptive settings on the child, fixed child tiles and per-instance child variation are rejected. The base tile may be fixed. Library files preserve the recipes. A new target mesh supplies fresh masks.
+
+### Distribution rules
+
+The tool computes one influence score per layer and vertex. Each signed weight ranges from −300 to 300 percent. Omitted values use the fissure preset. Set unwanted terms to zero.
+
+| Field | Default | Input |
+| --- | ---: | --- |
+| `recess` | 115 | Inward bends |
+| `shelter` | 120 | Nearby surface blocking outward rays |
+| `upward` | 8 | Positive local Y component of the rest normal |
+| `ridge` | −80 | Outward bends |
+| `low` | 0 | Relative depth below the top of the local bounding box |
+| `spread_mm` | 245 | Distance over which a unit score decays to zero along connected edges |
+
+Shelter uses eight inclined rays per face, up to 0.75 local meters. Hits nearer the face count more. The tool averages by area at shared vertices. It uses only the target mesh, so surrounding objects, sunlight, humidity and time do not enter the calculation. The weighted sum is clamped to 0–1. Each vertex keeps the strongest score reaching it along mesh edges after linear distance decay. Zero spread disables this step. Disconnected surfaces can shelter one another but cannot exchange influence by propagation.
+
+The renderer interpolates the scores, then uses the coating's own filtered height to make irregular boundaries. `threshold` controls the onset, `softness` sets the transition half-width, `breakup` sets height influence and `strength` limits coverage. A zero score always gives zero coverage. Later layers cover earlier ones. Color, roughness, occlusion, metalness and emission blend together. Relief adds in meters above the base. Base parallax and relief shadows do not trace the coating. This is a static material effect. Only a separate displacement bake changes vertices.
+
+Use `material.analyze_mesh` to inspect `vertices[].shelter` and the parallel `coating_scores` pairs before pixel-level breakup. Unused slots are zero and uncoated assets return null for the score array. Scores use 8 bits per vertex in ordinary mesh streams and 7 in static clusters. Sparse triangles can smear boundaries, split seams break propagation, and a crack painted only in a texture has no geometric recess. Large meshes can incur a synchronous cost when changing the rule. Adjust the threshold or strength first when tuning coverage.

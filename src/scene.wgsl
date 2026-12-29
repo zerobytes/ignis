@@ -199,6 +199,17 @@ struct VertexOut {
     @location(11) chart_evolution: vec4<f32>,
     @location(12) @interpolate(flat) image_share: f32,
 };
+// Adaptive meshes carry stretch and two independent coverage scores.
+// Unpack before interpolation, keeping the ordinary vertex layout unchanged.
+fn surface_vertex(v:VertexOut)->VertexOut {
+    var out=v;
+    if v.material_projection_weights.z<=-1. && v.material_projection_weights.x>=0. {
+        let fields=unpack4x8unorm(u32(-1.-v.material_projection_weights.z));
+        out.material_projection_weights.z=fields.x;
+        out.chart0=vec4<f32>(fields.yz,0.,0.);
+    }
+    return out;
+}
 @vertex fn vs_main(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) color: vec3<f32>,
                   @location(3) rest: vec3<f32>, @location(4) material: u32,
                   @location(5) material_projection_weights: vec3<f32>) -> VertexOut {
@@ -218,7 +229,7 @@ struct VertexOut {
     out.rest = rest;
     out.material = material;
     out.material_projection_weights = material_projection_weights;
-    return out;
+    return surface_vertex(out);
 }
 struct ShadowOut {
     @builtin(position) clip: vec4<f32>,
@@ -2086,7 +2097,7 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
                 pixel_gradient=vec2<f32>(prepared_anatomy_sample(info,in,vec2<f32>(1.,0.)).response.y-sample.response.y,prepared_anatomy_sample(info,in,vec2<f32>(0.,1.)).response.y-sample.response.y)*depth;
                 pixel_normals=true;
             }
-        } else if anatomical_material && info.w>0u {
+        } else if anatomical_material && info.w>0u && (info.w&0x40000000u)==0u {
             // The sample and its two pixel neighbours share one call site (see
             // recipe_sample): looped once, or three times for pixel normals.
             let hits=anatomy_hits(info.w,in.rest);let gradient=procedural_data.items[info.y+1u].w>0.5;
@@ -2170,6 +2181,33 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
                 result.sample.color=vec4<f32>(mix(tone,tone*1.18+vec3<f32>(0.135),wear),rough);
                 result.sample.response.y=clamp(h+0.24*dirt-0.18*wear,0.,1.);
                 result.sample.response.w*=1.-0.55*dirt;
+                if (info.w&0x40000000u)!=0u {
+                    let at=info.w&0x3fffffffu;
+                    for(var slot=0u;slot<2u;slot++) {
+                        let score=in.chart0[slot];
+                        if score<=0. {continue;}
+                        let image=vec4<u32>(procedural_data.items[at+slot*2u]);
+                        let rule=procedural_data.items[at+slot*2u+1u];
+                        if image.x==0u || rule.w<=0. || score+0.5*rule.z<=rule.x-rule.y {continue;}
+                        let tile=procedural_data.items[image.y].xy;
+                        var layer=SurfaceSample(vec4<f32>(0.),vec4<f32>(0.),vec4<f32>(0.));
+                        for(var axis=0u;axis<3u;axis++){
+                            let w=weights[axis];
+                            if w==0. {continue;}
+                            let fp=max(length(mesh_plane(rest_dx,axis)/tile),length(mesh_plane(rest_dy,axis)/tile));
+                            let texel=recipe_sample(image,mesh_plane(in.rest,axis)/tile,fp);
+                            layer.color+=texel.color*w;
+                            layer.response+=texel.response*w;
+                            layer.emission+=texel.emission*w;
+                        }
+                        let signal=score+(layer.response.y-0.5)*rule.z;
+                        let amount=rule.w*smoothstep(rule.x-rule.y,rule.x+rule.y,signal)*min(1.,score/rule.y);
+                        let base_height=result.sample.response.y;
+                        result.sample=sample_mix(result.sample,layer,amount);
+                        result.sample.response.y=base_height;
+                        overlay_height+=amount*layer.response.y*procedural_data.items[image.y+1u].x;
+                    }
+                }
                 pixel_normals=false;
             }
         }
@@ -2645,7 +2683,7 @@ fn surface_opacity(rest: vec3<f32>, material: SurfaceMaterial) -> f32 {
     // skip a second mineral evaluation in the color pass and all opaque shadows.
     if material.surface.x==0.0 {return opacity;}
     if material.procedural.x>0u {
-        if anatomical_material && material.procedural.w>0u && (material.procedural.w&0x80000000u)==0u {opacity*=anatomy_sample(material.procedural,rest,rest_dx,rest_dy,anatomy_hits(material.procedural.w,rest)).response.z;}
+        if anatomical_material && material.procedural.w>0u && (material.procedural.w&0xc0000000u)==0u {opacity*=anatomy_sample(material.procedural,rest,rest_dx,rest_dy,anatomy_hits(material.procedural.w,rest)).response.z;}
         else {opacity*=recipe_sample(material.procedural,uv,max(length(dx),length(dy))).response.z;}
     }
     if material.coverage.frequency.w > 0.5 {
@@ -3664,7 +3702,7 @@ fn channel_layers(packed:f32)->vec4<f32> {
             out.chart1.w=fract(weights.z)*2.;
         }
     } else if weights.x<=-4. {out.chart0=channel_layers(weights.x);}
-    return out;
+    return surface_vertex(out);
 }
 fn shared_shadow(normal:vec3<f32>, position: vec3<f32>, rest: vec3<f32>, material: u32, i: StaticInstance) -> ShadowOut {
     var out: ShadowOut;
@@ -3698,7 +3736,7 @@ fn shared_shadow(normal:vec3<f32>, position: vec3<f32>, rest: vec3<f32>, materia
             out.chart1.w=fract(weights.z)*2.;
         }
     } else if weights.x<=-4. {out.chart0=channel_layers(weights.x);}
-    return out;
+    return surface_vertex(out);
 }
 @vertex fn vs_shared_distant(@location(0) position: vec3<f32>, i: StaticInstance) -> DistantOut {
     var out: DistantOut;
@@ -3812,7 +3850,7 @@ fn planet_vertex(high:vec3<f32>,normal:vec3<f32>,low:vec3<f32>,rest:vec3<f32>,we
     out.clip=globals.view_projection*vec4<f32>(out.world,1.0);
     out.normal=normalize(axes*normal);
     out.color=i.tint;out.rest=rest;out.material=i.material;out.material_projection_weights=weights;
-    return out;
+    return surface_vertex(out);
 }
 
 // No projection weights are fetched when the material has no detail channel.

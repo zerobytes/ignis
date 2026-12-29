@@ -48,7 +48,7 @@ pub(crate) struct Cache {
     entries: Vec<Entry>,
     adaptive: Vec<(
         Arc<Geometry>,
-        crate::materials::adaptive::Settings,
+        crate::materials::adaptive::ProjectionKey,
         crate::materials::adaptive::Projection,
     )>,
 }

@@ -50,7 +50,7 @@ struct PlanetCompactVertex {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Key {
     mesh_projection: bool,
-    adaptive: Option<crate::materials::adaptive::Settings>,
+    adaptive: Option<crate::materials::adaptive::ProjectionKey>,
     source: usize,
     anatomy: usize,
     smooth: bool,

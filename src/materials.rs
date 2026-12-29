@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 mod asset_file;
 pub mod adaptive;
+pub mod coating;
 pub(crate) mod raster;
 pub mod anatomy;
 pub mod dermis;
@@ -433,6 +434,7 @@ impl Material {
     pub(crate) fn programs(&self) -> impl Iterator<Item = &Arc<recipe::Procedural>> {
         self.procedural
             .iter()
+            .chain(self.procedural.iter().flat_map(|p|p.recipe.coatings.iter().map(|c| &c.program)))
             .chain(self.planar_overlays.iter().flatten().map(|overlay| &overlay.program))
     }
     pub fn transparent(&self) -> bool {

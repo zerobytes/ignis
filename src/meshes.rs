@@ -788,8 +788,12 @@ impl Clip {
     }
 }
 impl Asset {
-    pub(crate) fn adaptation(&self) -> Option<crate::materials::adaptive::Settings> {
-        self.material.procedural.as_ref()?.recipe.adaptive
+    pub(crate) fn adaptation(&self) -> Option<crate::materials::adaptive::ProjectionKey> {
+        let r = &self.material.procedural.as_ref()?.recipe;
+        Some((
+            r.adaptive?,
+            std::array::from_fn(|i| r.coatings.get(i).map(|c| c.rule)),
+        ))
     }
 
     /// Project directly from the undeformed mesh without erasing a separate

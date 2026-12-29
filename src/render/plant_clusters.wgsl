@@ -25,6 +25,11 @@ fn cluster_unpack(p:ClusterVertexPacked)->ClusterVertex {
     let e=unpack2x16snorm(p.b.z);var n=vec3<f32>(e.x,1.0-abs(e.x)-abs(e.y),e.y);
     let t=max(-n.y,0.0);n.x+=select(t,-t,n.x>=0.0);n.z+=select(t,-t,n.z>=0.0);
     v.normal=normalize(n);v.weights=unpack4x8unorm(p.b.w).xyz;
+    let b=p.b.w;
+    if (b&0x80000000u)!=0u {
+        let channels=vec3<f32>(f32((b>>12u)&31u)/31.,f32((b>>17u)&127u)/127.,f32((b>>24u)&127u)/127.);
+        v.weights=vec3<f32>(f32(b&63u)/63.,f32((b>>6u)&63u)/63.,-1.-f32(pack4x8unorm(vec4<f32>(channels,0.))));
+    }
     return v;
 }
 fn cluster_rotate(q:vec4<f32>,v:vec3<f32>)->vec3<f32> {let t=2.0*cross(q.xyz,v);return v+q.w*t+cross(q.xyz,t);}
@@ -76,7 +81,7 @@ fn cluster_corner(vertex:u32,instance:u32)->ClusterCorner {
     out.normal=normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz)*beam_rotate(posed.rotation,select(v.normal,k.face,k.flat)));
     out.color=i.tint*foliage_light(local,i.material);
     out.rest=v.rest;out.material=i.material;out.material_projection_weights=v.weights;
-    return out;
+    return surface_vertex(out);
 }
 @vertex fn vs_plant_cluster_shadow(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->ShadowOut {
     let k=cluster_corner(vertex,instance);let v=k.vertex;

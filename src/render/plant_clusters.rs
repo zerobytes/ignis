@@ -558,7 +558,11 @@ impl State {
                                     r[1].to_bits(),
                                     r[2].to_bits(),
                                     pack_normal(normals[i].normalize_or(glam::Vec3::Y)),
-                                    unorm(w[0]) | unorm(w[1]) << 8 | unorm(w[2]) << 16,
+                                    if w[2] < 0. {
+                                        crate::materials::coating::cluster(w)
+                                    } else {
+                                        unorm(w[0]) | unorm(w[1]) << 8 | unorm(w[2]) << 16
+                                    },
                                 ],
                             }
                         }));

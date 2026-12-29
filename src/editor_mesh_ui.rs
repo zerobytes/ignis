@@ -2465,6 +2465,7 @@ fn material_recipe_ui(
                 r.adaptive = enabled.then(Default::default);
             }
             if let Some(cfg) = &mut r.adaptive {
+                crate::materials::coating::editor(ui, &mut r.coatings);
                 ui.small("Sujeira e desgaste são estimativas da forma em repouso.");
                 ui.checkbox(&mut cfg.align, "Orientar pelo eixo predominante");
                 ui.add(egui::Slider::new(&mut cfg.dirt, 0..=100).text("Sujeira (%)"));
@@ -2486,6 +2487,7 @@ fn material_recipe_ui(
         if r.mapping != crate::materials::recipe::Mapping::Mesh {
             r.adaptive = None;
         }
+        if r.adaptive.is_none() {r.coatings.clear();}
         if let crate::materials::recipe::Mapping::Fiber { repeats } = &mut r.mapping {
             ui.small("Usa a orientação da madeira fornecida pela anatomia em feixes.");
             design_ui::field(ui, "Repetições ao redor da fibra", |ui| {
