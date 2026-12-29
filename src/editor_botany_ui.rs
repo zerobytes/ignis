@@ -734,6 +734,13 @@ pub(super) fn properties(
                 }
             });
         }
+        ui.horizontal_wrapped(|ui| {
+            use crate::botany::cable_network::TrunkQuality::*;
+            ui.label("Malha lenhosa");
+            for (value, label) in [(None,"Original"),(Some(Economy),"Econômica"),(Some(Intermediate),"Intermediária"),(Some(Aaa),"AAA")] {
+                changed |= ui.selectable_value(&mut draft.settings.wood_quality, value, label).changed();
+            }
+        });
         ui.collapsing("Resolução das lâminas", |ui| {
             let along=ui.add(egui::Slider::new(&mut draft.settings.blade_samples,4..=32).text("Amostras do contorno"));
             let across=ui.add(egui::Slider::new(&mut draft.settings.blade_columns,2..=64).text("Divisões transversais"));

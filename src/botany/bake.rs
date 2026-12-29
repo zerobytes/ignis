@@ -1455,6 +1455,17 @@ fn tube(
         });
         coordinates = kept.into_iter().map(|i| coordinates[i]).collect();
     }
+    let flare = recipe.settings.wood_quality.is_some_and(|q| q != cable_network::TrunkQuality::Economy)
+        && source.organs[pose.source].connection == Connection::Sheath
+        && pose.parent.is_some() && pose.radius > 0.006 && collar.is_none();
+    let reach = (6. * pose.radius / pose.length).min(0.36);
+    if flare && detail.is_none() && !joined {
+        for i in 1..=5 {
+            let u=reach*i as f64/6.;
+            if coordinates.iter().all(|&v| (metric(v)-metric(u)).abs()>clearance) {coordinates.push(u);}
+        }
+        coordinates.sort_by(f64::total_cmp);
+    }
     let mut rings = vec![];
     for &u in &coordinates {
         let mut ring = vec![];
@@ -1464,7 +1475,13 @@ fn tube(
                 index,
                 pose,
                 u,
-                super::root_sections::point(pose, source, u, theta),
+                {
+                    let point=super::root_sections::point(pose, source, u, theta);
+                    if flare && !joined && u<reach {
+                        let t = 1.-u/reach;
+                        point + (point-pose.at(u).p)*(0.62*t*t)
+                    } else {point}
+                },
                 surface_address(pose, recipe, u, j),
                 recipe,
             )?);
@@ -2514,6 +2531,9 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
     }
     if let Some(skin) = &skin {
         bundle_skin(&mut builders[0], skin, &ports, &poses, recipe)?;
+    }
+    if skin.is_none() {
+        trunk::refine_axes(&mut builders[0], &poses, recipe, detail)?;
     }
     if builders.iter().map(|b| b.positions.len()).sum::<usize>() > MAX_VERTICES
         || builders.iter().map(|b| b.triangles.len()).sum::<usize>() > MAX_TRIANGLES

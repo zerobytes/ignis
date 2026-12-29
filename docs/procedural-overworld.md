@@ -136,6 +136,31 @@ population. Derived templates are cached below `artifacts/overworld-vegetation`
 and regenerated after a change to the profile, seed or engine build.
 `impostor_pixels` selects 128 or 256 pixels per view for this ecology.
 Both sizes keep the same 64 views and the same projected selection rules.
+The images use hemi-octahedral directions and store coverage, albedo,
+normal, depth and transmission. They are rasterized from generated geometry.
+
+`inspect_overworld` reports the available representations for each variant
+under `vegetation.templates[].representations`. The geometry count includes
+the source. Each `hemi_octahedral` pair gives the number of views and pixels
+per side of each view. The selector can choose source, near, geometric,
+cards, depth impostor and billboard. It can skip ranks, particularly when
+blending from Horizon clusters and instanced leaves into a whole-tree image.
+At walk-up distance it submits source wood, with screen-space cluster cuts
+where available. Leaf geometry and shadow thresholds remain independent.
+
+Each generated template has a bounded local cache stream using the plant
+package byte budget (512 MiB). Matching fixed bark fields are stored as
+recipes. On loading, the engine regenerates their mip chain at the authored
+resolution and shares the immutable samples. A cache hit can therefore still
+involve material work. An oversized template remains usable in memory.
+
+For naturally joined axes, `settings.wood_quality` accepts `economy`,
+`intermediate` or `aaa`. The latter two progressively split long edges on
+thick wood and project midpoints using the two endpoint tangent planes.
+Neighboring faces share the same edge split. Secondary sheath shoots have
+a tapered base but retain separate topology. Structural cable networks
+use their own `cable_network.trunk_quality` and field extraction instead.
+Omit both options to keep legacy geometry.
 
 Each layer defines metres per resident cell, candidates per axis, a resident
 radius and a continuous patch field. Its rules multiply the biome weights by

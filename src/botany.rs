@@ -185,6 +185,9 @@ pub struct Settings {
     pub moss_layer: Option<moss_layer::Layer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cable_network: Option<cable_network::Network>,
+    /// Adaptive subdivision of native swept wood and its welded joints.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wood_quality: Option<cable_network::TrunkQuality>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface: Option<surface::Profile>,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -237,6 +240,7 @@ impl Default for Settings {
             contact: Default::default(),
             phenology: None,
             cable_network: None,
+            wood_quality: None,
             moss_layer: None,
             surface: None,
             require_single_root: false,

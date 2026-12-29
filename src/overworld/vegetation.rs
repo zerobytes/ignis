@@ -97,6 +97,7 @@ struct Species {
     id: String,
     variants: Vec<Variant>,
     source_triangles: usize,
+    representations: Vec<serde_json::Value>,
 }
 
 pub(crate) struct Prepared {
@@ -110,7 +111,9 @@ pub(crate) struct Prepared {
     grass: Option<grass::Prepared>,
 }
 
-const CACHE_LIMIT: u64 = 96 * 1024 * 1024;
+// Limit the local input stream independently of the size of a generated tree.
+// Fixed bark texels are derived once per species, never serialized per variant.
+const CACHE_LIMIT: u64 = representations::MAX_BYTES as u64;
 
 #[derive(Serialize, Deserialize)]
 struct BakedTemplate {
@@ -119,7 +122,26 @@ struct BakedTemplate {
     pack: Option<representations::Pack>,
 }
 
-fn cached_template(path: &Path, key: [u8; 32], projected_lod: bool) -> Option<BakedTemplate> {
+impl BakedTemplate {
+    fn bark_slots(&mut self, profile: &Profile, restore: bool) -> Option<()> {
+        let Some(bark) = &profile.settings.bark_material else { return Some(()) };
+        let mut shared = None;
+        for material in self.document.assets.iter_mut().map(|a| &mut a.material)
+            .chain(self.pack.iter_mut().flat_map(|p| p.materials.iter_mut())) {
+            let Some(program) = &mut material.procedural else { continue };
+            if program.recipe != bark.recipe { continue; }
+            if restore && program.fixed.is_none() {
+                if shared.is_none() { shared = Some(bark.build().ok()?); }
+                *program = shared.as_ref()?.clone();
+            } else if !restore && program.fixed.as_ref().is_some_and(|f| f.resolution == bark.resolution) {
+                Arc::make_mut(program).fixed = None;
+            }
+        }
+        Some(())
+    }
+}
+
+fn cached_template(path: &Path, key: [u8; 32], projected_lod: bool, profile: &Profile) -> Option<BakedTemplate> {
     let meta = path.symlink_metadata().ok()?;
     if !meta.is_file() || meta.len() > CACHE_LIMIT {
         return None;
@@ -129,6 +151,7 @@ fn cached_template(path: &Path, key: [u8; 32], projected_lod: bool) -> Option<Ba
     if stored.key != key || stored.pack.is_some() != projected_lod {
         return None;
     }
+    stored.bark_slots(profile, true)?;
     stored.document.validate().ok()?;
     if let Some(pack) = &mut stored.pack {
         pack.validate().ok()?;
@@ -137,11 +160,15 @@ fn cached_template(path: &Path, key: [u8; 32], projected_lod: bool) -> Option<Ba
     Some(stored)
 }
 
-fn save_template(path: &Path, baked: &BakedTemplate) -> Option<()> {
+fn save_template(path: &Path, source: &BakedTemplate, profile: &Profile) -> Option<()> {
+    let mut baked = BakedTemplate {
+        key: source.key, document: source.document.clone(), pack: source.pack.clone()
+    };
+    baked.bark_slots(profile, false)?;
     let mut temp = tempfile::NamedTempFile::new_in(path.parent()?).ok()?;
     {
         let mut writer = BufWriter::new(temp.as_file_mut());
-        ciborium::ser::into_writer(baked, &mut writer).ok()?;
+        ciborium::ser::into_writer(&baked, &mut writer).ok()?;
         writer.flush().ok()?;
     }
     if temp.as_file().metadata().ok()?.len() > CACHE_LIMIT {
@@ -307,7 +334,7 @@ impl Prepared {
             let prefix = format!("ow_plant_{i}_{j}");
             let path = cache.map(|root| root.join(format!("{prefix}.cbor")));
             let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
-            hash.update(b"ignis-overworld-vegetation-1");
+            hash.update(b"ignis-overworld-vegetation-2");
             hash.update(env!("IGNIS_BUILD_ID").as_bytes());
             hash.update(&seed.to_le_bytes());
             hash.update(&[u8::from(lod)]);
@@ -315,7 +342,7 @@ impl Prepared {
             hash.update(&serde_json::to_vec(p).map_err(|error| invalid(error.to_string()))?);
             let mut key = [0; 32];
             key.copy_from_slice(hash.finish().as_ref());
-            if let Some(stored) = path.as_deref().and_then(|p| cached_template(p, key, lod)) {
+            if let Some(stored) = path.as_deref().and_then(|path| cached_template(path, key, lod, p)) {
                 return Ok((i, stored, true));
             }
             let (recipe, compiled) = p
@@ -338,7 +365,7 @@ impl Prepared {
                 pack,
             };
             if let Some(path) = path.as_deref() {
-                save_template(path, &baked);
+                save_template(path, &baked, p);
             }
             Ok((i, baked, false))
         })
@@ -350,6 +377,7 @@ impl Prepared {
                 id: profile.id.clone(),
                 variants: vec![],
                 source_triangles: 0,
+                representations: vec![],
             })
             .collect();
         let mut assets = Vec::new();
@@ -368,6 +396,13 @@ impl Prepared {
             });
             assets.extend(baked.document.assets);
             if let Some(pack) = baked.pack {
+                species[i].representations.push(serde_json::json!({
+                    "geometry_levels": 1 + pack.levels.len(),
+                    "horizon_parts": pack.clustered.len(),
+                    "leaf_models": pack.foliage.len(),
+                    "hemi_octahedral": pack.impostor.as_ref().map(|a| [a.grid as usize * a.grid as usize, a.frame_px as usize]),
+                    "warnings": pack.warnings,
+                }));
                 lods.botanical.push(Arc::new(pack));
             }
         }
@@ -534,7 +569,7 @@ impl State {
             "layers":layers, "species":species,
             "species_by_dominant_biome":biomes,
             "templates":self.prepared.species.iter().map(|s|serde_json::json!({
-                "id":s.id,"variants":s.variants.len(),"source_triangles":s.source_triangles,
+                "id":s.id,"variants":s.variants.len(),"source_triangles":s.source_triangles,"representations":s.representations,
             })).collect::<Vec<_>>(),
             "projected_packages":self.prepared.lods.botanical.len(),
             "cached_templates":self.prepared.cached_templates,

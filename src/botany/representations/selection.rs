@@ -437,15 +437,9 @@ impl Selector {
                     rank = 3;
                 }
             } else if inside {
-                // Keep the authored contact between the bark and its coating
-                // at walk-up distance. Other ranks still use paired bakes.
-                rank = if p.coating_part.is_some() {
-                    0
-                } else if near {
-                    1
-                } else {
-                    2
-                };
+                // At walk-up distance submit the source. Horizon still cuts
+                // clustered wood by screen error and leaves keep their own LOD.
+                rank = 0;
             } else if let Some(image) = image.filter(|_| {
                 // A partial mesh must never be discarded under an image. Only
                 // overlap if every part can apply the complementary mask.
@@ -474,7 +468,7 @@ impl Selector {
                     rank = 1;
                     self.stats.transitioning += 1;
                 } else {
-                    rank = 1;
+                    rank = rank.min(1);
                 }
             } else {
                 if rank == 2 || rank == 3 {
