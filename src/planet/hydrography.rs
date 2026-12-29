@@ -1023,7 +1023,9 @@ pub(crate) fn visible_chunks(
             points,
         } = batch;
         let world = glam::Mat4::from_rotation_translation(*rotation, *offset);
-        let local = wakes.active() && bounds.distance_squared(rotation.inverse() * -*offset) < 96.*96.;
+        let distance2 = bounds.distance_squared(rotation.inverse() * -*offset);
+        let local = (wakes.active() && distance2 < 96.*96.)
+            || (optics.active_lake != 0 && distance2 < 28.*28.);
         let mut visible = *bounds;
         visible.expand(4.);
         if !visible.visible(vp, world) {

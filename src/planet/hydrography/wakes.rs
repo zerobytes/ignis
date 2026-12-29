@@ -85,18 +85,26 @@ impl Wakes {
     }
 
     fn nearby(&self, p: Vec2) -> &[Influence] {
+        if !self.active { return &[]; }
         &self.cells[cell(p.y) * SIDE + cell(p.x)]
     }
 
     // An edge's two neighbours must agree on every midpoint, including
     // across batch boundaries. Never use face centres or camera direction.
-    fn split(&self, a: Point, b: Point) -> bool {
+    fn split(&self, a: Point, b: Point, lake: u32) -> bool {
         let mid = (a.pos.xz() + b.pos.xz()) * 0.5;
         let dist2 = mid.length_squared();
         if dist2 > 32. * 32. {
             return false;
         }
         let len2 = a.pos.xz().distance_squared(b.pos.xz());
+        // The beach is coarser than the permanent waterline. Refine
+        // the moving front on the same edges even without any bodies.
+        if lake != 0 && (a.rim.lake == lake || b.rim.lake == lake)
+            && dist2 < 23.*23. && a.depth.min(b.depth) < 3.
+            && len2 > (0.27 + 0.00065 * dist2).powi(2) {
+            return true;
+        }
         let floor = 0.032 + dist2 * 0.0015;
         if len2 <= floor * floor {
             return false;
@@ -274,7 +282,7 @@ impl Wakes {
 
     fn refine(&self, tri: [&Corner; 3], levels: u8, optics: Whitewater, out: &mut Vec<Vertex>) {
         if levels > 0 {
-            let marked = [0, 1, 2].map(|i| self.split(tri[i].point, tri[(i + 1) % 3].point));
+            let marked = [0, 1, 2].map(|i| self.split(tri[i].point, tri[(i + 1) % 3].point, optics.active_lake));
             let count = marked.iter().filter(|&&v| v).count();
             if count > 0 {
                 let start = match count {

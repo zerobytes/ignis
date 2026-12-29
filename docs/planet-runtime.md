@@ -345,6 +345,27 @@ normalmente secas com mais de 1 mm de água na última atualização. O campo
 em metros. Ambos cobrem a janela de 24 × 24 m próxima ao jogador, com
 amostragem a cada 0,1 s. Fora dela a onda continua percorrendo o lago.
 
-O avanço é uma aproximação de superfície livre. Não há transporte
-conservativo de volume entre a bacia e a chuva, erosão da praia, verificação
-de barreiras menores que a malha ou armazenamento de poças atrás de dunas.
+### Contato das ondas com o relevo
+
+Perto do jogador, a Ignis amostra o chão das superfícies residentes em
+uma grade de 64 × 64 colunas de 50 cm. A grade acompanha o jogador em
+passos de 2 m e mantém a água e o fluxo das células em comum. A cada
+passo de física, o simulador de águas rasas do Earthwork calcula as
+trocas entre vizinhas. A seção molhada começa na cota mais alta entre
+os dois fundos. Quando a água não alcança essa cota, o fluxo se interrompe
+mesmo que houvesse movimento no passo anterior. O desnível e a inércia
+permitem que a água suba, se acumule, desvie e volte pela encosta.
+
+O espectro do lago e a esteira alimentam o lado submerso da grade.
+A faixa de espraiamento recebe água pelas faces das colunas. A superfície
+visível, a flutuação e a umidade consultam o mesmo campo de alturas.
+`inspect_planet_runtime.shore_flow` mostra o custo do passo em microssegundos,
+a velocidade horizontal máxima, o número de células em movimento e as
+taxas extremas de subida e descida na faixa normalmente seca.
+
+A interação detalhada é local. A partir de aproximadamente 10 m por
+eixo, uma transição gradual recupera a ondulação analítica até a borda da
+grade. O fundo de cálculo é limitado a 4 m de profundidade. A alimentação
+pelo lago é prescrita, sem balanço global de volume entre bacia e chuva.
+Obstáculos menores que a amostragem podem passar despercebidos. Não há
+erosão nem persistência de poças de espraiamento fora da grade.

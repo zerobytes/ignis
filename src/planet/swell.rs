@@ -165,6 +165,15 @@ impl World {
         {
             depth += boat.displacement(p.xz());
         }
+        if let Some(shore) = self
+            .shore
+            .as_ref()
+            .and_then(|patch| patch.sample(self.anchor, p.xz(), rim.lake))
+        {
+            depth += (signed as f32 + shore.eta - depth) * shore.weight;
+            gradient = gradient.lerp(shore.gradient, shore.weight);
+            velocity = velocity.lerp(shore.velocity, shore.weight);
+        }
         if depth <= 0. {
             velocity = Vec3::ZERO;
             gradient = Vec2::ZERO;
@@ -182,6 +191,9 @@ impl World {
             .map(|s| (s.level_m, s.depth_m, Vec3::from(s.velocity_m_s)))
     }
     pub(crate) fn configure_water(&self, gpu: &mut super::wet::Gpu) {
+        if let Some(patch) = &self.shore {
+            patch.upload(self.anchor, gpu);
+        }
         if let Some(s) = &self.swell {
             gpu.swell = s.frame(self.anchor);
             gpu.basin = [

@@ -50,6 +50,8 @@ struct Globals {
     basin:vec4<f32>,
     swell:array<vec4<f32>,8>,
     hull:array<vec4<f32>,3>,
+    shore:vec4<f32>,
+    shore_cells:array<vec4<u32>,1024>,
     water_projection:vec4<f32>,
     channel_metric:vec4<f32>,
 };
@@ -1591,6 +1593,27 @@ fn mixing_roll(p:vec2<f32>,flow:vec2<f32>,amount:f32,depth:f32)->vec3<f32>{
     let lift=min(0.28,depth*0.65)*amount;
     return lift*vec3<f32>(packet.w,scale*packet.xy);
 }
+// Millimetres relative to the resting plane, and hydraulic coverage.
+// Match the bilinear sample and gradient used by the buoyancy queries.
+fn shore_cell(i:u32)->vec2<f32>{
+    let bits=globals.shore_cells[i/4u][i%4u];
+    return vec2<f32>((f32(bits&65535u)-32768.)*0.001,f32(bits>>16u)/65535.);
+}
+fn shore_surface(xz:vec2<f32>)->vec4<f32>{
+    let q=(xz-globals.shore.xy)/globals.shore.z;
+    if any(q<vec2<f32>(0.)) || any(q>=vec2<f32>(63.)) { return vec4<f32>(0.); }
+    let i=u32(q.y)*64u+u32(q.x);
+    let a=shore_cell(i);
+    let b=shore_cell(i+1u);
+    let c=shore_cell(i+64u);
+    let d=shore_cell(i+65u);
+    let f=fract(q);
+    let lo=mix(a,b,f.x);
+    let hi=mix(c,d,f.x);
+    let state=mix(lo,hi,f.y);
+    let slope=vec2<f32>(mix(b.x-a.x,d.x-c.x,f.y),hi.x-lo.x)/globals.shore.z;
+    return vec4<f32>(state,slope);
+}
 @vertex fn vs_water(@location(0) position: vec3<f32>, @location(1) normal:vec3<f32>,
                     @location(2) color:vec3<f32>, @location(3) rest:vec3<f32>,
                     @location(4) material:u32, @location(5) weights:vec3<f32>)->VertexOut{
@@ -1644,6 +1667,21 @@ fn mixing_roll(p:vec2<f32>,flow:vec2<f32>,amount:f32,depth:f32)->vec3<f32>{
         world+=ambient_up()*lift*smoothstep(0.,0.12,weights.y);
     } else if weights.z==0. && weights.y>0. {
         world.y+=mixing_roll(position.xz,rest.xz,rest.y,weights.y).x;
+    }
+    if rim && lake_id==u32(globals.shore.w) {
+        let shore=shore_surface(position.xz);
+        let w=shore.y;
+        let change=w*(shore.x-(column.y-weights.y));
+        world+=ambient_up()*change;
+        column.y+=change;
+        let slope=mix(water_rest.xz-rest.xz,shore.zw,w);
+        water_rest=vec3<f32>(rest.x+slope.x,water_rest.y,rest.z+slope.y);
+        // A steep shallow front can break against the bed. Do not carry
+        // offshore whitecaps across the dry beach or through a backwash.
+        let front=smoothstep(0.18,0.62,length(shore.zw))*smoothstep(0.03,0.23,shore.x)
+            *smoothstep(0.01,0.18,column.y);
+        column.z=mix(column.z,weights.z+0.42*front,w);
+        column.x=mix(column.x,weights.x+0.19*front,w);
     }
     out.world=world;
     out.clip=globals.view_projection*vec4<f32>(world,1.);

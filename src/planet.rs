@@ -26,6 +26,7 @@ pub use wet::{Hydraulics as SurfaceHydraulics, Reading as SurfaceWetness, SnowBa
 pub mod residency;
 pub mod runtime;
 pub mod swell;
+mod shore;
 pub mod view;
 pub const VERSION: u16 = 3;
 pub const MAX_OPERATIONS: usize = 32;

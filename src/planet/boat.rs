@@ -197,8 +197,13 @@ impl State {
             }
             if i < 4 {
                 let mut water = world.water_surface(p).unwrap_or_default();
-                water.level_m += self.displacement(p.xz())
-                    + strength * swell((origin + rotation * p).xz(), wind, time);
+                // boat_motion temporarily takes the boat out of the world.
+                // Add only the offshore part of its wake here. The shallow
+                // patch already includes the pressure wave at its boundary.
+                let shore = world.shore.as_ref().and_then(|s| s.coverage(world.anchor, p.xz())).unwrap_or(0.);
+                let wake = self.displacement(p.xz()) * (1. - shore);
+                water.level_m += wake + strength * swell((origin + rotation * p).xz(), wind, time);
+                water.depth_m = (water.depth_m + wake).max(0.);
                 stations[i] = water;
             }
         }

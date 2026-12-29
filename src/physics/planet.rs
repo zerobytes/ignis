@@ -306,6 +306,7 @@ impl Simulation {
         if let Some(swell) = &mut world.swell {
             swell.tick = self.tick;
         }
+        world.advance_shore();
         if let Some(h) = self.wood_collider {
             let [x, y, z, w] = q.as_quat().to_array();
             self.colliders[h].set_position(Isometry::from_parts(

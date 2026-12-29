@@ -135,6 +135,8 @@ pub(crate) struct Gpu {
     pub basin: [f32; 4],
     pub swell: [[f32; 4]; 8],
     pub hull: [[f32; 4]; 3],
+    pub shore: [f32; 4],
+    pub shore_cells: [[u32; 4]; 1024],
 }
 
 impl Gpu {
@@ -204,12 +206,16 @@ pub(super) struct Patch {
     flow: Option<flow::Flow>,
 }
 fn terrain_patch(world: &World, anchor: Anchor, origin: Vec2, side: usize) -> (Vec<f32>, Vec<f32>) {
+    raster_bed(world, anchor, origin, side, SPACING)
+}
+
+pub(super) fn raster_bed(world: &World, anchor: Anchor, origin: Vec2, side: usize, spacing: f32) -> (Vec<f32>, Vec<f32>) {
     let mut heights = vec![f32::NAN; side * side];
     let mut slopes = vec![0.; side * side];
     let q = world.anchor.rotation_to(anchor);
     let offset = world.anchor.origin_in(anchor);
     let c = offset.as_vec3();
-    let half = SPACING * (side as f32 * 0.5);
+    let half = spacing * (side as f32 * 0.5);
     let radius = (origin + Vec2::splat(half) - Vec2::new(c.x, c.z))
         .abs()
         .max_element()
@@ -223,7 +229,7 @@ fn terrain_patch(world: &World, anchor: Anchor, origin: Vec2, side: usize) -> (V
                 grass::raster_triangle(
                     p,
                     origin.to_array(),
-                    SPACING,
+                    spacing,
                     side,
                     &mut heights,
                     &mut slopes,
@@ -563,13 +569,19 @@ impl Patch {
                         depth += s.sample(bands, pos, site.clearance, site.rim.gain).0;
                         site.swash = Some(depth.max(0.));
                     }
+                    let local = self.anchor.point_in(world.anchor,
+                        DVec3::new(pos.x.into(), site.height.into(), pos.y.into()));
+                    let xz = Vec2::new(local.x as f32, local.z as f32);
                     if let Some(boat) = &world.boat {
-                        let p = self.anchor.point_in(world.anchor,
-                            DVec3::new(pos.x.into(), site.height.into(), pos.y.into()));
-                        let wake = boat.displacement(Vec2::new(p.x as f32, p.z as f32));
+                        let wake = boat.displacement(xz);
                         if wake != 0. {
-                            site.swash = Some((depth + wake).max(0.));
+                            depth += wake;
+                            site.swash = Some(depth.max(0.));
                         }
+                    }
+                    if let Some(shore) = world.shore.as_ref().and_then(|p| p.sample(world.anchor,xz,site.rim.lake)) {
+                        let d = depth + (site.clearance + shore.eta - depth) * shore.weight;
+                        site.swash = Some(d.max(0.));
                     }
                 }
                 site.film.step(

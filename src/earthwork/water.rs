@@ -569,7 +569,7 @@ pub fn drain(grid: &mut Grid, shape: &Shape) -> f32 {
 
 /// Advances the water of one site by `dt` seconds.
 pub fn step(grid: &mut Grid, params: &Water, materials: &[super::Material], dt: f32) {
-    step_columns(grid, params, materials, dt, None);
+    step_columns(grid, params, materials, dt, None, None);
 }
 
 /// Covered parent columns have no local faces. The finer grid owns their
@@ -580,8 +580,9 @@ fn step_columns(
     materials: &[super::Material],
     dt: f32,
     owned: Option<&[bool]>,
+    shore_gravity: Option<f32>,
 ) {
-    const G: f32 = 9.81;
+    let gravity = shore_gravity.unwrap_or(9.81);
     let (nx, nz, cell) = (grid.nx, grid.nz, grid.cell);
     let (cxn, czn) = (grid.chunks_x, grid.chunks_z);
     let started = std::time::Instant::now();
@@ -617,7 +618,7 @@ fn step_columns(
         })
         .fold(0f32, f32::max);
     // Keep a wave under half a column per substep.
-    let speed = (G * deepest.max(0.01)).sqrt();
+    let speed = (gravity * deepest.max(0.01)).sqrt();
     let substeps = ((dt * speed / (0.5 * cell)).ceil() as u32).clamp(1, params.max_substeps);
     let h = dt / substeps as f32;
     let area = cell * cell;
@@ -682,7 +683,17 @@ fn step_columns(
                                     None => None,
                                 };
                                 f[face] = other.map_or(0., |o| {
-                                    (f[face] * damping + h * G * cell * (surface - o)).max(0.)
+                                    if let (Some(g), Some(j)) = (shore_gravity, n) {
+                                        // The wetted face starts above the higher bed.
+                                        // Even inherited momentum cannot cross a dry sill.
+                                        let section = (surface - heights[c].max(heights[j])).max(0.);
+                                        let limit = cell * section * (g * d).sqrt() * 2.;
+                                        let momentum = f[face] * damping
+                                            + h * g * section * (surface - o);
+                                        momentum.clamp(0., limit)
+                                    } else {
+                                        (f[face] * damping + h * gravity * cell * (surface - o)).max(0.)
+                                    }
                                 });
                             }
                             // Never send out more than the column holds.

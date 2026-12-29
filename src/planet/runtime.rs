@@ -149,6 +149,7 @@ struct Resource {
     normals: Arc<Vec<[f32; 3]>>,
 }
 pub(crate) struct World {
+    pub(super) shore: Option<Box<super::shore::Patch>>,
     pub(crate) swell: Option<super::swell::State>,
     pub(crate) boat: Option<super::boat::State>,
     pub channel_wake_strength: f32,
@@ -321,6 +322,7 @@ impl World {
         let mut out = Self {
             contact: None,
             channel_materials: None,
+            shore: None,
             swell: None,
             boat: None,
             channel_wake_strength: 1.,
@@ -978,6 +980,7 @@ impl World {
             "diameter_meters":self.config.document.diameter_meters,"source_id":self.config.document.id,"source_revision":self.config.document.revision,
             "chart_xyz_m":self.chart_xyz_m(),
             "hydrography":self.sampler.hydrography(),"perennial_water":water,
+            "shore_flow":self.shore.as_ref().map(|p| p.inspect()),
             "water_triangles":self.cache.values().flat_map(|r| &r.water).map(|b|b.triangles()).sum::<usize>(),
             "channel_materials":self.channel_materials.as_ref().map(|m|serde_json::json!({"resolution":m.size,"rock_width_m":m.metric[0],"gravel_width_m":m.metric[2]})),
             "resident_channel_stone_triangles":self.cache.values().map(|r| r.asset.geometry.triangles.len() - r.ground_triangles).sum::<usize>(),
