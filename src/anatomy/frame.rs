@@ -78,7 +78,12 @@ impl RestFrame {
             let [x, y, z] = p.map(|c| c / height);
             let r = x.abs();
             let high = smooth(0.57, 0.78, y);
-            let arm = smooth(0.100, 0.121, r + 0.020 * high) * smooth(0.23, 0.32, y);
+            // The medial flexors pass closer to the midline near the elbow.
+            // Keep their bellies in the arm frame instead of stretching them
+            // between the waist and the translated forearm.
+            let elbow = smooth(0.51, 0.59, y) * (1. - smooth(0.64, 0.71, y));
+            let reach = (0.020 * high).max(0.014 * elbow);
+            let arm = smooth(0.100, 0.121, r + reach) * smooth(0.23, 0.32, y);
             let leg = smooth(0.49, 0.34, y);
             // Keep the scapular side of the upper back on the rib cage.
             // Translate the whole lower face together, including the chin.
