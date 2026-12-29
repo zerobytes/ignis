@@ -900,3 +900,140 @@ study. The outer mesh approximates the response with skinning and a subset
 of the sections. The method has no manifold guarantee, skin self-contact,
 tissue dynamics, or finished face topology. Large bends can pinch or stretch
 the surface. These geometric layers do not constitute a force solver.
+
+## Growth of authored rest meshes
+
+For an existing muscle mesh use Rust `anatomy::MuscleGrowth::deform` or
+the MCP extension `anatomy.growth`. This operation takes the project's own
+geometry. It does not select a physique, load a reference atlas, change the
+scene or run the bundle generator described above. Supply one belly per call.
+Retain the rest mesh and controls to regenerate a character without compounding
+deformations.
+
+- `positions` contains 1–131072 rest XYZ triples in local coordinates.
+  `path` contains 2–64 centreline XYZ triples in the same units and frame.
+  The points must advance along the chord from first to last. Use separate
+  paths for branches or bundles that turn back on themselves.
+- `scale` is the peak transverse linear multiplier (0.5–2). One gives rest.
+  `peak` is a fraction of the chord (0.1–0.9) strictly outside the protected
+  ends. `attachment` (0–0.25) is the fixed fraction at **each** end.
+- Optional `mobility` is one number in [0,1] per vertex. Zero pins tendon,
+  bone-facing or other constrained vertices. Missing or empty means free.
+  Supply a smooth mask across the transition.
+- Optional `thickness_axis` is a local XYZ direction for flat muscle sheets.
+  Its transverse projection selects just one growth direction.
+
+Each section uses a linearly interpolated centre. A cubic smoothstep rises
+from either fixed end to the peak. Axial coordinates stay fixed. The result
+contains only `positions`, ordered for reuse with the original triangles
+and weights. Recompute normals and bounds. At fixed path, mask, peak and
+attachment, offsets are linear in scale minus one, so an editor can reuse a
+single displacement field for interactive adjustment.
+
+This is a shape control in the rest pose. It cannot infer attachments, resolve
+collisions, guarantee triangle orientation or predict a target mass. Review
+the paths and contact surfaces before rigging or generating outer layers.
+
+## Rest builds for an authored humanoid
+
+`anatomy.templates` returns `builds.slender`, `builds.bodybuilder` and
+`builds.orc`. These editable starting points correspond to a slight human,
+a muscular human and a broad, long-armed fantasy humanoid. The recipes
+contain no reference geometry. They are independent of `physiques`, which
+selects the existing procedural bundle generator.
+
+1. Place a neutral A-stance body on the ground at the origin (+Y up,
+   −Z forward). Use a common full source `height` in the same units for
+   every part. The controls assume a pelvis near half height, shoulders
+   around 80% and arms clear of the waist.
+2. Submit the recipe's `frame`, `height` and `positions` (1–131072 XYZ
+   triples per batch) to `anatomy.frame`, or call
+   `anatomy::RestFrame::reshape` in Rust. Apply to rest vertices, joints,
+   attachment points and centreline samples consistently. Rebuild bind
+   transforms, normals and bounds after reshaping. This is a spatial
+   deformation of the supplied geometry, not an articulated pose.
+3. Use the regional `growth` multipliers as `anatomy.growth` scale values
+   on reshaped muscle bellies. Leave other regions at one and retain
+   independent masks for insertions. Apply `stature_scale` uniformly to
+   the assembled result once. Leg length also changes total height.
+   Regenerate each build from the same source.
+
+Frame multipliers accept 0.65–1.8. `shoulders` adjusts upper width,
+`chest` adjusts upper depth, `waist`, `hips`, `neck` and `limb_width`
+control regional breadth and depth. `arm_length` extends along the
+vertical drop from the shoulder and `leg_length` scales the lower half.
+`jaw` widens and advances the lower face. `head_forward` is a signed
+fraction of source height from −0.08 to 0.10. Use one for all multipliers
+and zero for forward offset for neutral proportions.
+
+The spatial regions are soft estimates. Overlapping arms and trunk, very
+different source proportions or extreme controls can distort structures.
+These commands do not enforce rigid bone shape, solve collisions or
+produce a playable rig. Inspect silhouettes and contacts before binding.
+
+For a heavy fantasy build the frame also accepts four optional controls.
+They default to zero so existing recipes retain their proportions.
+
+- `head_drop` (0–0.065) lowers the head relative to the torso. Subtract
+  this fraction of source stature when estimating the resulting height.
+- `shoulder_lift` (0–0.05) raises the medial shoulder line into the neck.
+- `arm_bulk` (0–0.65) adds a fraction of limb width around the A-stance
+  arm axes without enlarging the legs.
+- `stance` (0–0.09) moves each foot out by up to this fraction of the
+  source stature, fading toward the hips. It shapes the rest mesh and
+  does not solve a bent-knee pose.
+
+All controls act before uniform scale. A large forward shift combined
+with head drop compresses the cervical region. Inspect the jaw and
+shoulder line separately from the arm silhouette.
+
+Optional `anatomy.growth` controls for broad bellies default to zero.
+`fullness` (0–1) extends peak growth over more of the path while leaving
+the attachment zones unchanged. `projection` is a local XYZ vector of
+length at most 0.25, measured in fractions of chord length per unit change
+in scale. Its transverse component adds an outward displacement after
+the radial or sheet term, under the same mobility and longitudinal masks.
+For example a 200 mm horizontal pectoral path with projection [0,0,-0.1]
+and scale 1.5 adds 10 mm forward at a fully mobile peak. Mirror the lateral
+component for the opposite side. Author the vector in the mesh frame.
+This bias is independent of the optional thickness axis and reverses below
+scale one. It does not compute bone contact.
+
+### Shoulder and sheet controls
+
+`frame.arm_outset` is the lateral offset per elbow as a fraction of
+source stature (0–0.04, default zero). It fades in from the shoulder and
+continues down the forearm. Use this for an open stance independently of
+arm thickness. It is a rest-space adjustment, not joint rotation. The
+neck warp distinguishes posterior support from forward facial translation.
+Shoulder lift acts most strongly on the medial posterior girdle.
+
+`anatomy.growth.radial_gain` (optional, 0–1, default one) attenuates
+centreline expansion before adding the projection term. For a flat fan
+use a transverse path across the sheet, a small radial gain and a broad
+projection away from the support. This avoids amplifying the initial
+convexity as much as fusiform growth would. The projection still obeys
+mobility and protected ends. Use the same path for adjacent slips when
+their independently fitted axes would create discontinuous peaks.
+
+For the external atlas study (millimetres, Z up, negative Y forward),
+the heavy builds use zero radial gain on the pectoralis major and upper
+trapezius. The transverse paths run from the midline toward each arm,
+with lengths of 190 and 177 mm respectively times the shoulder factor.
+Pectoral projection is forward, strongest on the clavicular slip and
+weakest on the abdominal slip. For the upper trapezius, taper upward
+motion with smoothstep over the first 85 mm above the inferior edge
+and fade it toward the spine. These are authoring choices in the local
+catalogue recipe. The templates alone supply frame and group scales,
+without mesh-specific paths, masks or atlas geometry.
+
+### Extended rest growth
+
+For an elongated muscle belly, set optional `anatomy.growth.plateau`
+to the fraction of the unprotected span receiving full profile weight
+(0–0.8, default 0). Each ramp retains the fraction `1 - plateau` of
+its former length, so an off-centre peak keeps its relative bias.
+Mobility, local cross-section and radial gain still affect displacement.
+For example, the atlas study uses peak 0.48, plateau 0.49, fullness 0.28
+and radial gain 0.72 for both biceps heads on heavy builds. This shapes
+the rest mesh only. It does not simulate activation or conserve volume.

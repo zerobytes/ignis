@@ -1,5 +1,27 @@
 # FPS da paisagem navegável — EAF-171
 
+## Perfil de uma vista
+
+Com `capture` e `profile: true`, inclusive na câmera planetária,
+`profiling.gpu` mede o segundo desenho fora da janela. Com suporte a
+timestamps, `profiling.scene_parts` detalha a cena opaca em um terceiro
+desenho da mesma vista. As etapas incluem malhas e terreno
+(`scene_instances`), folhagem (`scene_foliage`), madeira (`scene_wood`),
+grupos estáticos (`scene_static_clusters`), vegetação distante em imagens
+(`scene_plant_images`) e campos como a grama (`scene_surface_fields`).
+Sem timestamps a lista fica vazia.
+
+A separação aumenta o tráfego de cor e profundidade. Use esses tempos para
+localizar custos e compare a passagem inteira em `gpu` para avaliar uma
+mudança. Somar os dois desenhos contaria o mesmo trabalho duas vezes.
+Para medir FPS de apresentação, use `inspect_viewport_performance`.
+
+Quando o sistema informa que a janela de jogo está totalmente oculta, a
+Ignis suspende os desenhos dessa janela, inclusive pedidos já enfileirados.
+A simulação em PLAY, a rede e os comandos MCP continuam ativos. A janela
+refaz o quadro ao reaparecer, mesmo em pausa. O painel tem visibilidade
+própria. Uma janela apenas sem foco pode continuar visível e renderizando.
+
 ## Atualização de06/11/2026
 
 FPS e telemetrias permanecem visíveis no editor, mesmo com medição contínua

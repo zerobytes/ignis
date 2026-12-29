@@ -78,6 +78,7 @@ def main():
     parser.add_argument('--catalog', type=Path, required=True)
     parser.add_argument('--mesh-cache', type=Path, help='Verified local release packets; otherwise hydrate from public Releases')
     parser.add_argument('--exporter', type=Path, default=ROOT / 'target/release/examples/export_web_materials')
+    parser.add_argument('--include-meshes', action='store_true', help='Include 3D models in a full catalog rebuild')
     parser.add_argument('--meshes-only',action='store_true',help='Refresh mesh releases while preserving deployed material packets and shader')
     args = parser.parse_args()
     catalog = args.catalog.resolve()
@@ -86,6 +87,8 @@ def main():
         raise RuntimeError('Catalog checkout must be committed and clean')
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=catalog, text=True).strip()
     data = json.loads((catalog / 'catalog.json').read_text())
+    if not (args.include_meshes or args.meshes_only):
+        data['assets'] = [asset for asset in data['assets'] if asset['kind'] == 'material']
     records = data['assets']
     if not 1 <= len(records) <= 500:
         raise RuntimeError('Unsupported catalog size')

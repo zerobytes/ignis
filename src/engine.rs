@@ -54,6 +54,7 @@ pub const MAX_SCENE_EDITS: usize = 512;
 /// Authoring-only operations. Runtime control and I/O cannot be nested in a transaction.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+#[expect(clippy::large_enum_variant, reason = "Keep public edit constructors compatible and inline in bounded authoring batches")]
 pub enum SceneEdit {
     /// Simulation level of detail (scene 148); `null` removes it.
     SetSimulationLod {
@@ -822,6 +823,15 @@ pub enum Command {
     InspectExecution,
     StyleMeshBySlope {
         style: Box<crate::mesh_slope::Style>,
+    },
+    SetLakeWaves {
+        config: Option<crate::planet::swell::Config>,
+    },
+    SamplePlanetWater {
+        local_xz_m: [f32; 2],
+    },
+    SetPlanetBoat {
+        config: Option<crate::planet::boat::Config>,
     },
     SetInspectionFlight {
         config: Option<inspection_flight::Config>,
@@ -1794,7 +1804,9 @@ impl Engine {
         self.inspection_flight = None;
         self.particle_preview = None;
         self.planet_view = None;
-        let overworld = self.simulation.overworld.as_ref().map(|w| w.config.clone());
+        let overworld = self.simulation.overworld.as_ref().map(|w| {
+            (w.config.clone(), w.vegetation().cloned(), w.ground_cover().cloned())
+        });
         let overworld_view = overworld.as_ref().and_then(|_| self.player_view_config());
         let planet = self.simulation.planet.as_ref().map(|w| w.config.clone());
         let contact = self.simulation.planet.as_ref().and_then(|w| w.contact.as_ref().map(|c| c.settings));
@@ -1856,8 +1868,8 @@ impl Engine {
         self.input = Input::default();
         self.input_revision += 1;
         self.playing = false;
-        if let Some(config) = overworld {
-            self.simulation.install_overworld(crate::overworld::World::new(config)
+        if let Some((config, vegetation, ground_cover)) = overworld {
+            self.simulation.install_overworld(crate::overworld::World::new(config, vegetation, ground_cover)
                 .expect("validated overworld configuration")).expect("validated overworld spawn");
             if let Some(view) = overworld_view {
                 self.execute(Command::SetPlayerView { view: Some(view) }.into())
@@ -1922,7 +1934,7 @@ impl Engine {
                 self.input_revision += 1;
                 return Err(error);
             }
-            let inspection_motion = self.inspection_motion();
+            let inspection_motion = self.boat_motion().or_else(|| self.inspection_motion());
             let controls = self
                 .controls
                 .inputs(&self.simulation.actors, &self.simulation.vitality);
@@ -2063,7 +2075,9 @@ impl Engine {
         Ok(())
     }
     pub fn default_weather_lighting(&self) -> crate::weather::Lighting {
-        self.simulation.planet.as_ref().and_then(|world| world.environment.as_ref()?.config.weather_lighting).unwrap_or_default()
+        self.simulation.planet.as_ref().and_then(|world| world.environment.as_ref()?.config.weather_lighting)
+            .or_else(|| self.simulation.overworld.as_ref()?.config.appearance.as_ref()?.weather_lighting)
+            .unwrap_or_default()
     }
     fn resolve_weather_light(&self) -> (Light, crate::weather::LightingReading) {
         let mut light = self.scene.light.clone();
@@ -2093,6 +2107,11 @@ impl Engine {
             event, wind.x.hypot(wind.z) as f32, now, settings.response.transition_s,
         );
         let reading = settings.apply(&mut light, conditions);
+        if let Some(world) = &self.simulation.overworld
+            && let Some(player) = self.simulation.position("player")
+        {
+            world.align_shadow(&mut light, player);
+        }
         (light, reading)
     }
     pub(crate) fn surface_clip(&self) -> Option<crate::render::Clip> {
@@ -2152,15 +2171,19 @@ impl Engine {
             .particles
             .declare(&self.scene.programs, &self.scene.particles);
         self.update_particles(&mut frame.particles);
-        frame.clip = if film.is_some() { None } else { self.inspection_clip() };
+        let inspection_clip = if film.is_some() { None } else { self.inspection_clip() };
+        frame.clip = inspection_clip.or_else(|| self.simulation.overworld.as_ref()?.camera_clip());
         frame.planet_air = None;
         frame.meshes.horizon_distance = None;
         frame.meshes.planet_grass = None;
         frame.meshes.wind = None;
         frame.meshes.plant_wind = None;
         frame.meshes.weather_sky = None;
+        frame.meshes.snow_tracks.clear();
+        frame.meshes.contact_waves = None;
         frame.meshes.water_film = None;
         frame.meshes.perennial.clear();
+        frame.meshes.vehicle_vertices.clear();
         frame.meshes.current_obstacles.clear();
         frame.meshes.channel_materials = None;
         frame.meshes.contact = None;
@@ -2250,6 +2273,9 @@ impl Engine {
             }
             let r = reference.expect("set above");
             (origin, world.anchor.rotation_to(r))
+        }).or_else(|| {
+            let world = self.simulation.overworld.as_ref()?;
+            Some((world.origin_from_start(), glam::DQuat::IDENTITY))
         });
         frame.meshes.plant_wind = frame.meshes.wind.as_ref().and_then(|w| {
             if film.is_some() {
@@ -2303,20 +2329,30 @@ impl Engine {
         if let Some(world) = &self.simulation.planet {
             frame.distant_meshes = world.packs.clone();
         }
-        frame.mesh_lods = self.mesh_lods.clone();
+        frame.mesh_lods = self.simulation.overworld.as_ref().and_then(|w| w.lods())
+            .cloned().unwrap_or_else(|| self.mesh_lods.clone());
         frame.mesh_lod_settings = self.mesh_lod_settings;
         frame.camera = lod_camera.clone();
         frame.light = light;
         if lighting.settings.colors.is_some() || lighting.cloud_cover * lighting.cloud_opacity > 0. {
             frame.meshes.weather_sky = Some(lighting.effective.sky);
         }
+        if let Some(world) = &self.simulation.overworld {
+            frame.meshes.planet_grass = world.grass_frame();
+            world.draw_water(&mut frame.meshes, self.simulation.tick);
+        }
         if let Some(world) = &self.simulation.planet {
             frame.meshes.channel_materials.clone_from(&world.channel_materials);
+            if let Some(boat) = &world.boat {
+                boat.draw(&mut frame.meshes.vehicle_vertices);
+            }
             self.simulation.current_obstacles(&mut frame.meshes.current_obstacles);
             world.draw_channel_spray(
                 &frame.meshes.current_obstacles, self.simulation.tick, &mut frame.particles,
             );
             world.draw_surface_water(&mut frame.earthwork, &mut frame.meshes.perennial);
+            frame.meshes.snow_tracks = world.snow_tracks();
+            frame.meshes.contact_waves = world.contact_waves(&mut frame.particles);
             frame.meshes.water_film = world.water_frame(self.simulation.tick, lighting.effective.snow);
             frame.meshes.planet_grass = world
                 .grass
@@ -3715,6 +3751,11 @@ impl Engine {
                 self.apply_edits(edits.into_iter())?;
                 return Ok(json!({"revision":self.revision,"partition":report}));
             }
+            Command::SetLakeWaves { config } => return self.set_lake_waves(config),
+            Command::SamplePlanetWater { local_xz_m } => {
+                return Ok(json!(self.sample_planet_water(local_xz_m)?));
+            }
+            Command::SetPlanetBoat { config } => return self.set_planet_boat(config),
             Command::SetInspectionFlight { config } => return self.set_inspection_flight(config),
             Command::InspectInspectionFlight => return Ok(self.inspect_inspection_flight()),
             Command::SetInspectionFlightVertical { value } => {
@@ -3811,7 +3852,9 @@ impl Engine {
                 self.player_view_actor()
                     .ok_or_else(|| invalid("No current player view"))?;
                 let v = self.player_view.as_ref().unwrap();
-                let input = if let Some(view) = &self.planet_view {
+                let input = if self.planet_boat_active() {
+                    input
+                } else if let Some(view) = &self.planet_view {
                     let mut config = v.config.clone();
                     config.yaw_degrees = view.settings.yaw_degrees as f32;
                     config.world_input(input)

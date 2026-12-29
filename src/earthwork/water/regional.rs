@@ -113,7 +113,18 @@ impl Level {
     }
     pub fn step(&mut self, params: &Water, dt: f32) {
         self.grid.water.wet.fill(true);
-        super::step_columns(&mut self.grid, params, &[], dt, Some(&self.active));
+        super::step_columns(&mut self.grid, params, &[], dt, Some(&self.active), None);
+    }
+
+    /// Depth-dependent face section for a forced, intermittently wet shore.
+    pub(crate) fn step_shore(&mut self, params: &Water, dt: f32, gravity: f32) {
+        self.grid.water.wet.fill(true);
+        super::step_columns(&mut self.grid, params, &[], dt, Some(&self.active), Some(gravity));
+        self.record_faces();
+        // Keep a single momentum per shared face after opposing flows meet.
+        for (flux, net) in self.grid.water.flux.iter_mut().zip(&self.faces) {
+            *flux = net.map(|q| q.max(0.));
+        }
     }
     pub fn exchange(&mut self, outer: &mut Self, dt: f32, damping: f32) -> [f64; 2] {
         let mut transfer = [0.; 2];

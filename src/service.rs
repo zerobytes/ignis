@@ -1974,7 +1974,17 @@ impl Service {
                     return Err(invalid("Overworld path requires a .ignis-world file"));
                 }
                 let config: crate::overworld::Config = self.read(path)?;
-                let mut candidate = Engine::new_overworld(config)?;
+                let ground_cover = crate::overworld::ground_cover::Prepared::load(
+                    &config,
+                    |path| self.resolve(path),
+                )?;
+                let vegetation = config.vegetation.as_deref().map(|path| {
+                    let settings = self.read(path)?;
+                    let cache = self.resolve("artifacts/overworld-vegetation/templates").ok()
+                        .filter(|path| std::fs::create_dir_all(path).is_ok());
+                    crate::overworld::vegetation::Prepared::load(settings, &config, cache.as_deref(), |path| self.read(path), |path| self.read(path))
+                }).transpose()?;
+                let mut candidate = Engine::new_overworld_prepared(config, vegetation, ground_cover)?;
                 candidate.revision = self.engine.revision.checked_add(1)
                     .ok_or_else(|| invalid("Revision exhausted"))?;
                 self.engine = candidate;
@@ -2290,11 +2300,26 @@ impl Service {
         let warm_ms = started.elapsed().as_secs_f64() * 1000.;
         let gpu = renderer.read_gpu_timing().map_err(failed)?;
         let adapter = renderer.info();
+        // Keep the normal single-pass timing above. Split the same view
+        // separately, including for planetary cameras owned by the runtime.
+        let scene_parts: Vec<_> = if gpu.is_some() {
+            renderer
+                .benchmark_draw(frame, width, height, true)
+                .map_err(failed)?
+                .passes
+                .into_iter()
+                .filter(|(name, _)| name.starts_with("scene_"))
+                .map(|(name, ms)| json!({"pass": name, "ms": ms}))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let dest = self.write(path, &bytes)?;
         let data = json!({"path":dest,"mime_type":"image/png","width":width,"height":height,
             "camera":frame.camera,
             "profiling":{"gpu":gpu,"first_capture_wall_ms":first_ms,"warm_capture_wall_ms":warm_ms,
-                "method":"Offscreen GPU pass timestamps of the second draw; capture wall includes draw, readback and PNG encoding, not presentation FPS"},
+                "scene_parts":scene_parts,
+                "method":"GPU timestamps of the second offscreen draw. scene_parts measures a separate split draw with extra attachment traffic. Do not add to gpu or infer presentation FPS."},
             "renderer":adapter,
             "mesh_triangle_count":frame.meshes.triangle_count(),"mesh_resident_vertex_count":frame.meshes.resident_vertex_count()});
         Ok(Reply {

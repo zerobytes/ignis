@@ -4,6 +4,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 mod asset_file;
+pub mod adaptive;
+pub(crate) mod raster;
 pub mod anatomy;
 pub mod dermis;
 pub mod moss;
@@ -46,6 +48,17 @@ pub const SHADOW_SCENE_VERSION: u32 = 122;
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Material {
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub planar_overlays: [Option<Arc<recipe::PlanarOverlay>>; 2],
+    /// Low 32 bits of the terrain tile's world coordinates, used to hash overlay samples.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub planar_overlay_tile: [u32; 2],
+    /// Converts padded terrain-atlas UVs to one normalized, periodic terrain tile.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub terrain_grain: Option<[f32; 2]>,
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub rain: Option<wet::Receiver>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -173,7 +186,13 @@ impl PartialEq for Material {
             (None, None) => true,
             (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
             _ => false,
-        }) && self.rain == other.rain
+        }) && self.planar_overlays.iter().zip(&other.planar_overlays).all(|pair| match pair {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+            _ => false,
+        }) && self.terrain_grain == other.terrain_grain
+            && self.planar_overlay_tile == other.planar_overlay_tile
+            && self.rain == other.rain
             && self.season_color == other.season_color
             && self.shadows == other.shadows
             && self.surface == other.surface
@@ -403,7 +422,18 @@ impl Material {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             _ => false,
         };
-        procedural && detail
+        let overlays = self.planar_overlays.iter().zip(&other.planar_overlays).all(|pair| match pair {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        });
+        procedural && detail && overlays && self.planar_overlay_tile == other.planar_overlay_tile
+    }
+
+    pub(crate) fn programs(&self) -> impl Iterator<Item = &Arc<recipe::Procedural>> {
+        self.procedural
+            .iter()
+            .chain(self.planar_overlays.iter().flatten().map(|overlay| &overlay.program))
     }
     pub fn transparent(&self) -> bool {
         self.surface.as_ref().is_some_and(Surface::transparent)
@@ -774,11 +804,16 @@ impl From<&Material> for GpuMaterial {
             out.surface = [0., 1., 0.5, 0.];
         }
         out.detail_domain[3] = material.rain_receiver() as u8 as f32;
+        if let Some([origin, scale]) = material.terrain_grain {
+            out.detail_domain[0] = origin;
+            out.detail_domain[1] = scale;
+        }
         out.attenuation[3] = (1
             | (u8::from(!material.shadows.cast) << 1)
             | (u8::from(!material.shadows.receive) << 2)
             | (u8::from(material.skin.is_some()) << 3)
-            | (u8::from(material.hair.is_some()) << 4)) as f32;
+            | (u8::from(material.hair.is_some()) << 4)
+            | (u8::from(material.terrain_grain.is_some()) << 5)) as f32;
         out
     }
 }

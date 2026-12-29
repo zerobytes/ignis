@@ -322,6 +322,9 @@ pub struct Field {
     flux: Vec<[f32; 4]>,
     /// Depth the current mesh was built from.
     meshed: Vec<f32>,
+    /// Allocated only for sites drawing cached water chunks. Regional
+    /// views already resample the current on every hydraulic update.
+    meshed_flow: Vec<glam::Vec2>,
     /// Chunks holding water or flux: stepped with their neighbours.
     pub wet: Vec<bool>,
     /// Chunks whose water mesh is out of date.
@@ -566,7 +569,7 @@ pub fn drain(grid: &mut Grid, shape: &Shape) -> f32 {
 
 /// Advances the water of one site by `dt` seconds.
 pub fn step(grid: &mut Grid, params: &Water, materials: &[super::Material], dt: f32) {
-    step_columns(grid, params, materials, dt, None);
+    step_columns(grid, params, materials, dt, None, None);
 }
 
 /// Covered parent columns have no local faces. The finer grid owns their
@@ -577,8 +580,9 @@ fn step_columns(
     materials: &[super::Material],
     dt: f32,
     owned: Option<&[bool]>,
+    shore_gravity: Option<f32>,
 ) {
-    const G: f32 = 9.81;
+    let gravity = shore_gravity.unwrap_or(9.81);
     let (nx, nz, cell) = (grid.nx, grid.nz, grid.cell);
     let (cxn, czn) = (grid.chunks_x, grid.chunks_z);
     let started = std::time::Instant::now();
@@ -614,7 +618,7 @@ fn step_columns(
         })
         .fold(0f32, f32::max);
     // Keep a wave under half a column per substep.
-    let speed = (G * deepest.max(0.01)).sqrt();
+    let speed = (gravity * deepest.max(0.01)).sqrt();
     let substeps = ((dt * speed / (0.5 * cell)).ceil() as u32).clamp(1, params.max_substeps);
     let h = dt / substeps as f32;
     let area = cell * cell;
@@ -679,7 +683,17 @@ fn step_columns(
                                     None => None,
                                 };
                                 f[face] = other.map_or(0., |o| {
-                                    (f[face] * damping + h * G * cell * (surface - o)).max(0.)
+                                    if let (Some(g), Some(j)) = (shore_gravity, n) {
+                                        // The wetted face starts above the higher bed.
+                                        // Even inherited momentum cannot cross a dry sill.
+                                        let section = (surface - heights[c].max(heights[j])).max(0.);
+                                        let limit = cell * section * (g * d).sqrt() * 2.;
+                                        let momentum = f[face] * damping
+                                            + h * g * section * (surface - o);
+                                        momentum.clamp(0., limit)
+                                    } else {
+                                        (f[face] * damping + h * gravity * cell * (surface - o)).max(0.)
+                                    }
                                 });
                             }
                             // Never send out more than the column holds.
@@ -806,6 +820,10 @@ fn step_columns(
                 }
                 let head = d + grid.water.exclusion(n);
                 changed |= head != last;
+                if !moved && d > WET && !grid.water.meshed_flow.is_empty() {
+                    let v = column_velocity(grid, n, i, k).clamp_length_max(5.);
+                    moved |= v.distance_squared(grid.water.meshed_flow[n]) > 0.12 * 0.12;
+                }
                 moved |= (head - last).abs() > MESH_STEP || (d > WET) != (last > WET);
             }
         }
@@ -1191,6 +1209,7 @@ pub fn restore(grid: &mut Grid, state: FieldState, materials: usize) -> Result<(
     }
     // Meshes are drawn state: rebuild every wet chunk's.
     w.meshed = vec![0.; n];
+    w.meshed_flow.clear();
     w.stale.fill(false);
     for (c, wet) in w.wet.iter().enumerate() {
         w.stale[c] = *wet;
@@ -1225,12 +1244,16 @@ pub fn suspended(grid: &Grid) -> f64 {
         * area
 }
 
-/// Snapshot the depths a chunk's mesh is built from.
+/// Snapshot the depths and velocities used to draw this chunk.
 pub fn mark_meshed(grid: &mut Grid, cx: usize, cz: usize) {
+    grid.water.meshed_flow.resize(grid.water.depth.len(), glam::Vec2::ZERO);
     let (x0, x1, z0, z1) = chunk_range([grid.nx as u32, grid.nz as u32], cx, cz);
     for k in z0..z1 {
         for i in x0..x1 {
             let c = k * grid.nx + i;
+            grid.water.meshed_flow[c] = if grid.water.depth[c] > WET && !grid.water.flux.is_empty() {
+                column_velocity(grid, c, i, k).clamp_length_max(5.)
+            } else { glam::Vec2::ZERO };
             grid.water.meshed[c] = grid.water.depth[c] + grid.water.exclusion(c);
         }
     }
@@ -1251,7 +1274,10 @@ fn surface_corner(
     cell: f32,
     threshold: f32,
     at: impl Fn(usize) -> (f32, f32),
-) -> (f32, glam::Vec3, f32, bool) {
+    flow: impl Fn(usize) -> glam::Vec2,
+) -> (f32, glam::Vec3, f32, bool, glam::Vec3) {
+    let mut mean = glam::Vec2::ZERO;
+    let mut energy = 0.;
     let mut sum = 0.;
     let mut count = 0.;
     let mut corner_depth = 0.;
@@ -1269,6 +1295,9 @@ fn surface_corner(
             high = high.max(y);
             sum += y;
             corner_depth += at(c).1;
+            let v = flow(c).clamp_length_max(5.);
+            mean += v;
+            energy += v.length_squared();
             count += 1.;
             if i == a && i > 0 && at(c - 1).1 > threshold {
                 dx += y - at(c - 1).0;
@@ -1280,6 +1309,10 @@ fn surface_corner(
             }
         }
     }
+    // RMS velocity contrast across wet columns. Uniform translation
+    // gives no mixing, and a dry bank cannot create a false shear layer.
+    mean /= f32::max(1., count);
+    let shear = (energy / f32::max(1., count) - mean.length_squared()).max(0.).sqrt();
     let y = sum / f32::max(1., count);
     let normal = glam::Vec3::new(
         -dx / f32::max(1., pairs_x),
@@ -1293,6 +1326,7 @@ fn surface_corner(
         normal,
         corner_depth / f32::max(1., count),
         (high - y).max(y - low) > cell * 0.5,
+        glam::Vec3::new(mean.x, shear / (0.6 + shear), mean.y),
     )
 }
 
@@ -1316,15 +1350,15 @@ pub fn chunk_vertices(
     let mut corners = Vec::with_capacity(stride * (z1 - z0 + 1));
     for b in z0..=z1 {
         for a in x0..=x1 {
-            let (y, normal, _, _) = surface_corner([a, b], [nx, nz], grid.cell, threshold, |c| {
+            let (y, normal, depth, _, motion) = surface_corner([a, b], [nx, nz], grid.cell, threshold, |c| {
                 (surface(c), w.depth[c])
-            });
+            }, |c| if w.flux.is_empty() { glam::Vec2::ZERO } else { velocity(grid, c) });
             let position = [
                 grid.origin.x + a as f32 * grid.cell,
                 y,
                 grid.origin.z + b as f32 * grid.cell,
             ];
-            corners.push((position, normal.to_array()));
+            corners.push((position, normal.to_array(), depth, motion));
         }
     }
     let mut out = Vec::new();
@@ -1348,9 +1382,10 @@ pub fn chunk_vertices(
                 w.tint(c, params, colour, coverage)
             };
             for t in [0, 2, 1, 0, 3, 2] {
-                let (position, normal) = corners[quad[t]];
+                let (position, normal, depth, motion) = corners[quad[t]];
                 let mut v = super::vertex(position, normal, colour.to_array());
-                v.material_projection_weights = [coverage, 0., 0.];
+                v.rest_position = motion.to_array();
+                v.material_projection_weights = [coverage, depth, 0.];
                 out.push(v);
             }
         }

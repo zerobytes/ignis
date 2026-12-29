@@ -59,11 +59,14 @@ crown keeps the eye out of the image. The lower end is 66% of that diameter.
 A cubic smoothstep assigns the geometry share between these limits. A 256 px
 frame normally blends over 338–512 effective pixels at 1080p and 451–683 at
 1440p. Walking back through the band follows the
-same curve. No extra levels are baked. A fixed interleaved gradient mask assigns
-each pixel to one side of the transition. Gaps where the silhouettes differ
-can still show stippling. The shadow pass uses the same principle in light
-space and transitions to the image between two and three and a half bounding
-radii, or earlier when camera geometry is already fading.
+same curve. No extra levels are baked. A fixed mask assigns each pixel to one
+side of the transition. Each two-by-two pixel block has one sample per coverage
+quartile, in an independently scrambled order. This breaks up repeated diagonal
+bands while keeping locally balanced coverage at every transition weight.
+Gaps where the silhouettes differ can still show stippling. The shadow pass
+uses the same principle in light space and transitions to the image between
+two and three and a half bounding radii, or earlier when camera geometry is
+already fading.
 
 The discrete selector retains a ten-percent hysteresis band. Forced previews,
 partial plants and packages missing the required GPU paths stay discrete.

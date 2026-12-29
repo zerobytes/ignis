@@ -179,6 +179,14 @@ impl Default for Layer {
 }
 type CachedTextures = Mutex<Vec<(String, Arc<Procedural>)>>;
 static CACHE: OnceLock<CachedTextures> = OnceLock::new();
+
+/// The coating follows the same plant frame as its supporting wood.
+pub(crate) fn inherit_support(coating: &mut Material, wood: &Material) {
+    coating.plant_wind = wood.plant_wind;
+    coating.plant_contact = wood.plant_contact;
+    coating.foliage_shade = wood.foliage_shade;
+}
+
 impl Layer {
     pub fn validate(&self) -> Result<()> {
         if let Some(world)=&self.world {world.validate()?;}

@@ -403,3 +403,68 @@ View both legs along the Z axis to distinguish contact from occlusion.
 The two medial surfaces can come closer than a single cell.
 A closed mesh alone cannot distinguish a fused bridge from a clean
 separation between the limbs.
+
+## Fitted skin in a static pose
+
+Use the same `recipe`, `settings` and tissue distribution for both surfaces.
+For instance, take `physiques.female_standard` from `anatomy.templates`,
+remove `envelope`, copy `tissue_presets.female_standard` into `tissues`,
+then set `tissues.layer` to `"skin"`. Pass this object to `anatomy.muscles`.
+Change the layer back to `"superficial_adipose"` for the matching support.
+The separate `tissue_presets.skin` is a starting point for a balanced study.
+
+The following optional `tissues.skin` object shows the defaults. Omit
+it on other layers.
+
+```json
+{"thickness_mm":1.6,"tension":0.55,"regional_contrast":1.0}
+```
+
+* Thickness ranges from 0.2 to 3 reference mm, scaled by stature / 1.8 m.
+* Regional contrast ranges from 0 (uniform) to 1 (full artistic map).
+  At full contrast the factors are 0.65 for face, 0.75 for hands, 0.85
+  for neck and breast, 0.9 for forearms, 1.1 for pelvis and feet and
+  1 elsewhere. Transitions diffuse over connected mesh edges.
+* Tension ranges from 0 to 1. It adds at most one local thickness
+  in recesses, measured from the smoothed neighbourhood along the
+  outward normal. This is a shape control without physical units.
+
+The surface reuses the vertices and faces of the extracted adipose mesh.
+Opposing samples limit outward travel across narrow gaps. Local backoff
+protects triangle orientation. A fit that fails this guard is rejected.
+The `tissues.skin` report includes the effective controls, source,
+mean offset in world mm, number of vertices limited by contact and mesh
+counts. Adipose mass and grid volume estimates exclude this mesh offset.
+
+This is a single static outer surface with a neutral inspection tint.
+It inherits defects and connections in the supporting mesh. The sampled
+contact guard cannot guarantee freedom from all triangle intersections.
+Changing poses requires a new bake. The legacy animated `envelope` remains
+separate.
+
+## Trunk depth in the rest skeleton
+
+For an adult male comparison choose `physiques.male_calibrated` and
+`tissue_presets.male_calibrated` from `anatomy.templates`, then set
+`tissues.layer` to `skin`. Compare with the matching `male_standard`
+pair. Remove the legacy envelope from the latter. Both target 20%
+in the mass model. The calibrated study changes shoulder separation,
+slope, rib width, waist, muscle development, tissue distribution and
+groove filling together. To isolate depth, change only
+`recipe.trunk_depth` on a single physique.
+
+The optional humanoid recipe object `"trunk_depth":{"chest":0.69,"waist":0.70}`
+specifies two independent front-to-back scale factors, each 0.55–1.5.
+Omitting it keeps the original geometry. The profile fades in between
+51% and 60% of reference stature, blends waist to chest between 63.5%
+and 74%, then fades out between 80% and 88%. These stations follow
+the current upright atlas. Extreme hip heights may need different
+stations. Both recipe versions support this control.
+
+The fit acts in bind space on axial and scapular bones, pivots, rib
+guides, intercostal paths and muscle anchors before posing. Free limb
+pivots and the authored muscle thickness controls stay independent.
+The posed connective supports use the same depth profile. Ratios of
+final surface depths can differ from the input factors. The original
+animated envelope retains its own approximations. The reference study
+is an artistic calibration for a single build, not a population average.

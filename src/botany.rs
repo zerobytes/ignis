@@ -16,6 +16,7 @@ pub mod contact;
 pub(crate) mod canopy_deposit;
 pub(crate) mod wind;
 pub mod blade_surface;
+pub mod broadleaf;
 pub mod cable_network;
 pub mod deformation;
 pub mod development;
@@ -218,8 +219,16 @@ pub struct Settings {
     pub position: [f32; 3],
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bark_pattern: Option<crate::materials::Pattern>,
+    /// Fixed, plant-local bark for large populations without anatomical charts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bark_material: Option<surface::BarkMaterial>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leaf_pattern: Option<crate::materials::Pattern>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub broadleaf: Option<broadleaf::Broadleaf>,
+    /// Canonical shoot length, needle length and diameter in metres.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needle_model_m: Option<[f64; 3]>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -249,7 +258,10 @@ impl Default for Settings {
             leaf_color: [0.16, 0.38, 0.10],
             position: [0.; 3],
             bark_pattern: None,
+            bark_material: None,
             leaf_pattern: None,
+            broadleaf: None,
+            needle_model_m: None,
         }
     }
 }
@@ -999,8 +1011,30 @@ impl Recipe {
         if !s.vigor.is_finite() || !(0.25..=2.).contains(&s.vigor) {
             return Err(invalid("Invalid botanical vigor"));
         }
+        if let Some([shoot, blade, diameter]) = s.needle_model_m
+            && (s.broadleaf.is_some()
+                || !(0.03..=0.6).contains(&shoot)
+                || !(0.005..=0.2).contains(&blade)
+                || !(0.0004..=0.01).contains(&diameter)
+                || blade > shoot
+                || diameter > blade)
+        {
+            return Err(invalid("Invalid shared needle shoot dimensions"));
+        }
+        if let Some(model) = s.broadleaf {
+            model.validate()?;
+            if self.source.organs.iter().any(|o| matches!(o.shape, Shape::Blade { outline: Outline::Needles { .. }, .. })) {
+                return Err(invalid("Broadleaf templates cannot replace needle shoots"));
+            }
+        }
         for pattern in [s.bark_pattern, s.leaf_pattern].into_iter().flatten() {
             pattern.validate()?;
+        }
+        if let Some(bark) = &s.bark_material {
+            if s.surface.is_some() || s.bark_pattern.is_some() {
+                return Err(invalid("Choose one bark material source"));
+            }
+            bark.validate()?;
         }
         if !(1..=VERSION).contains(&self.version)
             || !identifier(&self.prefix)

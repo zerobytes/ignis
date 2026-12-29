@@ -127,7 +127,7 @@ pub(super) const LAYOUT: [wgpu::BindGroupLayoutEntry; 3] = [
     },
     wgpu::BindGroupLayoutEntry {
         binding: 18,
-        visibility: wgpu::ShaderStages::VERTEX,
+        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
         ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
         count: None,
     },

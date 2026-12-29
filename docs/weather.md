@@ -192,8 +192,8 @@ object uses the following defaults.
 
 ```json
 {
-  "resolution": 64,
-  "cell_m": 0.08,
+  "resolution": 481,
+  "cell_m": 0.01875,
   "contact": 1.0,
   "damping_per_s": 1.8,
   "wind": 1.0,
@@ -203,36 +203,40 @@ object uses the following defaults.
 
 | Field | Range | Effect |
 |---|---|---|
-| `resolution` | 0 or 8–96 | Samples per side in the moving window. Zero disables the local solver. |
-| `cell_m` | 0.02–1 | Sample spacing in metres. The span is `(resolution - 1) × cell_m`. |
+| `resolution` | 0 or 8–481 | Samples per side in the moving window. Zero disables the local solver. |
+| `cell_m` | 0.01875–1 | Sample spacing in metres. The span is `(resolution - 1) × cell_m`. |
 | `contact` | 0–2 | Scales the player's displaced head and short waves. Zero disables both. |
 | `damping_per_s` | 0.1–12 | Larger values dissipate the local wave sooner. |
 | `wind` | 0–2 | Strength of visible wind waves. Zero leaves flow, rain and contact independent. |
 | `caustics` | 0–2 | Light focusing on submerged terrain. Zero disables it. |
 
-For a deliberately coarse view, set `resolution` to 12 and `cell_m` to
-0.45. That gives a 4.95 m span with 144 sites, close to the default 5.04 m
-span with 4,096 sites. Decreasing spacing at a fixed resolution shrinks
-the window and can increase the required substeps. Changing resolution
-or spacing clears only the short wave. The regional grid, retained water,
-canopy and snow keep their state. These controls do not change the five
-regional spacings or the cell size of an authored local Earthwork site.
+The default span is 9 m. A coarser 91 × 91 grid at 0.1 m covers the same
+area. Changing sample count or spacing clears local ripples, retaining the
+hydraulic grid, canopy, snow and runoff.
 
-The submerged part of an equivalent leg cylinder produces a distributed
-head on the inner hydraulic grid, capped at a quarter of local depth.
-The player must emit contact force. On the 60 Hz physics clock, changes
-in the immersed moving footprint excite a damped nine-point wave equation.
-The window translates in whole samples. A circular band centred on the
-contact absorbs outgoing waves and tapers their visible slopes before
-they reach the storage boundary.
-It sleeps after motion decays. Dry cells block propagation. Wave speed
-uses up to 0.6 m of depth and signed deflection is bounded by 5 cm and
-a quarter of the local depth. The high-frequency field perturbs shading
-normals. It holds no liquid and does not affect buoyancy or collisions.
+The [Wobble FX pond](https://github.com/dxu/wobble-fx/tree/d5b1d662859a0cbd421bcb8e885ae4158655eb4d/realistic-water)
+contact algorithm runs on the CPU. Each 60 Hz tick adds pressure at 20 points
+on the submerged footprint and advances the nine-point wave stencil twice at
+1.48 m/s. Downward entries excite a cavity, a lobed crest and two recovery
+impulses. Entrained air retains 93.4% per tick. Current transports the two
+wave states and air together in the moving grid. The circular outer band
+absorbs outgoing waves. The field sleeps when the last waves and drops decay.
 
-Regional water uses several scales of irregular wind ripples in world
-coordinates. The projected pixel footprint filters fine detail as the view
-recedes. Local current, rain and contact add slopes independently. Bed
+The render texture holds height, two derivatives and air. Vertex sampling
+displaces existing wet geometry. Smaller ripples survive in the normal.
+Contact droplets follow the spray trail, drag and return impulse from the
+pond. These effects add no water to the hydraulic inventory. The moving
+body requires contact emission. River obstacle pressure and spray remain
+separate. This port does not include the pond's tearing sheet meshes.
+
+Open lakes extend the pond's sinusoidal waves with 48 components spanning
+wavelengths of about 0.21 to 2 metres. Directions advance by the golden angle
+in the basin frame. Wind weights the components travelling downwind while
+their phase stays independent of the camera and gust direction. This avoids
+the diamond pattern from two dominant crossing fronts. Heights and slopes
+share the same phases, with whole cycles over the 600-second weather clock.
+The projected pixel footprint filters short waves as the view recedes.
+Regional wind ripples, current, rain and contact add slopes independently. Bed
 lighting approximates focusing from wind and contact slopes, projected along
 refracted sunlight and attenuated by depth, distance and shadows. The ground
 receiver suppresses its own wet reflection under standing water.
@@ -247,6 +251,7 @@ control the same regional material. Changes preserve stored water and waves.
 | `shore_depth_m` | 0–2 m | 0.35 | Depth where the full grazing reflection returns. Zero disables this taper. |
 | `refraction` | 0–2 | 1 | Scales distortion of the visible bed. Zero skips the displaced sample. |
 | `reflection_steps` | 0–24 | 10 | Ray steps for bank reflections. Zero keeps sky and environment reflections only. |
+| `mixing_strength` | 0–1 | 1 | Scales the height, slope and crest contribution of mixing rolls. Zero skips the roll kernel while preserving current, wind and contact waves. |
 
 The water shader reads opaque colour and depth during the transparency pass.
 It projects the distance to the visible bed onto the local surface normal
@@ -530,6 +535,28 @@ precedes that step. The overlap retains both stores and new cells estimate
 them from the precipitation history and projected cover.
 `prime_surface_wetness` replaces both snow and water history with an
 exposure at current conditions. Zero seconds clears both.
+
+### Boot tracks and crystal highlights
+
+The [Wobble FX snow algorithms](https://github.com/dxu/wobble-fx/tree/d5b1d662859a0cbd421bcb8e885ae4158655eb4d/snow/docs/snow)
+run on deposited ground snow. A grounded planetary character with contact
+enabled leaves alternating prints every 61 cm after the layer exceeds 2 mm.
+Each sole presses the tread and pushes up an irregular rim. Three passes
+per tick move loose snow between eight neighbours for 1.1 seconds.
+Compacted areas can support a steeper face. Fresh snowfall fades the prints
+over 85 mm. A thaw below 2 mm of open cover or a new local anchor clears them.
+
+Each of the 24 latest steps owns a 96 × 96 tile at 14/2048 m spacing.
+Tiles store relief, gradients and compaction. Only changed layers upload.
+Overlapping marks use the most recent nonzero sample. The material traces
+sunlight through the local height profile and attenuates it by the length
+of snow crossed. Five candidate crystal faces per site scatter highlights
+at two adjacent scales. Shadow visibility and compaction temper the result.
+
+These are transient surface details. The terrain silhouette, collision,
+water inventory and saved project are unchanged. The snow uses existing
+planetary deposits and lighting. It does not simulate wind redistribution
+of a full drift field or a ball sweeping out a trench.
 
 ### Shadows on weather surfaces
 

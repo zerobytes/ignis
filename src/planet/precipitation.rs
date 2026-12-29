@@ -91,6 +91,7 @@ impl World {
         tick: u64,
         field: &CompiledField,
         body_radius: Option<f32>,
+        grounded: bool,
     ) {
         let Some(state) = &mut self.precipitation else {
             return;
@@ -130,6 +131,11 @@ impl World {
             && state.settings.event.surfaces.enabled
             && let Some(patch) = &mut state.patch
         {
+            patch.step_tracks(
+                self.anchor,
+                grounded && body_radius.is_some(),
+                &state.settings.event.surfaces,
+            );
             patch.step_waves(self.anchor, body_radius, &state.settings.event.surfaces);
         }
     }
@@ -236,6 +242,23 @@ impl World {
         }
     }
 
+    pub(crate) fn snow_tracks(&self) -> Vec<std::sync::Arc<Vec<[u16; 4]>>> {
+        self.precipitation.as_ref()
+            .filter(|s| s.settings.event.surfaces.enabled)
+            .and_then(|s| s.patch.as_ref())
+            .map_or_else(Vec::new, |patch| patch.track_samples())
+    }
+
+    pub(crate) fn contact_waves(&self, particles: &mut particles::Frame) -> Option<std::sync::Arc<Vec<[u16; 4]>>> {
+        if let Some(boat) = &self.boat {
+            return boat.waves.samples().map(std::sync::Arc::new);
+        }
+        let state = self.precipitation.as_ref().filter(|s| s.settings.event.surfaces.enabled)?;
+        let patch = state.patch.as_ref()?;
+        patch.spray(self.anchor, particles);
+        patch.wave_samples().map(std::sync::Arc::new)
+    }
+
     pub(crate) fn water_frame(
         &self,
         tick: u64,
@@ -246,10 +269,13 @@ impl World {
         let Some((state, patch)) = state.filter(|_| settings.enabled)
             .and_then(|s| Some((s, s.patch.as_ref()?))) else {
             return self.sampler.hydro.as_ref().map(|_| {
-                std::sync::Arc::new(super::wet::Gpu::perennial(tick, &settings))
+                let mut gpu = super::wet::Gpu::perennial(tick, &settings);
+                self.configure_water(&mut gpu);
+                std::sync::Arc::new(gpu)
             });
         };
         let mut gpu = patch.gpu(self.anchor, &settings, tick);
+        self.configure_water(&mut gpu);
         gpu.snow_color[..3].copy_from_slice(&snow);
         gpu.wave_light[0] = state.motion.wind.x as f32;
         gpu.wave_light[1] = state.motion.wind.z as f32;
@@ -300,5 +326,18 @@ impl World {
                 .map(|c| c as &dyn weather::surface::Receiver),
             |_, _, p| Some((p < fraction, None)),
         );
+    }
+}
+
+impl World {
+    // Same field frame as water_frame, without packing the entire GPU film per tick.
+    pub(super) fn pond_frame(&self) -> (Anchor, glam::Vec2, f32) {
+        let state = self.precipitation.as_ref();
+        let settings = state.map(|s| s.settings.event.surfaces).unwrap_or_default();
+        if let Some(s) = state.filter(|_| settings.enabled) && let Some(patch) = &s.patch {
+            let air = glam::Vec2::new(s.motion.wind.x as f32, s.motion.wind.z as f32);
+            return (patch.anchor, air / air.length().max(2.), settings.waves.wind);
+        }
+        (self.anchor, glam::Vec2::ZERO, settings.waves.wind)
     }
 }

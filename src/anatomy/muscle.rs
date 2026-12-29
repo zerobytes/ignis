@@ -444,6 +444,26 @@ struct Sample {
 }
 
 impl Body {
+    // Author all paths against the same canonical skeleton before fitting
+    // either the pivots or their attachments. Avoid applying the map twice.
+    fn fit_trunk_atlas(&mut self, recipe: &Recipe, atlas: &mut [Bundle]) {
+        let Some(profile) = recipe.trunk_depth else {
+            return;
+        };
+        let axial = self.fit_trunk(profile);
+        for bundle in atlas {
+            for anchor in &mut bundle.path {
+                if axial[anchor.joint] {
+                    anchor.p = profile.point(anchor.p);
+                }
+            }
+            if let Some(pair) = &mut bundle.interspace {
+                for rib in pair {
+                    profile.rib(rib);
+                }
+            }
+        }
+    }
     fn pose_sample(&self, pose: Pose, settings: &Settings) -> Sample {
         let mut rotations = vec![];
         let side = settings.side;

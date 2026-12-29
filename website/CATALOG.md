@@ -1,11 +1,11 @@
 # Asset catalog and native WebGPU previews
 
 The site exposes `catalog/` on both existing hosting destinations. Content lives
-independently in https://github.com/zerobytes/ignis-catalog. Its pinned committed
-index is mirrored into `dist/catalog/data`, with 20 editable material sources,
-11 tree records and full-source download links, CC BY 4.0 license, optimized
-native-capture thumbnails and GPU preview packets.
-There is no additional service, account, paid storage or render server.
+independently in https://github.com/zerobytes/ignis-catalog. The portal currently lists 20 editable materials with CC BY 4.0 attribution,
+native thumbnails and GPU previews. Full rebuilds default to materials only.
+Use `--include-meshes` for a full rebuild with models or `--meshes-only` to
+explicitly restore models while keeping material packets. Mesh details below
+describe renderer support and earlier releases.
 
 ## Renderer contract
 
@@ -74,10 +74,10 @@ Publishing the website does not publish unrelated native commits.
 
 Use the existing paired `website/deploy.py` workflow after preparing, committing
 and publishing only this website increment on the canonical public history.
-Both Firebase Hosting and GitHub Pages must serve the same version and file hashes.
+Both Firebase Hosting and GitHub Pages must report the same release ID.
 The paired deploy reuses a successful or active Pages workflow for the exact
 public commit. A newer queued duplicate cannot hide an already successful run;
-served-file verification still confirms the actual bytes on both destinations.
+the deploy checks each served version manifest against the local release.
 The catalog's assets retain CC BY 4.0 attribution. The shader and host remain under
 the separate Ignis engine license, included in `data/engine-license.txt`.
 
@@ -128,8 +128,8 @@ resize or visibility changes. Material previews retain their1 MiB packet limit.
 `website/runtime_assets.py` assembles previews from immutable release URLs into
 ignored `website/dist/catalog/data/meshes/`. Both the Pages workflow and paired
 deployment use the same hash-pinned manifest. The public Git check verifies all
-tracked site files plus every declared runtime file; the release fingerprint and
-post-deployment verification include **all** assembled bytes on both hosts.
+tracked site files plus every declared runtime file; the local fingerprint covers all
+assembled files. Only version.json is downloaded for post-deployment checks.
 `python3 scripts/build_web_catalog.py --catalog ../ignis-catalog --mesh-cache
 artifacts/catalog-meshes` can reuse locally verified release payloads. A free
 hosting allowance is finite: downloads and GPU activation remain explicit;

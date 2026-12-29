@@ -15,6 +15,36 @@ reference directions and allocates support counts by crown radius demand.
 
 ## Geometry and topology
 
+### Branch collars on an analytic crown
+
+With `settings.cable_network.analytic_crown` enabled, `branch_flare` controls
+the extra radius at each first-level branch entry, from 0 to 1. Zero keeps
+the legacy sweep and graph. The same setting is available in the network
+editor and in species and MCP network settings. Older readers need an
+upgrade to load a nonzero value.
+
+The stem cords converge at the branch entry. Four curved intervals carry
+the combined flow along the branch, following its own taper. The extra
+radius falls quadratically. With the default `continuous_collars: false`,
+the field retreats inside the branch after three to six local radii and
+the closed sweep overlaps the field. Each mode caps reach at 28% of length.
+
+Enable `continuous_collars` with positive flare to sew the full-detail
+surface. Allow five to eight local radii for the transition. The compiler
+finds an isolated ring on each primary branch, clips the field triangles
+there, and joins the resulting contour to the first open sweep ring. The
+connecting strip shares indices on both sides for smooth normals. The
+volume approaches the actual branch section before the cut. Fiber mapping
+continues the longitudinal phase into the branch, easing it back before
+the terminal fork. Changing this setting changes vertex addresses, so
+preserve the original source when editing a sculpted tree.
+
+An unresolved, open or multiply connected rim can prevent publication.
+Refine the grid or increase branch spacing. Derived levels below the
+sampling threshold keep the inset sweep. This does not guarantee tangent
+continuity for arbitrary sections, sculpted vertices or other materials.
+Secondary forks and sheath attachments retain their own construction.
+
 Each node has one shared position, tangent, frame and radius scale. Edges have
 stable source-based names, a positive allocation weight, a material group and
 an owning source-organ interval. Hermite curves meet at the shared node frame.

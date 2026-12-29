@@ -1,4 +1,8 @@
 {
+  "male_calibrated":{"body_fat_percent":20,"distribution":"balanced","fill_mm":6,
+    "groove_fill":0.68,"regions":{"thorax":0.85,"abdomen":0.81,"lumbar":0.8,
+      "pelvis":0.99,"leg":1.24,"thigh":1.25,"shoulder":0.85}},
+  "skin": {"layer":"skin","body_fat_percent":20,"skin":{"thickness_mm":1.6,"tension":0.55,"regional_contrast":1}},
   "male_standard": {"body_fat_percent":20,"distribution":"balanced"},
   "female_standard": {"body_fat_percent":24,"distribution":"gluteofemoral",
     "bust":{"projection_mm":39,"breadth":0.93,"drop_mm":20},

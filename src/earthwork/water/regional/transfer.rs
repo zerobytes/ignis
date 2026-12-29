@@ -54,7 +54,7 @@ impl Level {
         super::super::face_velocity(&self.grid, i, self.faces[i])
     }
 
-    fn restore_flux(&mut self, old: &Level) {
+    pub(crate) fn restore_flux(&mut self, old: &Level) {
         for (i, out) in self.grid.water.flux.iter_mut().enumerate() {
             // The ordinary solver owns only local faces and masks the rest
             // in its flux pass. Never inject old momentum from a dry bed.

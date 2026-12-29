@@ -321,7 +321,9 @@ impl App {
                     title_state.1
                 ))
             } else {
-                let help = if service.engine.inspection_flight_active() {
+                let help = if service.engine.planet_boat_active() {
+                    "W acelerar · A/D virar · S frear/ré · L ondas · Shift potência máxima · B reposicionar · Espaço voar"
+                } else if service.engine.inspection_flight_active() {
                     "VOO · Espaço subir · Option/Alt descer · V caminhar · WASD mover · Shift rápido · Ctrl devagar · clique olhar · Tab 1ª/3ª · Esc soltar"
                 } else if service.engine.planet_view_active() {
                     "Roda zoom orbital · G globo/voltar · F voltar ao jogador · clique olhar · Esc soltar"
@@ -337,6 +339,7 @@ impl App {
                     "V voo · WASD mover · Shift correr · F câmera · Tab 1ª/3ª · roda zoom · clique olhar · Esc soltar/fechar · P play/pause · R reset"
                 };
                 let mode = match title_state.4 {
+                    _ if service.engine.planet_boat_active() => "barco",
                     _ if service.engine.inspection_flight_active() => "voo",
                     crate::model::MovementMode::Walk => "caminhada",
                     crate::model::MovementMode::Sneak => "furtivo",
@@ -832,6 +835,13 @@ impl ApplicationHandler for App {
                     }
                     if down && !event.repeat {
                         match code {
+                            KeyCode::KeyL if self.service.lock().unwrap().engine.planet_active() => {
+                                let active = self.service.lock().unwrap().engine.lake_waves_active();
+                                self.command(Command::SetLakeWaves { config: (!active).then(Default::default) });
+                            }
+                            KeyCode::KeyB if self.service.lock().unwrap().engine.planet_active() => {
+                                self.command(Command::SetPlanetBoat { config: Some(Default::default()) });
+                            }
                             KeyCode::KeyB | KeyCode::KeyO | KeyCode::KeyK => {
                                 let generator = {
                                     let service = self.service.lock().unwrap();
@@ -1075,7 +1085,9 @@ impl ApplicationHandler for App {
                     }
                 }
             }
-            WindowEvent::RedrawRequested => {
+            // A redraw queued before occlusion can still arrive on macOS.
+            // The simulation keeps advancing in about_to_wait.
+            WindowEvent::RedrawRequested if !self.occluded => {
                 if let Err(e) = self.redraw() {
                     self.error = Some(e.to_string());
                     event_loop.exit();
@@ -1085,6 +1097,10 @@ impl ApplicationHandler for App {
                 self.occluded = value;
                 self.service.lock().unwrap().viewport_performance.pause();
                 self.title_state = None;
+                if !value {
+                    // Repaint even if the paused world has the same revision.
+                    self.presented_state = None;
+                }
             }
             _ => (),
         }
@@ -1157,7 +1173,8 @@ impl ApplicationHandler for App {
         } else {
             ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(16))
         });
-        if (measuring || remote.is_none() && state.0 || self.presented_state != Some(state))
+        if !self.occluded
+            && (measuring || remote.is_none() && state.0 || self.presented_state != Some(state))
             && let Some(window) = &self.window
         {
             window.request_redraw();

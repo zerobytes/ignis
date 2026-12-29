@@ -49,6 +49,8 @@ struct PlanetCompactVertex {
 }
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Key {
+    mesh_projection: bool,
+    adaptive: Option<crate::materials::adaptive::Settings>,
     source: usize,
     anatomy: usize,
     smooth: bool,
@@ -972,7 +974,8 @@ impl Gpu {
                 .get(draw.asset)
                 .and_then(|p| p.as_ref());
             let planet_compact =
-                planet.is_some() && self.compact_vertices && material.detail.is_none();
+                planet.is_some() && self.compact_vertices && material.detail.is_none()
+                && frame.meshes.source.assets[draw.asset].adaptation().is_none();
             let asset = &frame.meshes.source.assets[draw.asset];
             let representations = &self.representations[draw.asset];
             let opaque_no_discard = material
@@ -1063,6 +1066,8 @@ impl Gpu {
             // Shared static streams are white and use the owning asset's material.
             // Compact/minimal layouts remap material via Instance; full64 embeds it.
             let key = Key {
+                mesh_projection: asset.projects_mesh(),
+                adaptive: asset.adaptation(),
                 source: Arc::as_ptr(&asset.geometry) as usize,
                 anatomy: anatomy.map_or(0, |d| Arc::as_ptr(d) as usize),
                 smooth: asset.shading == crate::meshes::Shading::Smooth,
@@ -1186,11 +1191,7 @@ impl Gpu {
                     );
                     if direct_planet {
                         let normals = representations.normals.as_ref().unwrap();
-                        let rest = asset
-                            .geometry
-                            .material_coordinates
-                            .as_ref()
-                            .unwrap_or(&asset.geometry.positions);
+                        let rest = asset.material_positions();
                         planet_compact_data = p
                             .iter()
                             .enumerate()
@@ -1463,7 +1464,8 @@ impl Gpu {
                     transparent,
                     fixed_recipe: material.procedural.as_ref().is_some_and(|p| {
                         p.fixed.is_some() && (p.recipe.anatomy.is_none() || anatomy.is_some())
-                    }) && opaque_no_discard,
+                    }) && material.pattern.is_none() && material.secondary_pattern.is_none()
+                        && material.detail.is_none() && opaque_no_discard,
                     opaque_no_discard,
                     instances: start..start + 1,
                 });

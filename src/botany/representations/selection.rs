@@ -437,7 +437,15 @@ impl Selector {
                     rank = 3;
                 }
             } else if inside {
-                rank = if near { 1 } else { 2 };
+                // Keep the authored contact between the bark and its coating
+                // at walk-up distance. Other ranks still use paired bakes.
+                rank = if p.coating_part.is_some() {
+                    0
+                } else if near {
+                    1
+                } else {
+                    2
+                };
             } else if let Some(image) = image.filter(|_| {
                 // A partial mesh must never be discarded under an image. Only
                 // overlap if every part can apply the complementary mask.

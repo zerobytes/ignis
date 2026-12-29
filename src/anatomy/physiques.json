@@ -1,4 +1,18 @@
 {
+  "male_calibrated": {
+    "recipe": {
+      "version":2, "plan":"humanoid", "scale_m":1.77, "hip_ratio":0.52,
+      "shoulder_ratio":0.184, "shoulder_slope":0.55, "pelvis_ratio":0.105,
+      "thigh_share":0.50, "bone_girth":0.99, "skull_scale":1.0,
+      "rib_width":0.955,"trunk_depth":{"chest":0.69,"waist":0.70},
+      "proportions":{"upper_arm_ratio":0.185,"forearm_ratio":0.157,
+        "upper_arm_out_deg":13,"forearm_out_deg":12,
+        "upper_arm_forward_deg":-7,"forearm_forward_deg":17}
+    },
+    "settings":{"full_body":true,"build":"standard","waist":0.95,
+      "regions":{"shoulder":0.69,"thorax":0.78,"lumbar":0.82,"arm":0.88,"forearm":0.85},
+      "pose":{"raise":8,"curl":-6}}
+  },
   "orc_v2": {
     "recipe": {
       "version":2, "plan":"humanoid", "scale_m":2.15, "hip_ratio":0.46,

@@ -64,6 +64,19 @@ and substantial unfinished work. It is not a production-ready replacement for
 established engines. Current desktop validation is centered on macOS Apple
 Silicon; other platforms need independent validation. See [status and limits](docs/status.md).
 
+## What does a guard know?
+
+A guard hears a footstep behind a wall. The sound gives them a place to
+investigate. If the player doubles back, the clue stays where the step
+happened. If a guard later sees the player, an ally can receive a radio report,
+with the original observation time intact.
+
+In [perceptive mode](docs/commands.md#audição-e-ruídos-pontuais), guards
+act on the evidence they have. Give two guards the same priorities and
+vary their [nine personality traits](docs/npc-mind.md). One may approach
+while the other retreats. Use `inspect_npc_mind` to compare their scores,
+the reason for each choice and when they will think again. This runs offline.
+
 ## What can you build?
 
 Create editable landscapes and plant libraries, shape characters and meshes,
@@ -78,17 +91,22 @@ an agent. The public source includes the systems below.
 | **[Fog, steam and smoke](docs/mist.md)** | Shape wind-driven fog banks, light them through clouds and shadows, and route falling smoke into ground currents with body wakes and contact events. |
 | **[Spatial wind and free meshes](docs/wind.md)** | Seeded currents, gusts and curl vortices; rigid thin-surface aerodynamics, torque and convex contacts in ordinary offline scenes. |
 | **[Worlds, terrain and planets](docs/features.md#worlds-terrain-and-planets)** | Editable terrain and ridges, landforms and cavities, terrain collision, global coordinates, plus experimental planetary walking and surface-to-globe tile LOD. |
-| **[Procedural botany](docs/features.md#procedural-botany)** | Trees, palms, grass and shrubs built from organs and curves; branching, age/vigor, roots, buttresses and collars. Separate deformation/growth/pruning laboratory. |
+| **[Continuous overworlds](docs/procedural-overworld.md)** | Blend biomes by temperature and moisture. Terrain and collision share a height field as the local player crosses tile boundaries. |
+| **[Regional hydrography](docs/hydrography.md)** | Trace catchments, carve stream beds and determine lake spill elevations across a region before publishing tiles. |
+| **[Earthwork](docs/earthwork.md)** | Dig, dump and level layered ground during play. Loose material slides, shallow water flows and changed chunks update their colliders. |
+| **[Weather and ground cover](docs/weather.md)** | Rain wets surfaces, snow accumulates on branches and the ground, and meltwater feeds surface water. The exposed part of each grass blade responds to wind and contact. |
+| **[Procedural botany](docs/botany-species.md)** | Grow distinct trees and plants from a species profile with seeded branching, leaf placement and root rules. Explore age, pruning and deformation in the [botany tools](docs/features.md#procedural-botany). |
 | **[Parametric characters](docs/features.md#parametric-characters)** | Body proportions, posture, local face/ear/lip/nose controls, symmetric 3D handles and source-preserving regeneration. |
 | **[Modeling and sculpting](docs/features.md#modeling-and-sculpting)** | Vertex/edge/face editing, extrusion/inset/bevel, sculpt brushes and local refinement, sweeps, organic junctions and composite objects. |
 | **[Physics and player control](docs/features.md#physics-and-player-control)** | Fixed-step or continuous simulation, collision and character controllers, slopes/steps, triggers, first- and third-person exploration. |
 | **[NPC perception and personality](docs/features.md#npc-perception-and-personality)** | Vision, hearing, footsteps, memory, search, relationships, communication, intelligence, independent traits and inspectable decisions. |
 | **[Navigation, tactics and interaction](docs/features.md#navigation-tactics-and-interaction)** | Generated routes, ground/air circulation, walk/jump/glide/fly, cover/flanking, orders/formations, schedules, needs, objects and structured dialogue. |
 | **[Abilities and combat](docs/features.md#abilities-and-combat)** | Ability programs as stage graphs: costs and cooldowns, charge/channel/recast, bodies, volumes, auras and chains, statuses and forms, damage/healing through the influence pipeline, death and revival. |
-| **[Populations and spawning](docs/features.md#populations-and-spawning)** | Actor templates, persistent individual identity, seeded/weighted regions, population generators and finite waves. |
+| **[NPC combat and support](docs/programs.md)** | Track threat from damage and healing, reserve wounded allies for treatment, respond to disguises and investigate visible bodies. |
+| **[Populations and spawning](docs/features.md#populations-and-spawning)** | Spawn individuals with persistent identities in seeded regions and waves using weighted templates. [Simulation LOD](docs/simulation-lod.md) adjusts decision frequency by distance and lets distant regions sleep. |
 | **[Ignis Director](docs/director.md)** | Film a paused scene with multiple cameras, animated paths, lighting and cuts. Export PNG frames or silent H.264 video through the editor or MCP. |
 | **[Animation and audio](docs/features.md#animation-and-audio)** | Rigs/clips, retarget mappings, visual IK and optional root motion; spatial PCM mixing, presentation events and optional device output. |
-| **[Multiplayer and actor runtime](docs/features.md#multiplayer-and-actor-runtime)** | [Persistent characters](docs/multiplayer-characters.md), optional authoritative QUIC/TLS sessions, scoped remote controls, replication/reconnect and documented local/loopback 1,000-player load experiments. |
+| **[Multiplayer and actor runtime](docs/features.md#multiplayer-and-actor-runtime)** | Host [rooms](docs/multiplayer-rooms.md) or run an authoritative QUIC/TLS server. A dedicated host can [save a world and its characters together](docs/multiplayer-persistence.md). Single-player works offline. See [character persistence](docs/multiplayer-characters.md) and the [1,000-player local and loopback experiments](docs/features.md#multiplayer-and-actor-runtime). |
 | **[Game UI tooling](docs/game-ui.md)** | Versioned components/layouts/themes, consumer bindings/events, native authoring workbench and shared MCP/CLI save/load/undo operations. Initial slice; richer authoring and animation remain open. |
 | **[Editor, MCP and persistence](docs/features.md#editor-mcp-and-persistence)** | Projects, workspaces, file browsing, typed commands, undo/redo, real captures, image comparison, replay, checkpoints and portable saves. |
 

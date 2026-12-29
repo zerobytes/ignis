@@ -31,7 +31,7 @@ fn foliage_instance(plant:FoliagePlant)->StaticInstance {
     i.tint=plant.tint.xyz;i.material=plant.material.x;
     return i;
 }
-struct FoliageCopy {beam:u32,code:u32,image_share:f32,shadow_share:f32,placement:u32,placed:FoliagePlacement,instance:StaticInstance,scale:f32};
+struct FoliageCopy {card_material:u32,beam:u32,code:u32,image_share:f32,shadow_share:f32,placement:u32,placed:FoliagePlacement,instance:StaticInstance,scale:f32};
 fn foliage_copy(instance:u32)->FoliageCopy {
     let item=foliage_list[instance];let entry=item.x;
     var out:FoliageCopy;
@@ -41,6 +41,7 @@ fn foliage_copy(instance:u32)->FoliageCopy {
     out.placed.position_scale.w=abs(out.placed.position_scale.w);
     let plant=foliage_plants[entry>>FOLIAGE_PLACEMENT_BITS];
     out.instance=foliage_instance(plant);
+    out.card_material=plant.material.y;
     out.beam=plant.material.w;
     out.code=foliage_template_of[3u*out.placement+1u];
     out.image_share=1.0-plant.tint.w;
@@ -61,6 +62,9 @@ fn foliage_local(c:FoliageCopy,p:vec3<f32>)->vec3<f32> {
     out.normal=normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz)*beam_rotate(posed.rotation,n));
     out.color=i.tint*foliage_light(local,i.material);
     out.rest=local;out.material=i.material;out.material_projection_weights=abs(n);
+    if i.material!=c.card_material {
+        out.rest=vec3<f32>(0.02+0.96*v.position.x,0.5+v.position.y,0.);
+    }
     return out;
 }
 @vertex fn vs_plant_foliage_shadow(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->ShadowOut {
@@ -110,7 +114,7 @@ struct FoliageCardOut {
     out.world=posed.world;
     out.clip=globals.view_projection*vec4<f32>(out.world,1.0);
     out.color=i.tint*foliage_light(k.local,i.material);
-    out.rest=k.local;out.material=i.material;out.uv=k.uv;out.layer=k.layer;
+    out.rest=k.local;out.material=c.card_material;out.uv=k.uv;out.layer=k.layer;
     out.axis_x=normalize(m*beam_rotate(posed.rotation,foliage_rotate(c.placed.rotation,vec3<f32>(1.0,0.0,0.0))));
     out.axis_y=normalize(m*beam_rotate(posed.rotation,foliage_rotate(c.placed.rotation,vec3<f32>(0.0,1.0,0.0))));
     out.axis_z=normalize(m*beam_rotate(posed.rotation,foliage_rotate(c.placed.rotation,vec3<f32>(0.0,0.0,1.0))));

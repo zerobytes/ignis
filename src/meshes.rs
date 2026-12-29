@@ -788,6 +788,24 @@ impl Clip {
     }
 }
 impl Asset {
+    pub(crate) fn adaptation(&self) -> Option<crate::materials::adaptive::Settings> {
+        self.material.procedural.as_ref()?.recipe.adaptive
+    }
+
+    /// Project directly from the undeformed mesh without erasing a separate
+    /// chart. Switching back to an authored material restores its coordinates.
+    pub(crate) fn projects_mesh(&self) -> bool {
+        self.material.procedural.as_ref().is_some_and(|p|
+            p.recipe.mapping == crate::materials::recipe::Mapping::Mesh)
+    }
+
+    pub(crate) fn material_positions(&self) -> &[[f32; 3]] {
+        if !self.projects_mesh() && let Some(rest) = &self.geometry.material_coordinates {
+            return rest;
+        }
+        &self.geometry.positions
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         self.material.validate()?;
         id(&self.id)?;
@@ -1468,7 +1486,7 @@ fn push_vertices(
     out: &mut Vec<crate::render::Vertex>,
 ) {
     let smooth = asset.shading == Shading::Smooth;
-    let projection_weights = projection_cache.get(&asset.geometry);
+    let (rest, projection_weights) = projection_cache.channels(asset);
     normals.resize(asset.geometry.positions.len(), Vec3::ZERO);
     if smooth {
         crate::mesh_normals::accumulate(
@@ -1486,11 +1504,7 @@ fn push_vertices(
                 position: p.to_array(),
                 normal: normal.to_array(),
                 color,
-                rest_position: asset
-                    .geometry
-                    .material_coordinates
-                    .as_ref()
-                    .unwrap_or(&asset.geometry.positions)[index as usize],
+                rest_position: rest[index as usize],
                 material,
                 material_projection_weights: projection_weights[index as usize],
             });
@@ -1684,8 +1698,12 @@ pub struct Frame {
     pub(crate) dynamic_material_assets: std::collections::BTreeSet<String>,
     /// Explicit finite planetary presentation; zero/absent retains legacy coverage.
     pub(crate) horizon_distance: Option<f32>,
+    pub(crate) snow_tracks: Vec<Arc<Vec<[u16; 4]>>>,
+    pub(crate) contact_waves: Option<Arc<Vec<[u16; 4]>>>,
     pub(crate) water_film: Option<Arc<crate::planet::wet::Gpu>>,
+    pub(crate) water_seconds: f32,
     pub(crate) channel_materials: Option<Arc<crate::render::channel::Images>>,
+    pub(crate) vehicle_vertices: Vec<crate::render::Vertex>,
     pub(crate) current_obstacles: Vec<crate::planet::hydrography::Obstacle>,
     pub(crate) perennial: Vec<crate::planet::hydrography::Draw>,
     pub(crate) weather_sky: Option<[f32; 3]>,
@@ -2086,11 +2104,12 @@ impl Frame {
     ) -> Vec<crate::render::Vertex> {
         let weights =
             crate::mesh_projection::weights(&asset.geometry).expect("validated canonical geometry");
-        let rest = asset
-            .geometry
-            .material_coordinates
+        let adaptive = crate::materials::adaptive::Projection::new(asset);
+        let (rest, weights) = adaptive
             .as_ref()
-            .unwrap_or(&asset.geometry.positions);
+            .map_or((asset.material_positions(), weights.as_slice()), |a| {
+                (a.rest.as_slice(), a.masks.as_slice())
+            });
         asset
             .geometry
             .triangles
@@ -2196,8 +2215,12 @@ impl Frame {
     ) {
         self.horizon_distance = None;
         self.weather_sky = None;
+        self.snow_tracks.clear();
+        self.contact_waves = None;
         self.water_film = None;
+        self.water_seconds = (tick % 36000) as f32 / 60.;
         self.perennial.clear();
+        self.vehicle_vertices.clear();
         self.current_obstacles.clear();
         self.channel_materials = None;
         self.planet_grass = None;
@@ -2751,7 +2774,7 @@ impl Frame {
                 .push((asset.geometry.clone(), skin.clone(), fields.clone()));
             fields
         });
-        let weights = self.projection_cache.get(&asset.geometry);
+        let (rest, weights) = self.projection_cache.channels(asset);
         for tri in &asset.geometry.triangles {
             let corners = tri.map(|i| Vec3::from(positions[i as usize]));
             let face = crate::mesh_normals::face(corners).0;
@@ -2762,11 +2785,7 @@ impl Frame {
                     normal: crate::mesh_normals::corner(smooth, normals[index], face)
                         .to_array(),
                     color: skin_fields.as_ref().map_or(color, |f| f[index]),
-                    rest_position: asset
-                        .geometry
-                        .material_coordinates
-                        .as_ref()
-                        .unwrap_or(&asset.geometry.positions)[index],
+                    rest_position: rest[index],
                     material: asset_index + 1,
                     material_projection_weights: weights[index],
                 });
@@ -3091,8 +3110,11 @@ impl Frame {
         self.hair_wind.clone_from(&input.hair_wind);
         self.horizon_distance=input.horizon_distance;
         self.weather_sky = input.weather_sky;
+        self.snow_tracks.clone_from(&input.snow_tracks);
+        self.contact_waves.clone_from(&input.contact_waves);
         self.water_film.clone_from(&input.water_film);
         self.perennial.clone_from(&input.perennial);
+        self.vehicle_vertices.clone_from(&input.vehicle_vertices);
         self.current_obstacles.clone_from(&input.current_obstacles);
         self.channel_materials.clone_from(&input.channel_materials);
     }

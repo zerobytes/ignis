@@ -157,6 +157,7 @@ pub fn pack(recipe: &Recipe, scene: &meshes::Document) -> Result<Pack> {
             .collect(),
         source_triangles,
         center: ((lo + hi) * 0.5).to_array(),
+        half_extents: None,
         hysteresis: 0.1,
         clusters: None,
         levels,
@@ -256,6 +257,7 @@ pub fn decode(bytes: &[u8], scene: &meshes::Document) -> Vec<Arc<Pack>> {
                 source,
                 source_triangles: s.source_triangles,
                 center: s.center,
+                half_extents: None,
                 hysteresis: s.hysteresis,
                 clusters: None,
                 levels: s

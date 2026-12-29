@@ -250,6 +250,27 @@ impl State {
     }
     // Both the visible mannequin and the contact solver use these segments.
     // Opposite feet travel half a period apart, driven by actual path length.
+    pub(crate) fn helm(&mut self, rotation: glam::Quat) {
+        self.stride = 0.;
+        self.direction = Vec3::NEG_Z;
+        self.parts.clear();
+        self.pose();
+        for (first, side) in [(7, -1.), (13, 1.)] {
+            let elbow = Vec3::new(0.27 * side, 1.13, -0.13);
+            let hand = Vec3::new(0.17 * side, 1.14, -0.43);
+            self.parts[first].b = elbow;
+            self.parts[first + 1].a = elbow;
+            self.parts[first + 1].b = hand;
+            self.parts[first + 2].a = hand;
+            self.parts[first + 2].b = hand - Vec3::Y * 0.05;
+        }
+        for part in &mut self.parts {
+            part.a = rotation * part.a;
+            part.b = rotation * part.b;
+        }
+        self.direction = rotation * Vec3::NEG_Z;
+    }
+
     fn pose(&mut self) {
         let scale = self.size.y / 1.8;
         let f = self.direction;

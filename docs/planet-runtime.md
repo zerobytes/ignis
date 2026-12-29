@@ -234,3 +234,138 @@ As reservas são systems para fonte/residência/física, e renderer/distant/shad
 sob coordenação com nanites. Mundo aprovado e cena botânica não são substituídos
 pela montagem planetária. O primeiro contrato puro acima está no commit4bd2003;
 a integração GPU incremental inicial está em74e3775.
+
+## Barco a motor no lago
+
+Em execução planetária local com câmera do jogador e hidrografia, **B**
+embarca o jogador e reposiciona o barco em águas abertas. O mapa procura o
+centro do maior quadrado com pelo menos 10 m de lado, profundidade mínima de
+1,5 m nas amostras e sem vazão fluvial. O critério favorece espaço para
+manobrar. Ele não classifica os lagos por área total.
+
+| Controle | Ação |
+| --- | --- |
+| W | Acelerar |
+| Shift + W | Potência máxima |
+| A / D | Virar a bombordo / estibordo |
+| S | Frear e depois engatar a ré |
+| Soltar W e S | Reduzir a potência e seguir por inércia |
+| Mouse, roda e Tab | Olhar, ajustar zoom e alternar a câmera |
+| L | Alternar as ondas grandes no lago atual |
+| Espaço | Retirar o barco e iniciar o voo de inspeção |
+
+A API da sessão e o MCP aceitam a operação abaixo. Um objeto vazio seleciona
+os valores padrão. A potência aceita 5 a 180 kW, a massa com carga aceita
+400 a 1200 kg e o rumo inicial é medido em graus a partir de −Z, positivo
+para +X no referencial local.
+
+```json
+{"op":"set_planet_boat","config":{"power_kw":85,"mass_kg":720,"heading_degrees":35}}
+```
+
+Use `set_player_view_input` com `x` para o leme e `z` para a potência
+(−1 avança, +1 dá ré). O leme permanece relativo ao casco ao girar a câmera.
+`inspect_planet_runtime` inclui `boat` com velocidade sobre o terreno, rumo,
+acelerador, balanço, inclinação longitudinal, contato com o fundo e número de
+amostras da esteira. `config: null` remove o barco no ponto atual e devolve
+o jogador à física de caminhada, que pode levá-lo ao fundo. Use Espaço para
+sair sobre água profunda. O barco só existe na sessão.
+
+A resistência e a propulsão dependem da imersão. Se a popa sair da água,
+o motor perde tração até voltar a mergulhar. Sondagens no perímetro e na
+quilha interrompem o avanço contra o fundo ou obstáculos nas superfícies
+residentes. A colisão é aproximada e pode deixar passar um objeto estreito
+entre sondagens. A câmera e o jogador acompanham o convés.
+
+## Ondas e flutuação em uma bacia
+
+**L** ativa a ondulação no lago sob o jogador. Pressione novamente para
+desligar. Isso funciona independentemente de haver um barco. A configuração
+é local à sessão e se aplica a uma única bacia conectada. Os valores padrão
+são uma condição de teste para marola forte. A direção indica para onde as
+ondas viajam em graus no referencial local da ativação, com zero em −Z.
+
+```json
+{"op":"set_lake_waves","config":{"significant_height_m":1.45,"peak_wavelength_m":16,"travel_degrees":190}}
+{"op":"sample_planet_water","local_xz_m":[2,0]}
+{"op":"set_lake_waves","config":null}
+```
+
+A altura significativa define a escala estatística de oito componentes de
+períodos, amplitudes e direções diferentes. As cristas individuais variam.
+A velocidade de fase depende da gravidade e do comprimento de onda. As
+cristas avançam e recuam na margem rasa. A configuração não estima a altura com
+base no vento ou no tamanho da bacia. A física e a malha usam as mesmas
+fases e uma leve assimetria entre crista e vale. A superfície visível ainda
+inclui o detalhe de vento, chuva e turbulência.
+
+`sample_planet_water` consulta a posição em metros no sistema local do
+jogador e retorna nível relativo à origem, profundidade, gradiente e
+velocidade da água, ou `null` em terra. A flutuação usa a altura local e
+a velocidade de entrada na água em pontos distribuídos pelo corpo.
+`Surface::support_n` calcula a força vertical por coluna com base no volume
+imerso, gravidade, massa suportada e amortecimento. Corpos rígidos dinâmicos
+recebem impulsos nos pontos de apoio. O modo planetário de passeio continua
+limitado a um jogador, sem composição livre de atores. O casco integra
+altura, arfagem e balanço com inércia e limites de rotação. Não simula
+capotagem, alagamento ou quebra estrutural. A leitura `boat` inclui
+`wet_stations`, `vertical_m_s`, `support_g` e `slam_count`.
+
+A pressão lateral, a proa e o retorno do casco à água excitam o mesmo
+campo de ondas de contato descrito em [Weather](weather.md). O campo do
+casco usa 241 × 241 amostras espaçadas em 40 cm e duas etapas a cada tick.
+A janela acompanha o barco em células inteiras e absorve as ondas perto
+do limite de 48 m. As alturas alimentam a malha e o empuxo. O estado da
+esteira se perde ao retirar ou reposicionar o barco. A espuma de popa
+acompanha o caminho por até 2,5 segundos ou 32 m e pode sumir enquanto
+as ondas ainda se propagam. A vazão média e o volume da bacia permanecem
+inalterados.
+
+### Avanço e recuo na margem
+
+O nível médio do lago serve de referência. Os vértices da praia guardam
+a diferença entre esse nível e a cota do terreno, inclusive acima da linha
+de água. A malha reserva uma faixa dentro da área de influência da bacia.
+As ondas atrasam e ficam mais assimétricas ao chegar ao raso. A crista pode
+cobrir um trecho normalmente seco e o vale pode expor parte do leito.
+A altura do terreno e o alcance da interpolação da bacia limitam o avanço.
+A esteira do casco também pode alcançar a borda, mesmo com **L** desligado.
+
+`sample_planet_water` usa a profundidade instantânea e devolve `null` no
+recuo se o ponto ficar seco. `perennial_water` continua descrevendo a
+hidrografia média. A flutuação consulta a superfície móvel, enquanto a
+sondagem de segurança do barco ainda usa a profundidade de repouso.
+
+Com o sistema de superfícies ativo, cada passagem molha solo, vegetação
+baixa e pedra. A película residual seca conforme o material e o clima. A
+iluminação do fundo e a imersão da grama usam a profundidade variável na
+janela local. Em `inspect_surface_wetness`, `runup_cells` conta as células
+normalmente secas com mais de 1 mm de água na última atualização. O campo
+`runup_elevation_m` indica a maior cota dessas células acima do nível médio,
+em metros. Ambos cobrem a janela de 24 × 24 m próxima ao jogador, com
+amostragem a cada 0,1 s. Fora dela a onda continua percorrendo o lago.
+
+### Contato das ondas com o relevo
+
+Perto do jogador, a Ignis amostra o chão das superfícies residentes em
+uma grade de 64 × 64 colunas de 50 cm. A grade acompanha o jogador em
+passos de 2 m e mantém a água e o fluxo das células em comum. A cada
+passo de física, o simulador de águas rasas do Earthwork calcula as
+trocas entre vizinhas. A seção molhada começa na cota mais alta entre
+os dois fundos. Quando a água não alcança essa cota, o fluxo se interrompe
+mesmo que houvesse movimento no passo anterior. O desnível e a inércia
+permitem que a água suba, se acumule, desvie e volte pela encosta.
+
+O espectro do lago e a esteira alimentam o lado submerso da grade.
+A faixa de espraiamento recebe água pelas faces das colunas. A superfície
+visível, a flutuação e a umidade consultam o mesmo campo de alturas.
+`inspect_planet_runtime.shore_flow` mostra o custo do passo em microssegundos,
+a velocidade horizontal máxima, o número de células em movimento e as
+taxas extremas de subida e descida na faixa normalmente seca.
+
+A interação detalhada é local. A partir de aproximadamente 10 m por
+eixo, uma transição gradual recupera a ondulação analítica até a borda da
+grade. O fundo de cálculo é limitado a 4 m de profundidade. A alimentação
+pelo lago é prescrita, sem balanço global de volume entre bacia e chuva.
+Obstáculos menores que a amostragem podem passar despercebidos. Não há
+erosão nem persistência de poças de espraiamento fora da grade.

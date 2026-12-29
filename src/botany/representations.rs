@@ -323,6 +323,9 @@ pub struct Pack {
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub(crate) snow: Option<Arc<Vec<[super::canopy_deposit::Surface; 2]>>>,
     pub foliage_part: Option<usize>,
+    /// An offset surface that must use the same wood level as its substrate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) coating_part: Option<usize>,
     /// Source parts drawn as cluster hierarchies up close.
     pub clustered: Vec<Clustered>,
     #[serde(skip)]
@@ -407,6 +410,12 @@ impl Pack {
         }
         if self.source.is_empty() || self.source.len() > 256 {
             return Err(invalid(format!("Invalid plant render package sources: {}", self.source.len())));
+        }
+        if self
+            .coating_part
+            .is_some_and(|part| part == 0 || part >= self.source.len())
+        {
+            return Err(invalid("Invalid plant coating part"));
         }
         if !Vec3::from(self.center).is_finite() || !self.radius.is_finite() || self.radius <= 0. {
             return Err(invalid("Invalid plant render package bounds"));
@@ -604,6 +613,15 @@ fn normals(g: &meshes::Geometry) -> Vec<[f32; 3]> {
 pub fn compile(recipe: &Recipe, doc: &meshes::Document, full: &bake::Compiled) -> Result<Pack> {
     compile_placed(recipe, doc, full, &|_| Ok(()), world_moss(recipe, doc))
 }
+/// Use a project-selected image size while a shared worker pool prepares templates.
+pub(crate) fn compile_with_images(
+    recipe: &Recipe, doc: &meshes::Document, full: &bake::Compiled, frame_pixels: usize,
+) -> Result<Pack> {
+    compile_placed_with(
+        recipe, doc, full, &|_| Ok(()), world_moss(recipe, doc),
+        crate::horizon_lod::compiler::PlantImageOptions { frame_pixels, workers: 1 },
+    )
+}
 /// The plant's levels for a placed copy whose parts `doc` holds under other
 /// identities or a deformed base (a planet landmark). `full` is already placed;
 /// `place` applies the same placement to each regrown level before use.
@@ -613,6 +631,17 @@ pub(crate) fn compile_placed(
     full: &bake::Compiled,
     place: &dyn Fn(&mut meshes::Document) -> Result<()>,
     moss: Result<Option<(meshes::Asset, super::moss_layer::Layer, f32)>>,
+) -> Result<Pack> {
+    compile_placed_with(recipe, doc, full, place, moss, Default::default())
+}
+
+fn compile_placed_with(
+    recipe: &Recipe,
+    doc: &meshes::Document,
+    full: &bake::Compiled,
+    place: &dyn Fn(&mut meshes::Document) -> Result<()>,
+    moss: Result<Option<(meshes::Asset, super::moss_layer::Layer, f32)>>,
+    image_options: crate::horizon_lod::compiler::PlantImageOptions,
 ) -> Result<Pack> {
     let source = full
         .document
@@ -680,6 +709,16 @@ pub(crate) fn compile_placed(
         }
     }
     let limits_px = [600., 140., 40., 10.];
+    let coating_part = full
+        .moss_layer
+        .as_ref()
+        .map(|layer| layer.asset)
+        .or_else(|| {
+            moss.as_ref()
+                .ok()
+                .and_then(Option::as_ref)
+                .and_then(|(coating, _, _)| source.iter().position(|part| part.id == coating.id))
+        });
     // Generator-owned geometric levels: regrow the plant at the tolerance its
     // level's largest projected diameter allows (about one pixel of error).
     let span = f64::from((hi - lo).length());
@@ -772,6 +811,7 @@ pub(crate) fn compile_placed(
         snow: None,
         foliage: vec![],
         foliage_part: None,
+        coating_part,
         clustered: vec![],
         preview: None,
         refs: vec![],
@@ -801,6 +841,13 @@ pub(crate) fn compile_placed(
             chosen.expect("tufts are not empty")
         };
         let card = FoliageCard { reach: t.card_reach, ..card };
+        if let Some(model) = recipe.settings.broadleaf {
+            a.material.pattern = None;
+            a.material.secondary_pattern = None;
+            a.material.reflectance = None;
+            a.material.transmission = 0.;
+            a.material.procedural = Some(model.program());
+        }
         a.geometry = Arc::new(geometry);
         distant.push(t.distant);
         let n = normals(&a.geometry);
@@ -818,7 +865,8 @@ pub(crate) fn compile_placed(
     // the renderer cuts by on-screen error.
     let wood_id = format!("{}_wood", recipe.prefix);
     // A placed plant (a planet landmark) has its assets renamed with a prefix.
-    if let Some(part) = full.document.assets.iter().position(|a| a.id.ends_with(&wood_id))
+    if p.coating_part.is_none()
+        && let Some(part) = full.document.assets.iter().position(|a| a.id.ends_with(&wood_id))
         && let Some(s) = p.source.get(part)
         && let Ok(a) = doc.asset(&s.id)
         && a.geometry.triangles.len() >= crate::horizon_lod::clusters::CLUSTER_TRIANGLES * 4
@@ -979,10 +1027,11 @@ pub(crate) fn compile_placed(
                 p.assets[p.levels[image_level(&p)][part]].geometry.clone()
             };
         }
-        p.impostor = Some(crate::horizon_lod::compiler::plant_octahedral(
+        p.impostor = Some(crate::horizon_lod::compiler::plant_octahedral_with(
             &level,
             Vec3::from(p.center),
             p.radius,
+            image_options,
         )?);
     } else {
         p.warnings.push(
@@ -1020,7 +1069,7 @@ pub(crate) fn compile_placed(
                     layer.instances[0].asset = layer.assets[0].id.clone();
                     layer.assets[0].geometry = Arc::new(geometry);
                     image.snow = crate::horizon_lod::compiler::canopy_atlas(
-                        &layer, Vec3::from(p.center), p.radius, &image.rects,
+                        &layer, Vec3::from(p.center), p.radius, &image.rects, image_options,
                     )?;
                 }
             }
@@ -1180,6 +1229,7 @@ pub(crate) fn compile_landmark(
         snow: None,
         foliage: vec![],
         foliage_part: None,
+        coating_part: None,
         clustered: vec![],
         preview: None,
         refs: vec![],

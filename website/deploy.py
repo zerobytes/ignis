@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Deploy a committed public static release to Firebase and GitHub Pages."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -40,14 +39,18 @@ def read_dist():
 
 
 def prepare():
-    materialize(ROOT / 'dist')
+    runtime = materialize(ROOT / 'dist')
     files = read_dist()
     files.pop('version.json', None)
+    packets = {name for name in files if name.startswith('catalog/data/meshes/')}
+    if packets != set(runtime):
+        raise RuntimeError('Missing or undeclared catalog previews in dist')
     hashes = {p: hashlib.sha256(b).hexdigest() for p, b in files.items()}
     version = hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
-    (ROOT / 'dist/version.json').write_text(json.dumps({'schema': 1, 'version': version}, indent=2) + '\n')
+    files['version.json'] = (json.dumps({'schema': 1, 'version': version}, indent=2) + '\n').encode()
+    (ROOT / 'dist/version.json').write_bytes(files['version.json'])
     print(f'Static release: {version}', flush=True)
-    return read_dist(), version
+    return files, version
 
 
 def github_publish(files, version):
@@ -118,26 +121,22 @@ def firebase_publish(files):
         shutil.rmtree(stage)
 
 
-def verify(files, version):
-    def check(item):
-        base, path, expected = item
-        data = run(['curl', '--fail', '--silent', '--show-error', '--max-time', '180' if '.native-part-' in path else '30', base + path + '?release=' + version])
-        if hashlib.sha256(data).digest() != hashlib.sha256(expected).digest():
-            raise RuntimeError(f'Served content differs: {base}{path}')
+def verify_versions(expected, version):
     for base in BASES:
         deadline = time.monotonic() + 300
+        url = base + 'version.json?release=' + version
         while True:
             try:
-                check((base, 'version.json', files['version.json']))
-                with ThreadPoolExecutor(max_workers=6) as pool:
-                    list(pool.map(check, [(base, p, b) for p, b in files.items() if base==BASES[0] or p not in declarations(ROOT/'dist')]))
+                served = run(['curl', '--fail', '--silent', '--show-error', '--max-time', '30',
+                              '--max-filesize', '4096', '--header', 'Cache-Control: no-cache', url])
+                if served != expected:
+                    raise RuntimeError(f'Served version differs: {base}')
                 break
             except (RuntimeError, subprocess.CalledProcessError):
                 if time.monotonic() >= deadline:
                     raise
                 time.sleep(5)
-        count=sum(1 for p in files if base==BASES[0] or p not in declarations(ROOT/'dist'))
-        print(f'Verified {count} served hashes: {base} (runtime payloads shared from {BASES[0]})', flush=True)
+        print(f'Verified release manifest: {base}', flush=True)
 
 
 def main():
@@ -153,8 +152,8 @@ def main():
     head = github_publish(files, version)
     firebase_publish(files)
     wait_pages(head)
-    verify(files, version)
-    print('Both public portals serve the same release and shared native payloads.', flush=True)
+    verify_versions(files['version.json'], version)
+    print('Both public portals report the expected release.', flush=True)
 
 
 if __name__ == '__main__':

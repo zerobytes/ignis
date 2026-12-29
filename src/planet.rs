@@ -8,6 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+pub mod boat;
 pub(crate) mod contact;
 pub mod environment;
 pub mod grass;
@@ -24,6 +25,8 @@ pub(crate) mod wet;
 pub use wet::{Hydraulics as SurfaceHydraulics, Reading as SurfaceWetness, SnowBalance};
 pub mod residency;
 pub mod runtime;
+pub mod swell;
+mod shore;
 pub mod view;
 pub const VERSION: u16 = 3;
 pub const MAX_OPERATIONS: usize = 32;
@@ -203,7 +206,8 @@ impl Document {
             if self.version >= 2 {
                 incoming = match op {
                     Relief::Watershed { region } => crate::terrain::surface::outward([
-                        incoming[0] - region.settings.incision_m, incoming[1],
+                        incoming[0] - region.settings.incision_m,
+                        incoming[1] + region.settings.incision_m,
                     ]),
                     Relief::Surface { program } => program.range_meters,
                     Relief::Noise {

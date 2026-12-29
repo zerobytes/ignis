@@ -62,7 +62,7 @@ planet player provides the permanent water surface and Earthwork integration.
 | `lake_bound` | Set to true to publish only perennial channels draining into lakes inside the chart. Defaults to false for open regional boundaries. |
 | `bankfull_width_m` | Reference channel width at a spring. Width grows downstream up to 2.5 times this value. A minimum raster footprint keeps diagonal reaches connected. |
 | `channel_form` | Optional curved bed with variable cross-sections. Omit to preserve previous recipes. |
-| `incision_m` | Maximum vertical excavation, including at confluences. |
+| `incision_m` | Maximum vertical excavation or bank fill, including at confluences. |
 | `min_lake_area_m2`, `min_lake_depth_m` | Keep depressions meeting both thresholds at their natural spill elevation. |
 
 Priority-Flood supplies spill elevations and an acyclic order through flats.
@@ -133,6 +133,29 @@ shoreline. The base flare of 38% fades over three reference widths.
 Soft banks add a shorter flare near open water and vary bend spacing with
 position. The rise of the proposed valley wall limits each bend. At a
 confluence only distinct branches contribute to rounding the cut.
+
+### Water level across a valley
+
+With `channel_form`, the generator surveys the original ground along
+the meandering axis and subtracts the designed freeboard. A downstream
+pass propagates spillway ceilings. An upstream pass raises low stations
+to at least the receiving level. Tributaries share the junction station.
+Each lake retains its surveyed spill elevation above the reference sphere.
+
+In the detailed planetary mesh, perpendicular projection onto the nearest
+axis span determines the reference water level. Bank noise, outer-bend
+scour and gravel bars affect the bed independently. The generator cuts
+the high side and can build up the low bank, blending back into the
+hillside over 0.45 local radii beyond the lip. The actual water depth is
+the positive difference between level and bed elevation. A negative
+difference locates the shoreline between mesh vertices. Inside a lake,
+the inlet can carry momentum without raising its equilibrium level.
+
+The coarse planetary mode interpolates wet grid elevations, so narrow
+bends remain limited by the survey resolution. The grading limit can
+leave an outcrop above water. This static construction does not simulate
+bank failure, flood routing or centrifugal rise in bends. Local waves
+and obstacle wakes are superimposed at render time.
 
 With positive `bank_detail`, soft banks also compress relief near the lake
 spill plane. A shallow shelf carries the same sand and gravel material
@@ -262,6 +285,31 @@ combined flow on the physics clock, without transferring extra water volume.
 The shader advects small ripples in the local direction with two overlapping
 phases to avoid stretching at bends.
 
+### Current entering a basin
+
+Each active channel ending in a lake supplies its terminal speed, direction,
+half-width and discharge. A steady surface current spreads through wet face
+neighbours of that basin. Its half-width grows by 0.25 m per metre downstream.
+Squared speed decays exponentially over `current_decay_m` (two initial radii
+when omitted) and in proportion to the initial width divided by the local
+width. The current tapers to zero across the sides and before the shorter of
+six decay lengths and twelve radii. Overlapping currents mix as vectors
+weighted by local flow contributions. The bake allows 32 million cell visits
+across all inlets.
+
+Lake samples can therefore report nonzero `velocity_m_s` with zero
+`discharge_m3_s`. The inlet does not add a second source of water, change the
+spill elevation or pass its excess energy through to the lake outlet. The
+current is a depth-averaged approximation, without vertical stratification
+or return circulation.
+
+Surface rolls travel with that current. Their height is limited by the wet
+column. Fast, shallow entries can also entrain air. Local rainfall contributes
+the drift of the excess layer. Earthwork sites use the velocity difference
+between adjacent wet columns to drive the same rolls, including for liquid
+mixtures that share a velocity field. The visual displacement does not change
+the hydraulic inventory or the sampled water level.
+
 ## Bank geometry
 
 The planetary `region.bank_detail` setting accepts integers 0–4. Zero or
@@ -275,14 +323,14 @@ Each extra pass can halve the spacing at the waterline. A 6.08 m raster
 targets 1.52 m at level 2, 76 cm at 3 and 38 cm at 4. These are targets.
 The base tile density and the split budget also constrain the final spacing.
 Deep interiors skip the fine passes. For continuous channels the mesh also
-follows the dry crest. Edges crossing the limit of excavation subdivide even
-when both ends are dry. Along the bank, including shallow submerged slopes,
-the generator compares the cut at the midpoint against linear interpolation
-and splits when the difference exceeds 6% of the target spacing. This guides
+follows the dry crest. Along the bank the generator compares the signed cut
+at the midpoint against linear interpolation. The threshold is 6% of the
+target spacing on shallow submerged slopes and 25% on dry slopes. Grading
+can change from cut to fill without creating a sharp crest. This guides
 sampling within the pass budget and does not bound the final vertical error.
 Shared edges use identical samples regardless of player position. When two
 sides split, the shorter diagonal connects the remaining quadrilateral.
-At level 4, one extra pass targets wet/dry edges and sharp dry crests in
+At level 4, one extra pass targets wet/dry edges in
 continuous channels. A 6.08 m raster can reach 19 cm there. The final
 water triangles use signed clearance where the channel provides a dry
 bank elevation above the water. This lets the contour cross an edge
@@ -317,7 +365,7 @@ In play, `inspect_planet_runtime` includes the regional summary, the player's
 The window title and `chart_xyz_m` use chart X and Z in metres and the
 player centre's radial altitude for Y. These values survive local origin
 changes. The label describes the perennial column below the actor. **Rio**
-has positive discharge, **Lago** has standing water and **Solo** has no
+has positive discharge, **Lago** has water with zero channel discharge and **Solo** has no
 perennial surface. Rain can still produce a puddle on **Solo**.
 Before upload the renderer checks groups of water triangles against the
 current camera frustum, including any local rain rise. Rust callers can

@@ -35,6 +35,14 @@ pub(crate) struct Bounds {
     hi: Vec3,
 }
 impl Bounds {
+    pub(crate) fn centre(self) -> Vec3 {
+        (self.lo + self.hi) * 0.5
+    }
+
+    pub(crate) fn translated(self, offset: Vec3) -> Self {
+        Self { lo: self.lo + offset, hi: self.hi + offset }
+    }
+
     pub(crate) fn distance_squared(self, p: Vec3) -> f32 {
         p.distance_squared(p.clamp(self.lo, self.hi))
     }

@@ -399,12 +399,19 @@ impl Light {
             finite(&shadow.center, "shadow center")?;
             if !shadow.extent.is_finite()
                 || !(0.25..=256.).contains(&shadow.extent)
-                || !matches!(shadow.resolution, 512 | 1024 | 2048)
+                || !matches!(shadow.resolution, 512 | 1024 | 2048 | 4096)
                 || !shadow.bias.is_finite()
                 || !(0.0..=0.01).contains(&shadow.bias)
             {
                 return Err(invalid(
-                    "Shadow requires extent0.25..256m, resolution512/1024/2048 and bias0..0.01",
+                    "Shadow requires extent0.25..256m, resolution512/1024/2048/4096 and bias0..0.01",
+                ));
+            }
+            if !(0. ..=2048.).contains(&shadow.caster_padding_meters)
+                || !(0. ..=shadow.extent).contains(&shadow.edge_fade_meters)
+            {
+                return Err(invalid(
+                    "Shadow caster padding must be 0..2048m and edge fade 0..extent",
                 ));
             }
         }
@@ -436,6 +443,10 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
+fn is_zero(value: &f32) -> bool {
+    *value == 0.
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct DirectionalShadow {
@@ -448,6 +459,12 @@ pub struct DirectionalShadow {
     /// Correct PCF comparison depth using the local geometric receiver plane.
     #[serde(default, skip_serializing_if = "is_false")]
     pub receiver_plane_bias: bool,
+    /// Extend the shadow volume towards the light to capture upstream casters.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub caster_padding_meters: f32,
+    /// Fade surface shadows within this distance of the light-plane boundary.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub edge_fade_meters: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]

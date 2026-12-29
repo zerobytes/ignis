@@ -381,11 +381,18 @@ impl Flow {
             let view = &mut rest[0];
             view.update(level, inner.last(), self.views[l]);
             let capacity = s.soil_storage.capacity_mm.max(0.001);
-            for i in 0..N {
+            for (i, cell) in cells[..N].iter().enumerate() {
                 let sample = view.at(i);
                 let j = level.index(self.views[l] + xy(i, SIDE)).unwrap();
                 let speed = (sample.velocity + level.base_velocity[j]).clamp_length_max(4.);
-                let depth = (sample.depth + level.base_depth[j]) * 1000.;
+                // The inner view shares the film lattice. Bed lighting and
+                // grass immersion must retreat with the moving waterline.
+                let base = if l == 0 {
+                    cell.swash.unwrap_or(level.base_depth[j])
+                } else {
+                    level.base_depth[j]
+                };
+                let depth = (sample.depth + base) * 1000.;
                 let encode = |v: f32| (v * 31. + 128.).round() as u8;
                 let saturation = (sample.soil * 1000. / capacity as f32).min(1.);
                 // Classify the column before the GPU blends it with dry banks
@@ -446,7 +453,7 @@ impl Flow {
             let mut p = DVec3::from(v.position.map(f64::from));
             p.y -= anchor.pose.altitude_meters;
             v.position = (q * p + offset).as_vec3().to_array();
-            v.rest_position = v.position;
+            // Motion stays in the hydraulic chart used by the water shader.
             v.normal = (q * DVec3::from(v.normal.map(f64::from)))
                 .as_vec3()
                 .to_array();

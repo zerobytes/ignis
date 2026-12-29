@@ -149,6 +149,9 @@ struct Resource {
     normals: Arc<Vec<[f32; 3]>>,
 }
 pub(crate) struct World {
+    pub(super) shore: Option<Box<super::shore::Patch>>,
+    pub(crate) swell: Option<super::swell::State>,
+    pub(crate) boat: Option<super::boat::State>,
     pub channel_wake_strength: f32,
     pub channel_foam_strength: f32,
     pub channel_aeration_strength: f32,
@@ -319,6 +322,9 @@ impl World {
         let mut out = Self {
             contact: None,
             channel_materials: None,
+            shore: None,
+            swell: None,
+            boat: None,
             channel_wake_strength: 1.,
             channel_foam_strength: 1.,
             channel_aeration_strength: 1.,
@@ -659,7 +665,7 @@ impl World {
             normals: Arc::new(normals),
         })
     }
-    pub(crate) fn current_column(&self, center: glam::Vec3) -> Option<(f32, f32, glam::Vec3)> {
+    pub(crate) fn still_column(&self, center: glam::Vec3) -> Option<(f32, f32, glam::Vec3)> {
         let map = self.sampler.hydro.as_ref()?;
         let (unit, _) = self.anchor.unproject(center.as_dvec3());
         let bed = self.sampler.height(unit);
@@ -692,6 +698,8 @@ impl World {
     pub(super) fn draw_hydrography(&self, patch: Option<&super::wet::Patch>, out: &mut Vec<super::hydrography::Draw>) {
         if self.sampler.hydro.is_some() {
             let optics = super::hydrography::Whitewater {
+                active_lake: self.swell.as_ref().map_or(0, |s| s.lake),
+                hull: self.boat.is_some(),
                 foam: self.channel_foam_strength,
                 air: self.channel_aeration_strength,
             };
@@ -972,6 +980,7 @@ impl World {
             "diameter_meters":self.config.document.diameter_meters,"source_id":self.config.document.id,"source_revision":self.config.document.revision,
             "chart_xyz_m":self.chart_xyz_m(),
             "hydrography":self.sampler.hydrography(),"perennial_water":water,
+            "shore_flow":self.shore.as_ref().map(|p| p.inspect()),
             "water_triangles":self.cache.values().flat_map(|r| &r.water).map(|b|b.triangles()).sum::<usize>(),
             "channel_materials":self.channel_materials.as_ref().map(|m|serde_json::json!({"resolution":m.size,"rock_width_m":m.metric[0],"gravel_width_m":m.metric[2]})),
             "resident_channel_stone_triangles":self.cache.values().map(|r| r.asset.geometry.triangles.len() - r.ground_triangles).sum::<usize>(),

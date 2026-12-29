@@ -127,6 +127,7 @@ pub(crate) struct State {
     camera: Lists,
     shadow: Lists,
     origin: Origin,
+    static_generation: Option<u64>,
     /// Per package, per clustered entry: its part, if uploaded.
     parts: Vec<Vec<Option<Part>>>,
     materials: Vec<crate::materials::Material>,
@@ -366,6 +367,7 @@ impl State {
             camera: lists("plant cluster camera list"),
             shadow: lists("plant cluster shadow list"),
             origin: Origin::None,
+            static_generation: None,
             parts: vec![],
             materials: vec![],
             near: vec![],
@@ -430,11 +432,30 @@ impl State {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         packs: &[Arc<crate::horizon_lod::generated::Pack>],
-        source: &crate::meshes::Document,
+        frame: &crate::meshes::Frame,
         near: &[NearPlant],
     ) {
+        let source = &frame.source;
         let origin = Origin::Generated(packs.iter().map(|p| Arc::as_ptr(p) as usize).collect());
-        if self.origin != origin {
+        // A material edit keeps the hierarchy but can change the projection
+        // frame, vertex masks and recipe. Avoid reuploading for placement edits.
+        let changed = self.origin != origin
+            || (self.static_generation != Some(frame.static_generation)
+                && packs.iter().zip(&self.parts).any(|(pack, list)| {
+                    let Some(part) = list.first().and_then(Option::as_ref) else {
+                        return false;
+                    };
+                    let Some((id, _)) = pack.source.first() else {
+                        return false;
+                    };
+                    source.asset(id).map_or(true, |asset| {
+                        let old = &self.materials[part.material as usize];
+                        old != &asset.material
+                            || part.flat != (asset.shading == crate::meshes::Shading::Flat)
+                    })
+                }));
+        self.static_generation = Some(frame.static_generation);
+        if changed {
             let parts: Vec<Vec<PartSource>> = packs
                 .iter()
                 .map(|p| {
@@ -503,10 +524,16 @@ impl State {
                     })
                     .and_then(|(a, dag, rig)| {
                         let g = &a.geometry;
-                        let weights = crate::mesh_projection::weights(g).ok()?;
+                        let adaptive = crate::materials::adaptive::Projection::new(a);
+                        let legacy;
+                        let (rest, weights) = if let Some(p) = &adaptive {
+                            (p.rest.as_slice(), p.masks.as_slice())
+                        } else {
+                            legacy = crate::mesh_projection::weights(g).ok()?;
+                            (a.material_positions(), legacy.as_slice())
+                        };
                         let mut normals = vec![glam::Vec3::ZERO; g.positions.len()];
                         crate::mesh_normals::accumulate(&g.triangles, &g.positions, &mut normals);
-                        let rest = g.material_coordinates.as_ref().unwrap_or(&g.positions);
                         let base = vertices.len() as u32;
                         let pack_normal = |n: glam::Vec3| {
                             let n = n / (n.x.abs() + n.y.abs() + n.z.abs()).max(1e-12);

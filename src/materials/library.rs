@@ -174,6 +174,13 @@ pub enum Operation {
         id: String,
         reference: crate::mesh_topology::Reference,
     },
+    AnalyzeMesh {
+        asset: String,
+        #[serde(default)]
+        offset: usize,
+        #[serde(default)]
+        settings: Option<super::adaptive::Settings>,
+    },
     Inspect {
         asset: String,
     },
@@ -285,13 +292,25 @@ pub fn displace(
     let mut normals = vec![Vec3::ZERO; old.positions.len()];
     crate::mesh_normals::accumulate(&old.triangles, &old.positions, &mut normals);
     let coordinates = old.material_coordinates.as_ref().unwrap_or(&old.positions);
+    let adaptive = super::adaptive::Projection::new(source);
     let positions = old
         .positions
         .iter()
         .zip(&normals)
         .zip(coordinates)
-        .map(|((&position, normal), &rest)| {
-            let height = p.sample_rest(rest, 0.).response[1];
+        .enumerate()
+        .map(|(i, ((&position, normal), &rest))| {
+            let height = if let Some(projection) = &adaptive {
+                p.sample_mesh(
+                    projection.rest[i],
+                    (projection.frame * *normal).to_array(),
+                    0.,
+                    projection.masks[i],
+                )
+            } else {
+                p.sample_rest(rest, 0.)
+            }
+            .response[1];
             (Vec3::from(position)
                 + normal.normalize_or_zero() * ((height - 1.) * p.recipe.height_m / world_scale))
                 .to_array()

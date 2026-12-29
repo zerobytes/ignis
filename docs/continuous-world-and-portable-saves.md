@@ -2,6 +2,11 @@
 
 Direção de Guilherme em 30/10/2026 após NPC v1: a Ignis deve suportar mundos procedurais contínuos, como Land of Survivors, sem fronteiras de cena impostas ao jogador. Separação em fases/cenas visíveis é uma escolha explícita do jogo. Este documento registra requisitos e proposta arquitetural; não implementa streaming nem save portátil.
 
+O [mundo procedural plano](procedural-overworld.md) já gera e substitui
+regiões de terreno em uma sessão local para um jogador. O contrato abaixo
+continua a orientar a integração de persistência, simulação de atores, navegação
+e multiplayer.
+
 ## Diferença entre roaming e alcance de navegação
 
 Roaming é a política que escolhe destinos; navegação encontra e executa o caminho até eles. Um NPC já pode patrulhar continuamente em XYZ, mas o runtime atual não consegue transportar esse comportamento através de um mundo procedural ilimitado. O grafo global pequeno pode não representar o caminho necessário; não descobrir uma ligação não prova impossibilidade física.
@@ -19,7 +24,7 @@ A limitação atual inclui rede de 64 nós/128 ligações, Scene global com limi
 - Budgets limitam memória/trabalho residente e tempo de consulta, não o tamanho lógico do mundo. Multijogador pode manter regiões distantes ativas ao mesmo tempo.
 - Mesmo contrato funciona local/offline; servidor opcional. MCP consulta mundo lógico, conteúdo carregado e motivos de limitação sem confundir desconhecido, não carregado e inalcançável.
 
-“Infinito” aqui é extensão procedural conforme a exploração, sem borda artificial de cena, dentro dos limites numéricos/armazenamento declarados; não memória infinita ou todos os NPCs simulados integralmente ao mesmo tempo. Ainda não implementado.
+“Infinito” aqui é extensão procedural conforme a exploração, sem borda artificial de cena, dentro dos limites numéricos/armazenamento declarados. O terreno plano já tem essa propriedade. As políticas de residência para atores e alterações persistentes seguem o contrato acima.
 
 ## Save próprio e portável
 

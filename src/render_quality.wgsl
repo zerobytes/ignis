@@ -3,13 +3,10 @@ struct Params {
     settings: vec4<f32>,
     // width, height
     size: vec4<f32>,
-    // Inverse of this frame's jittered view projection (matches the depth).
-    inverse_vp: mat4x4<f32>,
-    // Previous frame's unjittered view projection (what the history holds).
-    previous_vp: mat4x4<f32>,
-    // This frame's unjittered view projection: its w is the view depth the
-    // history keeps for the next frame's comparison.
-    current_vp: mat4x4<f32>,
+    // Previous unjittered clip coordinates from current jittered clip.
+    previous_from_current: mat4x4<f32>,
+    // Last row of the inverse view projection gives inverse view depth.
+    inverse_depth: vec4<f32>,
 };
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> params: Params;
@@ -102,9 +99,8 @@ fn temporal(p:vec2<i32>)->vec4<f32> {
     let size=params.size.xy;
     let uv=(vec2<f32>(p)+vec2(0.5))/size;
     let own_z=textureLoad(depths,clamp(p,vec2(0),size_i-vec2(1)),0);
-    let own_h=params.inverse_vp*vec4<f32>(uv.x*2.-1.,1.-uv.y*2.,min(own_z,0.9999999),1.);
-    let own_world=own_h.xyz/own_h.w;
-    let own_depth=(params.current_vp*vec4<f32>(own_world,1.)).w;
+    let own_clip=vec4<f32>(uv.x*2.-1.,1.-uv.y*2.,min(own_z,0.9999999),1.);
+    let own_depth=1./max(dot(params.inverse_depth,own_clip),1e-8);
     if params.settings.w<0.5 {return vec4(c,own_depth);}
     var m1=vec3(0.);var m2=vec3(0.);
     var lo=vec3(1e9);var hi=vec3(-1e9);
@@ -119,14 +115,14 @@ fn temporal(p:vec2<i32>)->vec4<f32> {
     let mean=m1/9.;
     let sigma=sqrt(max(m2/9.-mean*mean,vec3(0.)));
     let near_uv=(vec2<f32>(nearest)+vec2(0.5))/size;
-    let h=params.inverse_vp*vec4<f32>(near_uv.x*2.-1.,1.-near_uv.y*2.,min(z,0.9999999),1.);
-    let q=params.previous_vp*vec4<f32>(h.xyz/h.w,1.);
+    let near_clip=vec4<f32>(near_uv.x*2.-1.,1.-near_uv.y*2.,min(z,0.9999999),1.);
+    let q=params.previous_from_current*near_clip;
     if q.w<=0. {return vec4(c,own_depth);}
     let previous=vec2<f32>(q.x/q.w*0.5+0.5,0.5-q.y/q.w*0.5)+(uv-near_uv);
     if any(previous<vec2(0.)) || any(previous>vec2(1.)) {return vec4(c,own_depth);}
     // The depth this pixel's surface had from last frame's eye, against the
     // nearest depth the history holds around where it was.
-    let expected=(params.previous_vp*vec4<f32>(own_world,1.)).w;
+    let expected=(params.previous_from_current*own_clip).w*own_depth;
     let at=vec2<i32>(previous*size);
     var held=1e9;
     for(var y=-1;y<=1;y+=1) { for(var x=-1;x<=1;x+=1) {

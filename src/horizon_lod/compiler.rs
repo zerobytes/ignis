@@ -237,7 +237,13 @@ impl Raster {
             side,
         }
     }
-    fn triangle(&mut self, a: &Asset, t: [u32; 3], capture: &Capture) {
+    fn triangle(
+        &mut self,
+        a: &Asset,
+        t: [u32; 3],
+        adaptive: Option<&crate::materials::adaptive::Projection>,
+        capture: &Capture,
+    ) {
         let Capture {
             center,
             right,
@@ -247,13 +253,8 @@ impl Raster {
         } = *capture;
         let g = &a.geometry;
         let p = t.map(|i| Vec3::from(g.positions[i as usize]));
-        let rest = t.map(|i| {
-            Vec3::from(
-                g.material_coordinates
-                    .as_ref()
-                    .map_or(g.positions[i as usize], |r| r[i as usize]),
-            )
-        });
+        let coords = adaptive.map_or(a.material_positions(), |p| &p.rest);
+        let rest = t.map(|i| Vec3::from(coords[i as usize]));
         let screen = p.map(|p| {
             let d = p - center;
             glam::Vec2::new(
@@ -277,7 +278,10 @@ impl Raster {
             .fold(glam::Vec2::splat(f32::NEG_INFINITY), |x, y| x.max(y))
             .ceil()
             .min(glam::Vec2::splat(self.side as f32));
-        let fp = (extent[0].max(extent[1]) / self.side as f32)
+        let normal = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero().to_array();
+        let metric = a.material.procedural.as_ref().filter(|_| a.projects_mesh());
+        let pixel_m = extent[0].max(extent[1]) / self.side as f32;
+        let fp = pixel_m
             / a.material
                 .procedural
                 .as_ref()
@@ -296,7 +300,20 @@ impl Raster {
                 if z <= self.z[at] {
                     continue;
                 }
-                let mut s = sample(a, rest[0] * u + rest[1] * v + rest[2] * w, fp);
+                let point = rest[0] * u + rest[1] * v + rest[2] * w;
+                let mut s = if let (Some(material), Some(projection)) = (metric, adaptive) {
+                    let [ma, mb, mc] = t.map(|i| Vec3::from(projection.masks[i as usize]));
+                    material.sample_mesh(
+                        point.to_array(),
+                        (projection.frame * Vec3::from(normal)).to_array(),
+                        pixel_m,
+                        (ma * u + mb * v + mc * w).to_array(),
+                    )
+                } else if let Some(material) = metric {
+                    material.sample_triplanar(point.to_array(), normal, pixel_m)
+                } else {
+                    sample(a, point, fp)
+                };
                 let shade = a
                     .material
                     .foliage_shade
@@ -308,10 +325,7 @@ impl Raster {
                 if s.response[2] < a.material.surface.as_ref().map_or(0.5, |s| s.cutoff) {
                     continue;
                 }
-                self.normals[at] = (p[1] - p[0])
-                    .cross(p[2] - p[0])
-                    .normalize_or_zero()
-                    .to_array();
+                self.normals[at] = normal;
                 self.z[at] = z;
                 self.samples[at] = s;
             }
@@ -343,6 +357,7 @@ fn cards(
             .to_array();
         groups.entry(key).or_default().extend(faces);
     }
+    let adaptive = crate::materials::adaptive::Projection::new(a);
     let count = groups.len() * 3;
     let tile = 20usize;
     let columns = (count as f32).sqrt().ceil() as usize;
@@ -392,6 +407,7 @@ fn cards(
                 raster.triangle(
                     a,
                     *t,
+                    adaptive.as_ref(),
                     &Capture {
                         center,
                         right,
@@ -574,8 +590,16 @@ pub(crate) const IMPOSTOR_GRID: usize = 8;
 /// Pixels per frame side at the finest mip. Frames are cropped to the
 /// plant's silhouette, so all of them hold plant.
 pub(crate) const IMPOSTOR_FRAME: usize = 256;
-/// Mips kept per frame; the coarsest frame is still 8 pixels across.
-pub(crate) const IMPOSTOR_MIPS: usize = 6;
+#[derive(Clone, Copy)]
+pub(crate) struct PlantImageOptions {
+    pub frame_pixels: usize,
+    pub workers: usize,
+}
+impl Default for PlantImageOptions {
+    fn default() -> Self {
+        Self { frame_pixels: IMPOSTOR_FRAME, workers: usize::MAX }
+    }
+}
 
 /// Direction toward the viewer of hemi-octahedral frame `(i, j)` of an `n`×`n`
 /// grid, in the plant's frame (Y up). The grid's border is the horizon.
@@ -619,7 +643,7 @@ struct Texel {
 /// covered neighbour's surface so filtering never pulls in a void.
 /// The rectangle `[centre right, centre up, half width, half height]` that
 /// the plant's vertices cover seen along `-forward`, padded by a texel.
-fn frame_rect(doc: &meshes::Document, center: Vec3, radius: f32, forward: Vec3) -> Result<[f32; 4]> {
+fn frame_rect(doc: &meshes::Document, center: Vec3, radius: f32, forward: Vec3, side: usize) -> Result<[f32; 4]> {
     let (right, up) = frame_basis(forward);
     let (mut lo, mut hi) = (glam::Vec2::splat(f32::INFINITY), glam::Vec2::splat(f32::NEG_INFINITY));
     for instance in &doc.instances {
@@ -633,7 +657,7 @@ fn frame_rect(doc: &meshes::Document, center: Vec3, radius: f32, forward: Vec3) 
     if !lo.is_finite() || !hi.is_finite() {
         return Ok([0., 0., radius, radius]);
     }
-    let pad = (hi - lo) / (IMPOSTOR_FRAME as f32 - 2.) + glam::Vec2::splat(radius * 1e-3);
+    let pad = (hi - lo) / (side as f32 - 2.) + glam::Vec2::splat(radius * 1e-3);
     let (lo, hi) = (lo - pad, hi + pad);
     let (c, h) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
     Ok([c.x, c.y, h.x, h.y])
@@ -644,8 +668,8 @@ fn impostor_frame(
     center: Vec3,
     rect: [f32; 4],
     forward: Vec3,
+    side: usize,
 ) -> Result<Vec<Texel>> {
-    let side = IMPOSTOR_FRAME;
     let (right, up) = frame_basis(forward);
     let capture = Capture {
         center: center + right * rect[0] + up * rect[1],
@@ -657,9 +681,10 @@ fn impostor_frame(
     let mut raster = Raster::new(side * 2);
     for instance in &doc.instances {
         let a = doc.asset(&instance.asset)?;
+        let adaptive = crate::materials::adaptive::Projection::new(a);
         raster.tint = instance.color;
         for t in &a.geometry.triangles {
-            raster.triangle(a, *t, &capture);
+            raster.triangle(a, *t, adaptive.as_ref(), &capture);
         }
     }
     let mut out = vec![Texel::default(); side * side];
@@ -810,25 +835,36 @@ pub(crate) fn plant_octahedral(
     center: Vec3,
     radius: f32,
 ) -> Result<crate::botany::representations::Impostor> {
-    plant_frames(doc, center, radius, None)
+    plant_octahedral_with(doc, center, radius, PlantImageOptions::default())
+}
+
+pub(crate) fn plant_octahedral_with(
+    doc: &meshes::Document, center: Vec3, radius: f32, options: PlantImageOptions,
+) -> Result<crate::botany::representations::Impostor> {
+    plant_frames(doc, center, radius, None, options)
 }
 
 pub(crate) fn canopy_atlas(
-    doc: &meshes::Document, center: Vec3, radius: f32, rects: &[[f32;4]],
+    doc: &meshes::Document, center: Vec3, radius: f32, rects: &[[f32;4]], options: PlantImageOptions,
 ) -> Result<Arc<Vec<u8>>> {
-    let layer = plant_frames(doc, center, radius, Some(rects))?;
+    let layer = plant_frames(doc, center, radius, Some(rects), options)?;
     Ok(Arc::new(layer.albedo.chunks_exact(4).zip(layer.surface.chunks_exact(4))
         .flat_map(|(a,s)| [a[3],s[2]]).collect()))
 }
 
 fn plant_frames(
     doc: &meshes::Document, center: Vec3, radius: f32, fixed: Option<&[[f32;4]]>,
+    options: PlantImageOptions,
 ) -> Result<crate::botany::representations::Impostor> {
     if !radius.is_finite() || radius <= 0. || !center.is_finite() {
         return Err(invalid("Invalid botanical image bounds"));
     }
-    let (n, f) = (IMPOSTOR_GRID, IMPOSTOR_FRAME);
-    let threads = std::thread::available_parallelism().map_or(4, |c| c.get()).min(n * n);
+    let (n, f) = (IMPOSTOR_GRID, options.frame_pixels);
+    if !matches!(f, 128 | 256) || options.workers == 0 {
+        return Err(invalid("Botanical images require 128 or 256 pixels per view and at least one worker"));
+    }
+    let mips = (f.ilog2() - 2) as usize;
+    let threads = std::thread::available_parallelism().map_or(4, |c| c.get()).min(n * n).min(options.workers);
     let frames = std::thread::scope(|scope| {
         let workers = (0..threads)
             .map(|w| {
@@ -837,8 +873,8 @@ fn plant_frames(
                         .step_by(threads)
                         .map(|k| {
                             let forward = hemi_octahedral(k % n, k / n, n);
-                            let rect = match fixed { Some(r) => r[k], None => frame_rect(doc, center, radius, forward)? };
-                            impostor_frame(doc, center, rect, forward).map(|t| (k, t, rect))
+                            let rect = match fixed { Some(r) => r[k], None => frame_rect(doc, center, radius, forward, f)? };
+                            impostor_frame(doc, center, rect, forward, f).map(|t| (k, t, rect))
                         })
                         .collect::<Result<Vec<_>>>()
                 })
@@ -859,7 +895,7 @@ fn plant_frames(
     let mut albedo = vec![];
     let mut surface = vec![];
     let mut level = frames;
-    for mip in 0..IMPOSTOR_MIPS {
+    for mip in 0..mips {
         let side = f >> mip;
         if mip > 0 {
             for (k, frame) in level.iter_mut().enumerate() {
@@ -945,7 +981,7 @@ fn plant_frames(
     Ok(crate::botany::representations::Impostor {
         grid: n as u8,
         frame_px: f as u16,
-        mips: IMPOSTOR_MIPS as u8,
+        mips: mips as u8,
         albedo: Arc::new(albedo),
         surface: Arc::new(surface),
         snow: Arc::default(),

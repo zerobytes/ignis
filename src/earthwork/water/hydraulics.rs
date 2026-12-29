@@ -38,6 +38,7 @@ impl Field {
         self.depth.capacity() * 4
             + self.flux.capacity() * 16
             + self.meshed.capacity() * 4
+            + self.meshed_flow.capacity() * 8
             + self.excluded.capacity() * 4
             + self.mixture_bytes()
             + self.erosion_bytes()

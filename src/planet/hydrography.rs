@@ -44,6 +44,28 @@ impl Region {
     }
 }
 
+// The high byte of a permanent water vertex carries the shore envelope.
+// Basin identifiers need only 19 bits (a chart has at most 513² samples).
+#[derive(Clone, Copy, Default)]
+pub(super) struct Rim {
+    pub lake: u32,
+    pub gain: f32,
+}
+impl Rim {
+    fn new(lake: u32, weight: f64) -> Self {
+        let gain = wakes::fade((weight as f32 / 0.035).sqrt());
+        Self { lake, gain: (gain * 255.).round() / 255. }
+    }
+    fn packed(self) -> u32 {
+        self.lake | ((self.gain * 255.).round() as u32) << 24
+    }
+    fn midpoint(self, other: Self) -> Self {
+        let lake = if self.gain >= other.gain { self.lake } else { other.lake };
+        let gain = |r: Self| if r.lake == lake { r.gain } else { 0. };
+        Self { lake, gain: (gain(self) + gain(other)) * 0.5 }
+    }
+}
+
 pub(super) struct Map {
     pub basis: DMat3,
     radius: f64,
@@ -56,6 +78,7 @@ pub(super) struct Map {
     softness: f64,
     cut: Vec<f64>,
     wet_prefix: Vec<u32>,
+    basins: Vec<u32>,
     bed: Vec<f64>,
     data: Network,
 }
@@ -104,7 +127,27 @@ impl Map {
                 wet_prefix[(z + 1) * (w + 1) + x + 1] = wet_prefix[z * (w + 1) + x + 1] + row;
             }
         }
+        // Label connected standing water separately even at the same elevation.
+        let mut basins = vec![0; w*w];
+        let mut stack = Vec::new();
+        let wet = |i: usize| data.water[i].depth_m > 0. && data.water[i].discharge_m3_s == 0.;
+        for seed in 0..w*w {
+            if basins[seed] != 0 || !wet(seed) { continue; }
+            let id = seed as u32 + 1;
+            basins[seed] = id;
+            stack.push(seed);
+            while let Some(i) = stack.pop() {
+                for j in [i.wrapping_sub(w), i+w, i.wrapping_sub(1), i+1] {
+                    if j < w*w && (j%w).abs_diff(i%w)<=1 && basins[j]==0 && wet(j)
+                        && (heights[j]+data.water[j].depth_m-heights[i]-data.water[i].depth_m).abs() < 0.01 {
+                        basins[j] = id;
+                        stack.push(j);
+                    }
+                }
+            }
+        }
         let map = Arc::new(Self {
+            basins,
             wet_prefix,
             gravity: doc.surface_gravity_mps2 as f32,
             bed: heights,
@@ -133,6 +176,40 @@ impl Map {
     pub(super) fn riparian(&self, unit: DVec3) -> bool {
         self.covers(unit, 9.)
     }
+    /// Centre of the largest square with clear water at every grid sample.
+    /// A long deep channel must not outrank an open basin by area alone.
+    pub(super) fn launch_point(&self) -> Option<DVec3> {
+        let mut row = vec![0usize; self.w + 1];
+        let mut best = 0;
+        let mut center = None;
+        for (z, cells) in self.data.water.chunks_exact(self.w).enumerate() {
+            let mut diagonal = 0;
+            for (x, water) in cells.iter().enumerate() {
+                let north = row[x + 1];
+                let side = if water.depth_m >= 1.5 && water.discharge_m3_s == 0. {
+                    1 + north.min(row[x]).min(diagonal)
+                } else {
+                    0
+                };
+                diagonal = north;
+                row[x + 1] = side;
+                if side > best && (side - 1) as f64 * self.step >= 10. {
+                    let coord = |i: usize| (i as f64 - 0.5 * (side - 1) as f64) * self.step - self.half;
+                    center = Some((self.basis * DVec3::new(coord(x), self.radius, coord(z))).normalize());
+                    best = side;
+                }
+            }
+        }
+        center
+    }
+
+    pub(super) fn lake_id(&self, unit: DVec3) -> u32 {
+        self.weights(unit).and_then(|weights| weights.into_iter()
+            .filter(|&(i,t)| t > 0. && self.basins[i] != 0)
+            .max_by(|a,b| a.1.total_cmp(&b.1)))
+            .map_or(0, |(i,_)| self.basins[i])
+    }
+
     pub fn covers(&self, unit: DVec3, pad: f64) -> bool {
         let p = self.basis.transpose() * unit;
         if p.y <= 0. || p.x.abs().max(p.z.abs()) * self.radius > (self.half + pad) * p.y {
@@ -176,16 +253,16 @@ impl Map {
     // Quadratic B-splines across the routed cross-sections. The compact
     // support and positive weights keep channel joins continuous and avoid
     // ringing into dry ground. Warp in chart metres, never in camera space.
-    fn profile(&self, u: DVec3, bed: Option<f64>) -> (f64, Water, f64) {
+    fn profile(&self, u: DVec3, bed: Option<f64>) -> (f64, Water, f64, f32, Rim) {
         let mut water = Water::default();
         if !self.covers(u, self.step) {
-            return (0., water, 0.);
+            return (0., water, 0., 0., Rim::default());
         }
         let local = self.basis.transpose() * u;
         let p = DVec2::new(local.x, local.z) * (self.radius / local.y);
         let edge = (self.half - p.abs().max_element()) / self.step;
         if edge <= 0. {
-            return (0., water, 0.);
+            return (0., water, 0., 0., Rim::default());
         }
         let scale = self.step.min(8.);
         let point = DVec3::new(p.x, 0., p.y) / scale;
@@ -210,8 +287,12 @@ impl Map {
         let wx = weights(uv.x - base.x);
         let wz = weights(uv.y - base.y);
         let mut river = 0.;
+        let mut channel_stage = None;
         let mut lake = 0.;
         let mut lake_head = 0.;
+        let mut basin_id = 0;
+        let mut inflow = DVec2::ZERO;
+        let mut mixing = 0.;
         let mut relief = 0.;
         let mut flow = DVec2::ZERO;
         for (j, b) in wz.into_iter().enumerate() {
@@ -239,9 +320,11 @@ impl Map {
                     flow += weight * DVec2::from(sample.velocity_m_s);
                 } else if sample.depth_m > 0. {
                     let head = self.bed[k] + sample.depth_m;
-                    if lake == 0. || (head - lake_head).abs() < 1e-5 {
+                    if weight > 0. && (lake == 0. || (head - lake_head).abs() < 1e-5) {
+                        if lake == 0. { basin_id = self.basins[k]; }
                         lake_head = head;
                         lake += weight;
+                        inflow += weight * DVec2::from(sample.velocity_m_s);
                     }
                 }
             }
@@ -251,7 +334,11 @@ impl Map {
             // both sides into that contour, even for an oblique approach.
             // The rising flank of the spline eases into the unflared river.
             let shore = (lake * 1.65).clamp(0., 1.);
-            (cut, water, above) = field.sample(warped, shore);
+            (cut, water, channel_stage) = field.sample(p, warped, shore, |uv| {
+                crate::terrain_workshop::hydrography::survey(uv, self.w, self.w, |k| {
+                    self.bed[k] + self.cut[k]
+                })
+            });
         }
         // Break up the lake contour by varying the supporting bed near its
         // rim. The spill plane stays level, including at stream mouths.
@@ -261,7 +348,8 @@ impl Map {
             t * t * (3. - 2. * t)
         };
         let soft = self.softness;
-        let join = ease(lake * 2.5) * soft;
+        let basin = ease(lake * 2.5);
+        let join = basin * soft;
         let mut shelf = 0.;
         if soft > 0. && lake > 0. {
             // Compress the surveyed relief on both sides of the strand.
@@ -275,15 +363,17 @@ impl Map {
         }
         cut += shelf + rim * self.incision.min(1.) * 0.095 * noise(point * 1.7, 931);
         let fade = edge.min(1.);
-        let cut = cut.min(self.incision) * fade;
+        let cut = cut.clamp(-self.incision, self.incision) * fade;
         if let Some(h) = bed {
             // A dry neighbour has negative clearance. Blending only positive
             // depths spreads a thin sheet over the whole spline footprint.
             let deficit = (1. - river - lake).max(0.) * 0.046 * self.incision;
             let channel = if channels.is_some() {
-                river = if water.depth_m > 0. { 1. } else { 0. };
+                let column = channel_stage.map_or(0., |level| level - h);
+                above = (-column).max(0.);
+                river = if column > 0. { 1. } else { 0. };
                 flow = DVec2::from(water.velocity_m_s);
-                water.depth_m * fade
+                column.max(0.)
             } else {
                 (water.depth_m - deficit).max(0.) * fade
             };
@@ -293,17 +383,17 @@ impl Map {
                 0.
             };
             water.depth_m = channel.max(inundation);
-            if soft > 0. && lake > 1e-6 {
+            if lake > 1e-6 {
                 let stage = lake_head - h;
-                // A signed dry tip clips at the spill plane. Blend stream
-                // velocity and surface height into the standing water.
-                let delta = channel - stage;
-                if channel > 0. && delta > 0. {
-                    water.depth_m = channel - join * delta.min(channel);
-                }
-                if water.depth_m <= 0. {
-                    above = (-stage).max(0.) / fade;
-                }
+                // The basin imposes its radial level regardless of bank
+                // softness. Only the momentum handoff uses the material.
+                let tip = channel_stage.map_or_else(
+                    || if channel > 0. { channel } else { stage },
+                    |level| level - h,
+                );
+                let signed = stage + (tip - stage).max(0.) * (1. - basin);
+                water.depth_m = signed.max(0.);
+                above = (-signed).max(0.);
                 if self.geology().is_some() {
                     let patch = noise(point * 0.62, 895);
                     let high = 0.58 + 0.29 * patch;
@@ -317,15 +407,53 @@ impl Map {
                     }
                 }
             }
-            if channel > 0. && river > 0. {
-                water.velocity_m_s = (flow * ((1. - join) * channel / water.depth_m.max(channel))).to_array();
+            let retained = if channel > 0. && river > 0. {
                 water.discharge_m3_s *= (1. - join) / river;
+                (1. - join) * channel / water.depth_m.max(channel)
             } else {
+                water.discharge_m3_s = 0.;
+                0.
+            };
+            // The channel and the jet describe the same flow across the
+            // overlap. Hand velocity over once, without adding discharge.
+            let jet = inflow * ((1. - retained) / lake.max(0.4));
+            if water.depth_m > 0. {
+                water.velocity_m_s = (flow * retained + jet).to_array();
+                mixing = jet.length() as f32;
+            } else {
+                water.velocity_m_s = [0.; 2];
                 water.discharge_m3_s = 0.;
             }
         }
-        (cut, water, above * fade)
+        let rim = if lake > 1e-6 && water.discharge_m3_s == 0. {
+            Rim::new(basin_id, lake)
+        } else {
+            Rim::default()
+        };
+        (cut, water, above, mixing, rim)
     }
+    // Use the very same warped footprint as the relief. Dry shore
+    // samples retain the signed distance below the resting lake plane.
+    pub(super) fn column(&self, u: DVec3, bed: f64) -> (Water, f64, f32, Rim) {
+        if self.detail > 0 {
+            let (_, water, above, mixing, rim) = self.profile(u, Some(bed));
+            return (water, water.depth_m - above, mixing, rim);
+        }
+        let water = self.water(u, bed);
+        let id = self.lake_id(u);
+        if id == 0 || water.discharge_m3_s > 0. {
+            return (water, water.depth_m, 0., Rim::default());
+        }
+        let i = id as usize - 1;
+        let clearance = if water.depth_m > 0. { water.depth_m } else {
+            (self.bed[i] + self.data.water[i].depth_m - bed).min(0.)
+        };
+        let weight = self.weights(u).unwrap().into_iter()
+            .filter(|&(j, _)| self.basins[j] == id).map(|(_, t)| t).sum();
+        let speed = DVec2::from(water.velocity_m_s).length() as f32;
+        (water, clearance, speed, Rim::new(id, weight))
+    }
+
     pub fn cut(&self, u: DVec3) -> f64 {
         if self.detail > 0 {
             return self.profile(u, None).0;
@@ -340,6 +468,9 @@ impl Map {
         let mut a = Water::default();
         if let Some(weights) = self.weights(u) {
             let mut lake_head: Option<f64> = None;
+            let mut lake_weight = 0.;
+            let mut river_weight = 0.;
+            let mut head_sum = 0.;
             for (i, t) in weights {
                 let v = self.data.water[i];
                 if let Some(layer) = v.bed && t > 0. {
@@ -348,6 +479,10 @@ impl Map {
                 if v.depth_m > 0. && v.discharge_m3_s == 0. && t > 1e-6 {
                     let head = self.bed[i] + v.depth_m;
                     lake_head = Some(lake_head.map_or(head, |h| h.min(head)));
+                    lake_weight += t;
+                } else if v.discharge_m3_s > 0. {
+                    head_sum += (self.bed[i] + v.depth_m) * t;
+                    river_weight += t;
                 }
                 a.depth_m += v.depth_m * t;
                 a.discharge_m3_s += v.discharge_m3_s * t;
@@ -355,13 +490,18 @@ impl Map {
                     a.velocity_m_s[k] += v.velocity_m_s[k] * t;
                 }
             }
-            // Interpolate the lake elevation across the bank, then clip
-            // against the actual bed. Interpolating depth alone lifts the
-            // shoreline on sloping triangles.
-            if let Some(head) = lake_head
-                && a.discharge_m3_s == 0.
-            {
+            // The coarse path interpolates baked levels over wet samples
+            // only. Dry terrain defines the intersection, never the stage.
+            if river_weight > 0. && self.data.channels.is_some() {
+                let level = (head_sum + lake_weight * lake_head.unwrap_or_default())
+                    / (river_weight + lake_weight);
+                a.depth_m = (level - bed).max(0.);
+            } else if let Some(head) = lake_head && river_weight == 0. {
                 a.depth_m = (head - bed).max(0.);
+            }
+            if a.depth_m == 0. {
+                a.velocity_m_s = [0.; 2];
+                a.discharge_m3_s = 0.;
             }
         }
         a
@@ -376,10 +516,10 @@ pub(super) struct BankSample {
 
 impl Map {
     pub(super) fn bank_sample(&self, u: DVec3, bed: f64) -> BankSample {
-        let (cut, water, _) = if self.detail > 0 {
+        let (cut, water, ..) = if self.detail > 0 {
             self.profile(u, Some(bed))
         } else {
-            (0., self.water(u, bed), 0.)
+            (0., self.water(u, bed), 0., 0., Rim::default())
         };
         BankSample { depth: water.depth_m, cut }
     }
@@ -393,21 +533,20 @@ impl Map {
         {
             return true;
         }
-        // The crest can be entirely dry. Resolve the transition from
-        // untouched soil to the carved bank even above the waterline.
+        // Grading can cross from fill to excavation in the middle of a
+        // smooth slope. A change in cut sign is not a shoreline.
         let channel = self.detail > 0 && self.data.channels.is_some();
         let bank = channel && low < self.incision * 0.35;
-        if bank && (a.cut > 0.) != (b.cut > 0.) {
-            return true;
-        }
         let shelf = self.geology().is_some() && length > self.step * 0.35;
-        if !(shelf || bank) || (a.cut.max(b.cut) <= 0. && !self.covers(mid, length)) {
+        if !(shelf || bank) || (a.cut == 0. && b.cut == 0. && !self.covers(mid, length)) {
             return false;
         }
         let cut = self.cut(mid);
         // Compare incision rather than absolute height so unrelated
         // hillside relief cannot consume the river's refinement budget.
-        (shelf && cut > 0.05) || (bank && (cut - (a.cut + b.cut) * 0.5).abs() > finest * 0.06)
+        let tolerance = if high > 0.001 { 0.06 } else { 0.25 };
+        (shelf && cut.abs() > 0.05)
+            || (bank && (cut - (a.cut + b.cut) * 0.5).abs() > finest * tolerance)
     }
 }
 
@@ -441,7 +580,9 @@ pub(super) fn refine(
                     continue;
                 }
                 let (left, right) = (banks[a as usize], banks[b as usize]);
-                if lip && (left.depth.min(right.depth) > 0.001 || left.cut.max(right.cut) <= 0.) {
+                // Only the wet/dry crossing needs the last half-step.
+                // Reserve capacity for rocks even on a wide graded bank.
+                if lip && (left.depth > 0.001) == (right.depth > 0.001) {
                     continue;
                 }
                 let key = (a.min(b), a.max(b));
@@ -450,10 +591,7 @@ pub(super) fn refine(
                     continue;
                 }
                 let mid = (u + v).normalize();
-                let split = if lip {
-                    left.depth.max(right.depth) > 0.001
-                        || (map.cut(mid) - (left.cut + right.cut) * 0.5).abs() > 0.07 * finest
-                } else if length <= map.step * 1.45 {
+                let split = lip || if length <= map.step * 1.45 {
                     map.split_bank(left, right, mid, length, finest)
                 } else {
                     map.covers(mid, length * 1.5)
@@ -524,6 +662,7 @@ pub(super) fn bed_vertex(rock: Lithology, bed: Bed, xz: DVec2) -> [f32; 3] {
 /// local frame. No edits to discharge, bed height or collision geometry.
 #[derive(Clone, Copy)]
 pub(crate) struct Obstacle {
+    pub trail_age: Option<f32>,
     pub seed: u64,
     pub center: glam::Vec3,
     pub velocity: glam::Vec3,
@@ -560,6 +699,7 @@ impl Map {
 
 impl Obstacle {
     fn breaking(self) -> f32 {
+        if self.trail_age.is_some() { return 0.; }
         wakes::fade((self.current.x.hypot(self.current.z) - 0.65) / 1.65)
             * wakes::fade((self.head / self.radius - 0.04) / 0.24)
     }
@@ -594,6 +734,7 @@ impl Obstacle {
                 .min(0.56 * radius).min(0.46 * depth).min(0.29) * gain
         } else { 0. };
         Some(Self {
+            trail_age: None,
             seed: u64::from(radius.to_bits()),
             center,
             velocity,
@@ -605,16 +746,18 @@ impl Obstacle {
     }
 }
 
-// Keep only wet faces of the resident ground. Projection and shading are
+// Keep wet faces and a narrow reserve for intermittent inundation. Projection and shading are
 // deferred to the current player frame, independent of the rain window.
 #[derive(Clone, Copy)]
 pub(super) struct Point {
+    rim: Rim,
     pos: glam::Vec3,
     normal: glam::Vec3,
     fall: f32,
     depth: f32,
     current: glam::Vec3,
     aeration: f32,
+    mixing: f32,
 }
 impl Point {
     // Keep vertical displacement radial even on a sloping reach.
@@ -636,14 +779,7 @@ pub(super) fn surface(
         .iter()
         .map(|p| {
             let (u, bed) = anchor.unproject(glam::Vec3::from(*p).as_dvec3());
-            let (_, v, above) = if map.detail > 0 {
-                map.profile(u, Some(bed))
-            } else {
-                (0., map.water(u, bed), 0.)
-            };
-            // Carry signed clearance across the last triangle. Clamping
-            // dry ends to zero would draw the contour along mesh edges.
-            let column = if v.depth_m > 0. { v.depth_m } else { -above };
+            let (v, column, inflow, rim) = map.column(u, bed);
             if let Some(g) = geology {
                 has_bed |= v.bed.is_some();
                 let p = map.basis.transpose() * u;
@@ -651,12 +787,20 @@ pub(super) fn surface(
                 layers.push(bed_vertex(g.rock, v.bed.unwrap_or_default(), xz));
             }
             let [x, z] = v.velocity_m_s;
+            // Surface rolls persist farther than breaking crests. Only a
+            // fast, shallow entry has enough head for visible entrained air.
+            let mixing = inflow / (inflow + 1.2);
+            let critical = (map.gravity * (column as f32).clamp(0.08, 1.2)).sqrt();
+            let impact = wakes::fade((inflow - 0.65 * critical) / critical.max(0.1))
+                * wakes::fade((column as f32 - 0.01) / 0.12);
             (
                 u,
                 bed + column,
                 column,
                 (to_tile * DVec3::new(x, 0., z)).as_vec3(),
-                map.aeration(v),
+                map.aeration(v).max(0.38 * impact),
+                mixing,
+                rim,
             )
         })
         .collect();
@@ -674,11 +818,19 @@ pub(super) fn surface(
             .map(|p| p.1)
             .min_by(f64::total_cmp)
         else {
+            // One elevation band above the still shoreline. Keep it in
+            // separate batches so calm lakes pay no extra draw/upload cost.
+            if let Some(id) = tri.iter().find_map(|&i| {
+                let p = points[i as usize];
+                (p.6.lake != 0 && p.2 > -3. * f64::from(p.6.gain)).then_some(p.6.lake)
+            }) {
+                wet.push((tri, id));
+            }
             continue;
         };
-        wet.push(tri);
+        wet.push((tri, 0));
         for &i in tri {
-            let (_, h, d, _, _) = &mut points[i as usize];
+            let (_, h, d, ..) = &mut points[i as usize];
             if *d >= 0. && *d <= 0.001 {
                 *h = h.min(head);
             }
@@ -691,7 +843,7 @@ pub(super) fn surface(
         return Vec::new();
     }
     let mut area = vec![glam::Vec3::ZERO; points.len()];
-    for &tri in &wet {
+    for &(tri, _) in &wet {
         if tri.iter().any(|&i| points[i as usize].2 <= 0.001) {
             continue;
         }
@@ -706,14 +858,14 @@ pub(super) fn surface(
     }
     // Group once in the immutable tile frame. The renderer can reject an
     // entire reach before transforming or uploading any of its vertices.
-    let mut blocks = std::collections::BTreeMap::<[i32; 2], Vec<Point>>::new();
-    for tri in wet {
+    let mut blocks = std::collections::BTreeMap::<([i32; 2], u32), Vec<Point>>::new();
+    for (tri, reserve) in wet {
         let [x, _, z] = g.positions[tri[0] as usize];
         let out = blocks
-            .entry([(x / 48.).floor() as i32, (z / 48.).floor() as i32])
+            .entry(([(x / 48.).floor() as i32, (z / 48.).floor() as i32], reserve))
             .or_default();
         for &i in tri {
-            let (u, h, d, current, aeration) = points[i as usize];
+            let (u, h, d, current, aeration, mixing, rim) = points[i as usize];
             let normal = (anchor.basis.transpose() * u).as_vec3();
             let n = area[i as usize];
             let speed = current.length();
@@ -724,21 +876,24 @@ pub(super) fn surface(
                 0.
             };
             out.push(Point {
+                rim,
                 pos: anchor.project(u, h).as_vec3(),
                 normal,
                 fall,
                 depth: d as f32,
                 current,
                 aeration,
+                mixing,
             });
         }
     }
     blocks
-        .into_values()
-        .map(|points| {
+        .into_iter()
+        .map(|((_, reserve), points)| {
             let bounds =
                 crate::render_visibility::Bounds::points(points.iter().map(|p| p.pos.to_array()));
             Batch {
+                reserve,
                 bounds,
                 points: Arc::new(points),
             }
@@ -747,6 +902,7 @@ pub(super) fn surface(
 }
 
 pub(super) struct Batch {
+    reserve: u32,
     bounds: crate::render_visibility::Bounds,
     points: Arc<Vec<Point>>,
 }
@@ -758,6 +914,8 @@ impl Batch {
 
 #[derive(Clone, Copy)]
 pub(super) struct Whitewater {
+    pub active_lake: u32,
+    pub hull: bool,
     pub foam: f32,
     pub air: f32,
 }
@@ -771,12 +929,74 @@ impl Whitewater {
 }
 
 #[derive(Clone)]
-pub(crate) struct Draw {
+pub(crate) enum Draw {
+    Moving(MovingWater),
+    Still(StillWater),
+}
+
+#[derive(Clone)]
+pub(crate) struct MovingWater {
     optics: Whitewater,
     bounds: crate::render_visibility::Bounds,
     rotation: glam::Quat,
     offset: glam::Vec3,
     points: Arc<Vec<Point>>,
+}
+
+/// A resident body of still water in the current render origin.
+#[derive(Clone)]
+pub(crate) struct StillWater {
+    bounds: crate::render_visibility::Bounds,
+    chunk: crate::render_earthwork::Chunk,
+}
+
+impl StillWater {
+    pub(crate) fn new(vertices: Vec<crate::render::Vertex>) -> Self {
+        let bounds = crate::render_visibility::Bounds::points(vertices.iter().map(|v| v.position));
+        let revision = crate::earthwork::drawn::next_revision();
+        Self {
+            bounds,
+            chunk: crate::render_earthwork::Chunk {
+                key: crate::render_earthwork::WATER | (1 << 58) | revision,
+                revision,
+                level: 0,
+                centre: bounds.centre(),
+                vertices: Arc::new(vertices),
+            },
+        }
+    }
+
+    pub(crate) fn draw(&self, offset: glam::Vec3) -> Draw {
+        let mut water = self.clone();
+        if offset != glam::Vec3::ZERO {
+            water.bounds = water.bounds.translated(offset);
+            water.chunk.centre += offset;
+            water.chunk.revision = crate::earthwork::drawn::next_revision();
+            for vertex in Arc::make_mut(&mut water.chunk.vertices) {
+                vertex.position = (glam::Vec3::from(vertex.position) + offset).to_array();
+            }
+        }
+        Draw::Still(water)
+    }
+
+    pub(crate) fn triangles(&self) -> usize {
+        self.chunk.vertices.len() / 3
+    }
+}
+
+/// Use the permanent-water shader with the signed water column at a terrain
+/// vertex. In the still-water format RGB is the optical tint, and a negative
+/// rest Y carries clarity in metres instead of the current's mixing strength.
+pub(crate) fn still_vertex(
+    position: [f32; 3],
+    column_m: f32,
+    color: [f32; 3],
+    clarity_m: f32,
+) -> crate::render::Vertex {
+    let mut vertex = crate::earthwork::vertex(position, [0., 1., 0.], color);
+    vertex.rest_position = [0., -clarity_m, 0.];
+    vertex.material_projection_weights = [1., column_m, 2.];
+    vertex
 }
 
 pub(super) fn draw<'a>(
@@ -794,6 +1014,10 @@ pub(super) fn draw<'a>(
         let offset = anchor.origin_in(current).as_vec3();
         let origin = rotation.inverse() * -offset;
         for batch in batches {
+            if batch.reserve != 0 && batch.reserve != optics.active_lake
+                && !(optics.hull && batch.bounds.distance_squared(origin) < 50. * 50.) {
+                continue;
+            }
             let mut bounds = batch.bounds;
             let mut points = batch.points.clone();
             if let Some(patch) = patch
@@ -804,23 +1028,27 @@ pub(super) fn draw<'a>(
                     if pos.length_squared() >= 132. * 132. || p.depth <= 0.001 {
                         continue;
                     }
-                    let rise =
-                        patch.rain_rise(current, pos) * ((132. - pos.length()) / 60.).min(1.);
-                    if rise > 0. {
+                    if let Some((depth, drift)) = patch.rain_layer(current, pos) {
+                        let fade = ((132. - pos.length()) / 60.).min(1.);
+                        let rise = depth * fade;
                         let q = &mut Arc::make_mut(&mut points)[i];
                         q.pos += rise * q.normal;
                         q.depth += rise;
+                        let added = rotation.inverse() * drift * fade;
+                        q.current += added;
+                        let speed = added.length();
+                        q.mixing = q.mixing.max(speed / (speed + 1.2));
                         bounds.include(q.pos);
                     }
                 }
             }
-            out.push(Draw {
+            out.push(Draw::Moving(MovingWater {
                 optics,
                 bounds,
                 rotation,
                 offset,
                 points,
-            });
+            }));
         }
     }
 }
@@ -833,6 +1061,12 @@ pub(crate) fn visible_chunks(
 ) {
     use std::sync::atomic::{AtomicU64, Ordering};
     static REV: AtomicU64 = AtomicU64::new(1);
+    out.extend(batches.iter().filter_map(|draw| {
+        let Draw::Still(water) = draw else { return None };
+        let mut bounds = water.bounds;
+        bounds.expand(0.12);
+        bounds.visible(vp, glam::Mat4::IDENTITY).then(|| water.chunk.clone())
+    }));
     let mut vertices = Vec::new();
     let mut key = crate::render_earthwork::WATER | (1 << 60);
     let mut flush = |vertices: &mut Vec<_>| {
@@ -849,17 +1083,19 @@ pub(crate) fn visible_chunks(
         key += 1;
     };
     for batch in batches {
-        let Draw {
+        let Draw::Moving(MovingWater {
             optics,
             rotation,
             offset,
             bounds,
             points,
-        } = batch;
+        }) = batch else { continue };
         let world = glam::Mat4::from_rotation_translation(*rotation, *offset);
-        let local = wakes.active() && bounds.distance_squared(rotation.inverse() * -*offset) < 96.*96.;
+        let distance2 = bounds.distance_squared(rotation.inverse() * -*offset);
+        let local = (wakes.active() && distance2 < 96.*96.)
+            || (optics.active_lake != 0 && distance2 < 28.*28.);
         let mut visible = *bounds;
-        if local { visible.expand(0.4); }
+        visible.expand(4.);
         if !visible.visible(vp, world) {
             continue;
         }
@@ -868,12 +1104,14 @@ pub(crate) fn visible_chunks(
                 let face = [0, 1, 2].map(|i| {
                     let p = tri[i];
                     Point {
+                        rim: p.rim,
                         pos: *rotation * p.pos + *offset,
                         normal: *rotation * p.normal,
                         fall: p.fall,
                         current: *rotation * p.current,
                         depth: p.depth,
                         aeration: p.aeration,
+                        mixing: p.mixing,
                     }
                 });
                 // A 48 m batch can straddle the camera. All descendants
@@ -881,7 +1119,7 @@ pub(crate) fn visible_chunks(
                 let mut area = crate::render_visibility::Bounds::points(
                     face.iter().map(|p| p.pos.to_array()),
                 );
-                area.expand(0.4);
+                area.expand(4.);
                 if !area.visible(vp, glam::Mat4::IDENTITY) {
                     continue;
                 }
@@ -896,7 +1134,8 @@ pub(crate) fn visible_chunks(
                 (*rotation * p.surface_normal()).to_array(),
                 (*rotation * p.current).to_array(),
             );
-            v.rest_position = [0.; 3];
+            v.material = p.rim.packed();
+            v.rest_position = [0., p.mixing, 0.];
             v.material_projection_weights = optics.weights(p.depth, p.aeration, p.aeration);
             vertices.push(v);
             if vertices.len() == 393216 {

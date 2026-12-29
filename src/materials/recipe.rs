@@ -22,6 +22,9 @@ pub enum Mapping {
     Fiber { repeats: u16 },
     /// Seam-free source-rest projection, with weights from the rest surface normal.
     Triplanar,
+    /// Metric projections on the rest mesh, Y up on both vertical planes.
+    /// Each plane carries its own relief and parallax footprint.
+    Mesh,
 }
 impl Mapping {
     fn is_planar(&self) -> bool {
@@ -162,6 +165,8 @@ fn no_edge(value: &f32) -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Recipe {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adaptive: Option<super::adaptive::Settings>,
     #[serde(default, skip_serializing_if = "no_edge")]
     pub edge_darkening: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -192,6 +197,7 @@ pub struct Recipe {
 impl Default for Recipe {
     fn default() -> Self {
         Self {
+            adaptive: None,
             edge_darkening: 0.,
             anti_tiling: None,
             anatomy: None,
@@ -219,6 +225,17 @@ pub struct Fixed {
     /// Complete box-filtered mip chain, largest first, texel centers, wrap repeat.
     pub samples: Arc<Vec<Sample>>,
 }
+
+/// Derived detail for a planar terrain atlas. Its base height channel carries
+/// the blend mask and the source image uses a separate, repeating UV domain.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlanarOverlay {
+    pub(crate) program: Arc<Procedural>,
+    pub(crate) coordinates: [f32; 4],
+}
+
+const PLANAR_OVERLAY: u32 = 1 << 31;
+const PLANAR_OVERLAY_WORDS: u64 = 5;
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Procedural {
@@ -249,6 +266,18 @@ impl Procedural {
             return Err(invalid(
                 "Fiber mapping requires a positive integer repeat count",
             ));
+        }
+        if let Some(s) = r.adaptive {
+            s.validate()?;
+            if r.mapping != Mapping::Mesh {
+                return Err(invalid("Adaptive materials require mesh mapping"));
+            }
+        }
+        if r.mapping == Mapping::Mesh
+            && (r.base.response[2] != 1. || r.layers.iter().any(|l| l.target.response[2] != 1.)
+                || self.fixed.as_ref().is_some_and(|f| f.samples.iter().any(|s| s.response[2] != 1.)))
+        {
+            return Err(invalid("Mesh projection requires an opaque material"));
         }
         if r.mapping == Mapping::Triplanar
             && (r.anatomy.is_some()
@@ -479,7 +508,7 @@ impl Procedural {
             })
     }
     pub fn sample_rest(&self, rest: [f32; 3], footprint: f32) -> Sample {
-        if self.recipe.mapping == Mapping::Triplanar {
+        if matches!(self.recipe.mapping, Mapping::Triplanar | Mapping::Mesh) {
             return self.sample_triplanar(rest, [1.; 3], footprint);
         }
         self.recipe.anatomy.as_ref().map_or_else(
@@ -489,24 +518,48 @@ impl Procedural {
     }
     /// Explicit normal for rest-space queries; sample_rest uses equal weights when absent.
     pub fn sample_triplanar(&self, p: [f32; 3], normal: [f32; 3], footprint: f32) -> Sample {
+        self.sample_mesh(p, normal, footprint, [0.; 3])
+    }
+    /// Coordinates and normal in projection frame, interpolated per-vertex masks.
+    pub fn sample_mesh(
+        &self,
+        p: [f32; 3],
+        normal: [f32; 3],
+        footprint: f32,
+        masks: [f32; 3],
+    ) -> Sample {
         let scale = normal
             .iter()
             .map(|n| n.abs())
             .fold(0f32, f32::max)
             .max(1e-30);
         let w = normal.map(|n| (n.abs() / scale).powi(4));
+        let w = if self.recipe.adaptive.is_some() {
+            w.map(|x| x + (x * x - x) * masks[2])
+        } else {
+            w
+        };
         let total = w.iter().sum::<f32>().max(1e-20);
         let tile = self.recipe.tile_size;
         let fp = footprint / tile[0].min(tile[1]);
         let mut out = Sample::zeroed_value();
+        let side = if self.recipe.mapping == Mapping::Mesh {
+            [p[2] / tile[0], p[1] / tile[1]]
+        } else {
+            [p[1] / tile[0], p[2] / tile[1]]
+        };
         for (uv, weight) in [
-            ([p[1] / tile[0], p[2] / tile[1]], w[0]),
+            (side, w[0]),
             ([p[0] / tile[0], p[2] / tile[1]], w[1]),
             ([p[0] / tile[0], p[1] / tile[1]], w[2]),
         ] {
             out.add_scaled(self.sample(uv, fp), weight / total);
         }
-        out
+        if self.recipe.adaptive.is_some() {
+            super::adaptive::finish(out, masks)
+        } else {
+            out
+        }
     }
     pub fn instance(&self, id: &str) -> Option<Self> {
         if self.fixed.is_some() || !self.recipe.unique_instances {
@@ -711,7 +764,7 @@ impl Recipe {
         {
             return super::stochastic::SCENE_VERSION;
         }
-        if self.mapping == Mapping::Triplanar || self.layers.iter().any(|l| l.field == Field::Moss)
+        if matches!(self.mapping, Mapping::Triplanar | Mapping::Mesh) || self.layers.iter().any(|l| l.field == Field::Moss)
         {
             return 131;
         }
@@ -853,10 +906,8 @@ pub(crate) fn storage_bytes(
 ) -> u64 {
     let mut seen = std::collections::BTreeSet::new();
     let mut bytes = 0u64;
-    for m in source {
-        if let Some(p) = &m.procedural
-            && seen.insert(Arc::as_ptr(p) as usize)
-        {
+    for p in source.iter().flat_map(super::Material::programs) {
+        if seen.insert(Arc::as_ptr(p) as usize) {
             bytes = bytes
                 .saturating_add(96)
                 .saturating_add(p.fixed.as_ref().map_or(
@@ -877,7 +928,8 @@ pub(crate) fn storage_bytes(
             }
         }
     }
-    bytes.max(16)
+    let overlays = source.iter().filter(|m| m.planar_overlays.iter().any(Option::is_some)).count() as u64;
+    bytes.saturating_add(overlays * PLANAR_OVERLAY_WORDS * 16).max(16)
 }
 pub(crate) fn pack(source: &[super::Material]) -> (Vec<super::GpuMaterial>, Vec<[f32; 4]>) {
     pack_gpu(source, &Default::default())
@@ -889,128 +941,128 @@ pub(crate) fn pack_gpu(
     let mut data = Vec::new();
     let mut table = Vec::with_capacity(source.len());
     let mut offsets = std::collections::BTreeMap::new();
-    for material in source {
-        let mut gpu = super::GpuMaterial::from(material);
-        if let Some(p) = &material.procedural {
-            let fixed_slot = p
-                .fixed
-                .as_ref()
-                .and_then(|f| crate::render::fixed_materials::slot(slots, f));
-            let key = Arc::as_ptr(p) as usize;
-            let (offset, anatomy) = *offsets.entry(key).or_insert_with(|| {
-                let offset = data.len() as u32;
-                let r = &p.recipe;
-                data.push([
-                    if let Mapping::Fiber { repeats } = r.mapping {
-                        1. / f32::from(repeats)
-                    } else {
-                        r.tile_size[0]
-                    },
-                    r.tile_size[1],
-                    if r.mapping == Mapping::Triplanar {
-                        4.
-                    } else if !r.mapping.is_planar() {
-                        3.
-                    } else {
-                        match r.plane {
-                            super::Plane::Xy => 0.,
-                            super::Plane::Xz => 1.,
-                            super::Plane::Yz => 2.,
-                        }
-                    },
-                    u8::from(r.relief == Relief::Parallax) as f32,
-                ]);
-                data.push([
-                    p.height_m(),
-                    if r.edge_darkening > 0. {
-                        -r.edge_darkening
-                    } else {
-                        f32::from(r.view_steps)
-                    },
-                    f32::from(r.shadow_steps),
-                    u8::from(r.normal_filter == NormalFilter::Pixel) as f32,
-                ]);
-                data.extend([r.base.color_roughness, r.base.response, r.base.emission]);
-                data.push([
-                    f32::from((r.seed & 65535) as u16),
-                    r.layers.len() as f32,
-                    f32::from((r.seed >> 16) as u16),
-                    if let Some(rock) = &r.rock {
-                        if rock.version >= 2 { 3. } else { 2. }
-                    } else if r.marble.is_some() {
-                        1.
-                    } else {
-                        0.
-                    },
-                ]);
-                if let Some(slot) = fixed_slot {
-                    data[offset as usize + 5] = slot;
-                    if slot[3] > 0.5 {
-                        data[offset as usize + 4] = p.fixed.as_ref().unwrap().samples[0].emission;
-                    }
-                } else if let Some(f) = &p.fixed {
-                    for s in f.samples.iter() {
-                        data.extend([s.color_roughness, s.response, s.emission]);
-                    }
+    for p in source.iter().flat_map(super::Material::programs) {
+        let fixed_slot = p
+            .fixed
+            .as_ref()
+            .and_then(|f| crate::render::fixed_materials::slot(slots, f));
+        let key = Arc::as_ptr(p) as usize;
+        offsets.entry(key).or_insert_with(|| {
+            let offset = data.len() as u32;
+            let r = &p.recipe;
+            data.push([
+                if let Mapping::Fiber { repeats } = r.mapping {
+                    1. / f32::from(repeats)
                 } else {
-                    if let Some(rock) = &r.rock {
-                        data.extend(rock.packed());
-                    } else if let Some(m) = &r.marble {
-                        data.extend(m.packed());
+                    r.tile_size[0]
+                },
+                r.tile_size[1],
+                if r.adaptive.is_some() {
+                    6.
+                } else if r.mapping == Mapping::Mesh {
+                    5.
+                } else if r.mapping == Mapping::Triplanar {
+                    4.
+                } else if !r.mapping.is_planar() {
+                    3.
+                } else {
+                    match r.plane {
+                        super::Plane::Xy => 0.,
+                        super::Plane::Xz => 1.,
+                        super::Plane::Yz => 2.,
                     }
-                    for l in &r.layers {
-                        data.extend([
-                            [
-                                match l.field {
-                                    Field::Noise => 0.,
-                                    Field::Ridged => 1.,
-                                    Field::Cells => 2.,
-                                    Field::Bricks => 3.,
-                                    Field::Waves => 4.,
-                                    Field::Moss => 5.,
-                                },
-                                f32::from(l.frequency[0]),
-                                f32::from(l.frequency[1]),
-                                f32::from((l.seed & 65535) as u16),
-                            ],
-                            [
-                                f32::from(l.octaves),
-                                l.warp,
-                                f32::from((l.seed >> 16) as u16),
-                                f32::from(l.warp_frequency[0] * 256 + l.warp_frequency[1]),
-                            ],
-                            [
-                                l.threshold[0],
-                                l.threshold[1],
-                                l.strength,
-                                u8::from(l.invert) as f32,
-                            ],
-                            l.target.color_roughness,
-                            l.target.response,
-                            l.target.emission,
-                        ]);
-                    }
+                },
+                u8::from(r.relief == Relief::Parallax) as f32,
+            ]);
+            data.push([
+                p.height_m(),
+                if r.edge_darkening > 0. {
+                    -r.edge_darkening
+                } else {
+                    f32::from(r.view_steps)
+                },
+                f32::from(r.shadow_steps),
+                u8::from(r.normal_filter == NormalFilter::Pixel) as f32,
+            ]);
+            data.extend([r.base.color_roughness, r.base.response, r.base.emission]);
+            data.push([
+                f32::from((r.seed & 65535) as u16),
+                r.layers.len() as f32,
+                f32::from((r.seed >> 16) as u16),
+                if let Some(rock) = &r.rock {
+                    if rock.version >= 2 { 3. } else { 2. }
+                } else if r.marble.is_some() {
+                    1.
+                } else {
+                    0.
+                },
+            ]);
+            if let Some(slot) = fixed_slot {
+                data[offset as usize + 5] = slot;
+                if slot[3] > 0.5 {
+                    data[offset as usize + 4] = p.fixed.as_ref().unwrap().samples[0].emission;
                 }
-                if let Some(settings) = &r.anti_tiling {
-                    let relative = data.len() as u32 - offset + 2;
-                    data[offset as usize][3] = relative as f32;
-                    data.push([
-                        (settings.seed & 65535) as f32,
-                        (settings.seed >> 16) as f32,
-                        settings.blend_power,
-                        u8::from(settings.rotate) as f32,
+            } else if let Some(f) = &p.fixed {
+                for s in f.samples.iter() {
+                    data.extend([s.color_roughness, s.response, s.emission]);
+                }
+            } else {
+                if let Some(rock) = &r.rock {
+                    data.extend(rock.packed());
+                } else if let Some(m) = &r.marble {
+                    data.extend(m.packed());
+                }
+                for l in &r.layers {
+                    data.extend([
+                        [
+                            match l.field {
+                                Field::Noise => 0.,
+                                Field::Ridged => 1.,
+                                Field::Cells => 2.,
+                                Field::Bricks => 3.,
+                                Field::Waves => 4.,
+                                Field::Moss => 5.,
+                            },
+                            f32::from(l.frequency[0]),
+                            f32::from(l.frequency[1]),
+                            f32::from((l.seed & 65535) as u16),
+                        ],
+                        [
+                            f32::from(l.octaves),
+                            l.warp,
+                            f32::from((l.seed >> 16) as u16),
+                            f32::from(l.warp_frequency[0] * 256 + l.warp_frequency[1]),
+                        ],
+                        [
+                            l.threshold[0],
+                            l.threshold[1],
+                            l.strength,
+                            u8::from(l.invert) as f32,
+                        ],
+                        l.target.color_roughness,
+                        l.target.response,
+                        l.target.emission,
                     ]);
                 }
-                let anatomy = if let Some(d) = &r.anatomy {
-                    let at = data.len() as u32;
-                    data.extend(d.packed(r.height_m));
-                    at
-                } else {
-                    0
-                };
-                (offset, anatomy)
-            });
-            gpu.procedural = [
+            }
+            if let Some(settings) = &r.anti_tiling {
+                let relative = data.len() as u32 - offset + 2;
+                data[offset as usize][3] = relative as f32;
+                data.push([
+                    (settings.seed & 65535) as f32,
+                    (settings.seed >> 16) as f32,
+                    settings.blend_power,
+                    u8::from(settings.rotate) as f32,
+                ]);
+            }
+            let anatomy = if let Some(d) = &r.anatomy {
+                let at = data.len() as u32;
+                data.extend(d.packed(r.height_m));
+                at
+            } else {
+                0
+            };
+            [
                 if fixed_slot.is_some() {
                     3
                 } else if p.fixed.is_some() {
@@ -1021,7 +1073,33 @@ pub(crate) fn pack_gpu(
                 offset,
                 p.fixed.as_ref().map_or(0, |f| u32::from(f.resolution)),
                 anatomy,
-            ];
+            ]
+        });
+    }
+    for material in source {
+        let mut gpu = super::GpuMaterial::from(material);
+        if let Some(p) = &material.procedural {
+            gpu.procedural = offsets[&(Arc::as_ptr(p) as usize)];
+            if material.planar_overlays.iter().any(Option::is_some) {
+                let at = data.len() as u32;
+                for overlay in &material.planar_overlays {
+                    if let Some(overlay) = overlay {
+                        data.push(offsets[&(Arc::as_ptr(&overlay.program) as usize)].map(|v| v as f32));
+                        data.push(overlay.coordinates);
+                    } else {
+                        data.extend([[0.; 4]; 2]);
+                    }
+                }
+                // Integer halves survive the float buffer without precision loss or NaNs.
+                let [x, z] = material.planar_overlay_tile;
+                data.push([
+                    (x & 0xffff) as f32,
+                    (z & 0xffff) as f32,
+                    (x >> 16) as f32,
+                    (z >> 16) as f32,
+                ]);
+                gpu.procedural[3] = at | PLANAR_OVERLAY;
+            }
         }
         table.push(gpu);
     }

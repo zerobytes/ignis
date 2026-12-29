@@ -56,6 +56,29 @@ contracts. Setting snapshot age is distinct from a continuous gameplay clock.
 
 ## Tools and persistence
 
+### Fixed bark for repeated trees
+
+`settings.bark_material` accepts an opaque triplanar or fiber material recipe and a
+fixed resolution. The standard material baker produces mipmapped colour,
+roughness, height and indirect occlusion. The compiler samples in plant-local
+rest space. Fiber coordinates follow the longitudinal parameter and a circular
+frame of each axis. Junctions blend those coordinates across their collars. The existing image and geometry LODs retain the wood material.
+Choose this fixed bake where the tree does not require the tissue-age model
+of `settings.surface`.
+
+Species profile2 axis rules accept `wood_surface`. Generated organs receive
+the same contour edit used by the botanical authoring tools. Provide contour
+stations in source metres and use material height for smaller fibres. Omit
+the field for rules that should use the default tapered tube. Rule controls
+`junction_refinement` and `junction_flow` use the native graft solver.
+
+An independent moss coat on generated wood inherits the wood's wind and
+contact response. The renderer uses the authored bark and coat together
+inside the plant bounds and paired generator levels farther away. Cluster
+selection remains available on independent wood surfaces. The wood's wind
+profile carries stem and limb bending. Leaf flutter and shoot eddies belong
+to the foliage profile.
+
 The Vegetation panel exposes “Superfície viva · casca e envelhecimento”:
 local metre scales, blend distance, initial radius reference, surface maturation,
 young/mature relief, radial response, authorial wetness, grid, preview/apply/cancel

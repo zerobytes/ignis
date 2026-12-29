@@ -28,6 +28,7 @@ struct Influence {
 pub(crate) struct Wakes {
     cells: Vec<Vec<Influence>>,
     active: bool,
+    hull_waves: bool,
 }
 
 fn cell(x: f32) -> usize {
@@ -40,9 +41,10 @@ pub(super) fn fade(x: f32) -> f32 {
 }
 
 impl Wakes {
-    pub(crate) fn prepare(&mut self, bodies: &[Obstacle], seconds: f32) {
-        self.active = false;
-        if bodies.is_empty() {
+    pub(crate) fn prepare(&mut self, bodies: &[Obstacle], seconds: f32, hull_waves: bool) {
+        self.hull_waves = hull_waves;
+        self.active = hull_waves;
+        if bodies.is_empty() && !hull_waves {
             return;
         }
         self.cells.resize_with(SIDE * SIDE, Vec::new);
@@ -83,21 +85,34 @@ impl Wakes {
     }
 
     fn nearby(&self, p: Vec2) -> &[Influence] {
+        if !self.active { return &[]; }
         &self.cells[cell(p.y) * SIDE + cell(p.x)]
     }
 
     // An edge's two neighbours must agree on every midpoint, including
     // across batch boundaries. Never use face centres or camera direction.
-    fn split(&self, a: Point, b: Point) -> bool {
+    fn split(&self, a: Point, b: Point, lake: u32) -> bool {
         let mid = (a.pos.xz() + b.pos.xz()) * 0.5;
         let dist2 = mid.length_squared();
         if dist2 > 32. * 32. {
             return false;
         }
         let len2 = a.pos.xz().distance_squared(b.pos.xz());
+        // The beach is coarser than the permanent waterline. Refine
+        // the moving front on the same edges even without any bodies.
+        if lake != 0 && (a.rim.lake == lake || b.rim.lake == lake)
+            && dist2 < 23.*23. && a.depth.min(b.depth) < 3.
+            && len2 > (0.27 + 0.00065 * dist2).powi(2) {
+            return true;
+        }
         let floor = 0.032 + dist2 * 0.0015;
         if len2 <= floor * floor {
             return false;
+        }
+        // Resolve the travelling field even after the last foam patch has
+        // disappeared. The texture supplies finer slopes beyond this radius.
+        if self.hull_waves && len2 > (0.38 + 0.0016 * dist2).powi(2) {
+            return true;
         }
         self.nearby(mid).iter().any(|influence| {
             let o = &influence.body;
@@ -150,6 +165,19 @@ impl Wakes {
                     let h = (-k * a * a - m * b * b).exp();
                     Vec3::new(h, -2. * k * a * h, -2. * m * b * h)
                 };
+                if let Some(age) = b.trail_age {
+                    // Only the bubbles follow the old stern samples. Heights
+                    // and normals now travel independently in the wave field.
+                    let cross = v.abs() - (0.88 + 1.85 * age);
+                    let shoulder = lobe(u, cross, 1.3, 7.) - 0.48 * lobe(u, cross + 0.51, 1.3, 6.);
+                    let wash = lobe(u, v, 1.3, 2.4 / (1. + age)).x * (-1.65 * age).exp();
+                    let amount = support * b.blockage;
+                    bubbles += amount * (0.33 * shoulder.x.max(0.) + 0.92 * wash);
+                    caps += amount * (0.42 * shoulder.x.max(0.) + 0.28 * wash);
+                    agitation += amount * (wash + shoulder.x.abs());
+                    change += axis * (amount * wash * 2.);
+                    continue;
+                }
                 // Keep the stagnation mound attached to the upstream face.
                 // The breaking waves start beside the obstacle, so their
                 // troughs cannot cancel the mound or whiten its whole face.
@@ -239,7 +267,8 @@ impl Wakes {
             (p.current + Vec3::new(change.x, 0., change.y) * scale).to_array(),
         );
         let grad = (slope * scale).clamp_length_max(1.45);
-        vertex.rest_position = [grad.x, agitation.min(1.), grad.y];
+        vertex.material = p.rim.packed();
+        vertex.rest_position = [grad.x, agitation.min(1.).max(p.mixing), grad.y];
         let air = p.aeration + (1. - p.aeration) * (bubbles * scale).min(1.);
         let foam = p.aeration + (1. - p.aeration) * (caps * scale).min(1.);
         vertex.material_projection_weights = optics.weights(p.depth + dy, air, foam);
@@ -253,7 +282,7 @@ impl Wakes {
 
     fn refine(&self, tri: [&Corner; 3], levels: u8, optics: Whitewater, out: &mut Vec<Vertex>) {
         if levels > 0 {
-            let marked = [0, 1, 2].map(|i| self.split(tri[i].point, tri[(i + 1) % 3].point));
+            let marked = [0, 1, 2].map(|i| self.split(tri[i].point, tri[(i + 1) % 3].point, optics.active_lake));
             let count = marked.iter().filter(|&&v| v).count();
             if count > 0 {
                 let start = match count {
@@ -265,12 +294,14 @@ impl Wakes {
                 let mid = |a: &Corner, b: &Corner| {
                     let (a, b) = (a.point, b.point);
                     let point = Point {
+                        rim: a.rim.midpoint(b.rim),
                         pos: (a.pos + b.pos) * 0.5,
                         normal: (a.normal + b.normal) * 0.5,
                         fall: (a.fall + b.fall) * 0.5,
                         depth: (a.depth + b.depth) * 0.5,
                         current: (a.current + b.current) * 0.5,
                         aeration: (a.aeration + b.aeration) * 0.5,
+                        mixing: (a.mixing + b.mixing) * 0.5,
                     };
                     Corner { point, vertex: self.vertex(point, optics) }
                 };

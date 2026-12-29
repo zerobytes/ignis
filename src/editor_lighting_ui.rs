@@ -161,6 +161,7 @@ pub(super) fn controls(ui: &mut egui::Ui, service: &Service, commands: &mut Vec<
                                 extent: 16.,
                                 resolution: 1024,
                                 bias: 0.002, receiver_plane_bias: false,
+                                caster_padding_meters: 0., edge_fade_meters: 0.,
                             });
                             changed = true;
                         }
@@ -177,7 +178,7 @@ pub(super) fn controls(ui: &mut egui::Ui, service: &Service, commands: &mut Vec<
                                 egui::ComboBox::from_id_salt("shadow_resolution")
                                     .selected_text(format!("{} px", shadow.resolution))
                                     .show_ui(ui, |ui| {
-                                        for res in [512, 1024, 2048] {
+                                        for res in [512, 1024, 2048, 4096] {
                                             changed |= ui
                                                 .selectable_value(
                                                     &mut shadow.resolution,
@@ -212,6 +213,7 @@ pub(super) fn controls(ui: &mut egui::Ui, service: &Service, commands: &mut Vec<
                                 })
                                 .changed();
                                 changed |= ui.checkbox(&mut shadow.receiver_plane_bias, "Corrigir inclinação do receptor").changed();
+                                changed |= shadow_coverage(ui, shadow);
                             });
                         }
                     });
@@ -307,6 +309,7 @@ fn source_controls(ui: &mut egui::Ui, light: &mut crate::model::Light) -> bool {
             let mut enabled = light.shadow.is_some();
             let mut shadow = light.shadow.clone().unwrap_or(DirectionalShadow {
                 center: [0.; 3], extent: 16., resolution: 1024, bias: 0.002, receiver_plane_bias: false,
+                caster_padding_meters: 0., edge_fade_meters: 0.,
             });
             let mut shadow_changed = ui.checkbox(&mut enabled, "Sombras direcionais").changed();
             ui.add_enabled_ui(enabled, |ui| {
@@ -315,18 +318,29 @@ fn source_controls(ui: &mut egui::Ui, light: &mut crate::model::Light) -> bool {
                 shadow_changed |= design_ui::field(ui, "Meia largura · m", |ui| ui.add(egui::Slider::new(&mut shadow.extent, 0.25..=256.).logarithmic(true))).changed();
                 design_ui::field(ui, "Resolução", |ui| {
                     egui::ComboBox::from_id_salt("resolution").selected_text(format!("{} px", shadow.resolution)).show_ui(ui, |ui| {
-                        for res in [512,1024,2048] {
+                        for res in [512,1024,2048,4096] {
                             shadow_changed |= ui.selectable_value(&mut shadow.resolution, res, format!("{res} px")).changed();
                         }
                     });
                 });
                 shadow_changed |= design_ui::field(ui, "Bias de profundidade", |ui| ui.add(design_ui::Scrub::new(&mut shadow.bias).range(0.0..=0.01).speed(0.00001).fixed_decimals(6))).changed();
                 shadow_changed |= ui.checkbox(&mut shadow.receiver_plane_bias, "Corrigir inclinação do receptor").changed();
-                ui.small(format!("Texel: {:.2} mm · bias na direção da luz: {:.2} mm", 2000.*shadow.extent/shadow.resolution as f32, 1000.*shadow.bias*(4.*shadow.extent-0.01)));
+                shadow_changed |= shadow_coverage(ui, &mut shadow);
+                ui.small(format!("Texel: {:.2} mm · bias na direção da luz: {:.2} mm", 2000.*shadow.extent/shadow.resolution as f32, 1000.*shadow.bias*(4.*shadow.extent+shadow.caster_padding_meters-0.01)));
                 ui.small("Cobertura menor melhora o detalhe, mas objetos fora do volume deixam de receber sombra. O filtro atual é PCF 3×3.");
             });
             if shadow_changed { light.shadow = enabled.then_some(shadow); changed = true; }
         });
     });
     changed
+}
+
+fn shadow_coverage(ui: &mut egui::Ui, shadow: &mut DirectionalShadow) -> bool {
+    let padding_changed = design_ui::field(ui, "Margem para oclusores", |ui| {
+        ui.add(egui::Slider::new(&mut shadow.caster_padding_meters, 0. ..=2048.).suffix(" m"))
+    }).changed();
+    let fade_changed = design_ui::field(ui, "Suavizar borda", |ui| {
+        ui.add(egui::Slider::new(&mut shadow.edge_fade_meters, 0. ..=shadow.extent).suffix(" m"))
+    }).changed();
+    padding_changed || fade_changed
 }

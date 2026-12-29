@@ -1,5 +1,7 @@
 //! Native spline/frame compiler; stable material addresses precede triangles.
 use super::*;
+mod collar;
+mod trunk;
 mod moss_growth;
 mod moss_layer;
 mod moss_habitat;
@@ -1298,6 +1300,7 @@ fn joint_ports(j: &Joint) -> Vec<(usize, f64)> {
 fn tube(
     b: &mut Builder,
     pose: &Pose,
+    collar: Option<collar::Port>,
     index: usize,
     recipe: &Recipe,
     joints: &[Joint],
@@ -1308,7 +1311,7 @@ fn tube(
     // its polygon to stay within it; shaped and surfaced wood keeps its own.
     let plain = pose.wood_surface.is_none() && !super::root_sections::shaped(pose);
     // Tubes meeting a junction keep the ring the junction stitches to.
-    let joined = joints.iter().any(|j| {
+    let joined = collar.is_some_and(|port| port.sewn) || joints.iter().any(|j| {
         j.parent == index
             || j.child == index
             || j.incoming(index).is_some()
@@ -1345,7 +1348,8 @@ fn tube(
         .map_or(recipe.settings.axis_samples as usize, |s| {
             s.samples as usize
         });
-    let start = joints.iter().find_map(|j| j.incoming(index)).unwrap_or(0.);
+    let incoming = joints.iter().find_map(|j| j.incoming(index));
+    let start = incoming.or(collar.map(|port| port.start)).unwrap_or(0.);
     let end = joints
         .iter()
         .find(|j| j.parent == index && j.terminal)
@@ -1355,6 +1359,9 @@ fn tube(
         .filter(|j| j.parent == index && !j.basal)
         .map(|j| (j.lo, j.hi))
         .collect();
+    if collar.is_some() && (incoming.is_some() || start >= end || windows.iter().any(|w| w.0 <= start)) {
+        return Err(invalid("Branch collar overlaps another woody junction"));
+    }
     // Keep exact collar parameters/addresses. A regular sample very close to
     // one can round to the same f32 ring: face() then drops collapsed triangles,
     // leaving two unstitched boundaries. Omit only that redundant grid sample.
@@ -1486,7 +1493,7 @@ fn tube(
         }
     }
     for (i, flip) in [(0, true), (rings.len() - 1, false)] {
-        if (flip && start > 0.) || (!flip && end < 1.) {
+        if (flip && (incoming.is_some() || collar.is_some_and(|port| port.sewn))) || (!flip && end < 1.) {
             continue;
         }
         let u = coordinates[i];
@@ -1706,7 +1713,13 @@ fn stitch(b: &mut Builder, j: &Joint, poses: &[Pose], recipe: &Recipe) -> Result
     for &[a, c, d] in &mesh.geometry.triangles {
         b.face(map[a as usize], map[c as usize], map[d as usize], j.parent)?;
     }
-    if flow {
+    if flow
+        || recipe
+            .settings
+            .bark_material
+            .as_ref()
+            .is_some_and(super::surface::BarkMaterial::follows_axes)
+    {
         let mut coordinates = vec![DVec3::ZERO; mesh.geometry.positions.len()];
         for boundary in &mesh.boundaries {
             for &i in &boundary.vertices {
@@ -1740,6 +1753,18 @@ fn stitch(b: &mut Builder, j: &Joint, poses: &[Pose], recipe: &Recipe) -> Result
 fn wood_coordinate(v: &Vertex, poses: &[Pose], recipe: &Recipe) -> [f32; 3] {
     let p = &poses[v.organ];
     let angle = v.local.z.atan2(v.local.y);
+    if recipe
+        .settings
+        .bark_material
+        .as_ref()
+        .is_some_and(super::surface::BarkMaterial::follows_axes)
+    {
+        return [
+            (angle.sin() * p.radius) as f32,
+            (v.u * p.length) as f32,
+            (angle.cos() * p.radius) as f32,
+        ];
+    }
     if recipe.wood_details.is_some() {
         let a = p.wood_surface.as_ref().map_or(angle, |s| {
             let a = super::wood_details::grain_angle(s, &p.patches, v.u, angle);
@@ -2294,10 +2319,17 @@ fn within_tolerance(last: usize, fits: impl Fn(usize, usize, usize) -> bool) -> 
 fn bundle_skin(
     b: &mut Builder,
     skin: &super::wood_bundle::Skin,
+    ports: &BTreeMap<usize, collar::Port>,
     poses: &[Pose],
     recipe: &Recipe,
 ) -> Result<()> {
-    let surface = skin.mesh()?;
+    let mut surface = skin.mesh()?;
+    if let Some(cfg) = &recipe.settings.cable_network {
+        trunk::shape(&mut surface, poses, recipe, cfg)?;
+    }
+    if !ports.is_empty() {
+        return collar::join(b, poses, recipe, ports, surface);
+    }
     let mut indices = Vec::with_capacity(surface.positions.len());
     for (j, point) in surface.positions.into_iter().enumerate() {
         let (organ, u) = surface.sites[j];
@@ -2347,6 +2379,9 @@ impl Detail {
         let mut r = recipe.clone();
         let e = self.tolerance;
         if let Some(c) = r.settings.cable_network.as_mut() {
+            if e >= c.cell_m / 8. {
+                c.trunk_quality = cable_network::TrunkQuality::Economy;
+            }
             c.error_m = c.error_m.max(e);
             c.cell_m = c.cell_m.max(8. * e);
             // Section structure finer than the level resolves is smoothed out,
@@ -2431,11 +2466,23 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
             j.basal || !j.root_ports.is_empty() || poses[j.child].radius > LOOSE_JOINT * d.tolerance
         });
     }
+    let mut ports = BTreeMap::new();
     let mut builders = [Builder::new(), Builder::new()];
     for (i, p) in poses.iter().enumerate() {
         if p.width == 0. {
             if skin.as_ref().is_none_or(|s| !s.axes[i]) {
-                tube(&mut builders[0], p, i, recipe, &joints, detail)?;
+                // Both sides of a shared rim use the same arc-length station.
+                let collar = recipe.settings.cable_network.as_ref().and_then(|cfg| {
+                    let parent = &poses[p.parent?];
+                    (cfg.branch_flare > 0.
+                        && recipe.source.organs[parent.source].id == cfg.stem
+                        && recipe.source.organs[p.source].connection != Connection::Basal)
+                        .then(|| collar::Port::new(p, parent, recipe, cfg, detail))
+                });
+                if let Some(port) = collar.filter(|port| port.sewn) {
+                    ports.insert(i, port);
+                }
+                tube(&mut builders[0], p, collar, i, recipe, &joints, detail)?;
             }
         } else {
             lamina(&mut builders[1], p, i, recipe, detail)?;
@@ -2466,7 +2513,7 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
         }
     }
     if let Some(skin) = &skin {
-        bundle_skin(&mut builders[0], skin, &poses, recipe)?;
+        bundle_skin(&mut builders[0], skin, &ports, &poses, recipe)?;
     }
     if builders.iter().map(|b| b.positions.len()).sum::<usize>() > MAX_VERTICES
         || builders.iter().map(|b| b.triangles.len()).sum::<usize>() > MAX_TRIANGLES
@@ -2543,7 +2590,29 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
         let geometry = meshes::Geometry {
             positions: b.positions,
             triangles: b.triangles,
-            material_edge: None, material_coordinates: if i == 0 && surface.is_some() {
+            material_edge: None,
+            material_coordinates: if i == 0
+                && recipe
+                    .settings
+                    .bark_material
+                    .as_ref()
+                    .is_some_and(super::surface::BarkMaterial::follows_axes)
+            {
+                Some(
+                    b.vertices
+                        .iter()
+                        .enumerate()
+                        .map(|(index, v)| {
+                            b.flow_coordinates
+                                .get(&(index as u32))
+                                .copied()
+                                .unwrap_or_else(|| wood_coordinate(v, &poses, recipe))
+                        })
+                        .collect(),
+                )
+            } else if i == 0 && recipe.settings.bark_material.is_some() {
+                None
+            } else if i == 0 && surface.is_some() {
                 anatomical_coordinates.take()
             } else if !b.flow_coordinates.is_empty()
                 || recipe.wood_details.is_some()
@@ -2598,7 +2667,7 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
                         p
                     })
                 } else {
-                    recipe.settings.leaf_pattern
+                    recipe.settings.leaf_pattern.filter(|_| recipe.settings.broadleaf.is_none())
                 },
                 reflectance: Some(crate::materials::Reflectance {
                     roughness: if i == 0 { 0.85 } else { 0.62 },
@@ -2606,7 +2675,7 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
                     metallic: 0.,
                 }),
                 // Leaf blades are thin: sun behind them shows through.
-                transmission: if i == 0 { 0. } else { LEAF_TRANSMISSION },
+                transmission: if i == 0 { 0. } else { recipe.settings.broadleaf.map_or(LEAF_TRANSMISSION, |m|m.transmission()) },
                 ..Default::default()
             },
             rig: None,
@@ -2653,6 +2722,12 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
             ..Default::default()
         };
     }
+    if let Some(bark) = &recipe.settings.bark_material {
+        document.assets[0].material = crate::materials::Material {
+            procedural: Some(bark.build()?),
+            ..Default::default()
+        };
+    }
     document.assets[0].material.rain = Some(crate::materials::wet::Receiver::Bark);
     document.assets[1].material.rain = Some(crate::materials::wet::Receiver::Leaf);
     document.assets[1].material.season_color = recipe.settings.phenology.as_ref().and_then(|b|b.color());
@@ -2665,7 +2740,13 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
     // How the stems bend in the wind, from their thickness; worked out once
     // here so every level and the runtime only apply it.
     if let Some(wind) = plant_wind(&poses, recipe) {
-        document.assets[0].material.plant_wind = Some(wind);
+        // Wood follows the wind-loaded stem and limbs. Leaf flutter and
+        // shoot eddies should not distort the solid bark between them.
+        document.assets[0].material.plant_wind = Some(crate::materials::PlantWind {
+            flutter: 0.,
+            tips: 0.,
+            ..wind
+        });
         document.assets[1].material.plant_wind = Some(wind);
         if recipe.version >= super::contact::RECIPE_VERSION {
             for (i, asset) in document.assets.iter_mut().enumerate() {
@@ -2676,6 +2757,10 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
     super::reproduction::append(recipe, &poses, &mut document)?;
     if let Some(layer) = &mut moss_layer {
         layer.asset = document.assets.len();
+        let bark = &document.assets[0].material;
+        for coating in &mut layer_document.assets {
+            super::moss_layer::inherit_support(&mut coating.material, bark);
+        }
         document.assets.extend(layer_document.assets);
         document.instances.extend(layer_document.instances);
     }
@@ -2895,18 +2980,59 @@ pub fn foliage_templates(recipe: &Recipe, poses: &[Pose]) -> Result<Vec<FoliageT
         if p.width > 0. && p.length > 0.
             && let Shape::Blade { fold, cup, outline, .. } = &recipe.source.organs[p.source].shape
         {
-            let key = serde_json::to_string(&(fold, cup, outline)).map_err(|e| invalid(e.to_string()))?;
+            let key = if recipe.settings.broadleaf.is_some() {
+                String::new()
+            } else {
+                serde_json::to_string(&(fold, cup, outline)).map_err(|e| invalid(e.to_string()))?
+            };
             organs.entry(key).or_default().push(i);
         }
     }
     let mut out = vec![];
     for members in organs.values() {
+        let placements = members
+            .iter()
+            .map(|&i| {
+                let q = &poses[i];
+                let f = q.at(0.);
+                let rotation = DQuat::from_mat3(&DMat3::from_cols(f.t, f.n, f.b())).normalize();
+                [f.p.x as f32, f.p.y as f32, f.p.z as f32, q.length as f32,
+                 rotation.x as f32, rotation.y as f32, rotation.z as f32, rotation.w as f32]
+            }).collect();
+        if let Some(model) = recipe.settings.broadleaf {
+            out.push(FoliageTemplate {
+                geometry: model.geometry(true),
+                distant: model.geometry(false),
+                tufts: vec![],
+                card_reach: 1.,
+                placements,
+            });
+            continue;
+        }
         let mut by_length = members.clone();
         by_length.sort_by(|a, b| poses[*a].length.total_cmp(&poses[*b].length));
         let model = by_length[by_length.len() / 2];
-        let pose = &poses[model];
+        // Use a species frame for needles, independent of the median
+        // placement's bend, seed and position (including f32 rounding).
+        let mut canonical;
+        let pose = if let Some([length, width, diameter]) = recipe.settings.needle_model_m
+            && matches!(recipe.source.organs[poses[model].source].shape,
+                Shape::Blade { outline: Outline::Needles { .. }, .. })
+        {
+            canonical = poses[model].clone();
+            canonical.samples = vec![
+                Frame { p: DVec3::ZERO, t: DVec3::X, n: DVec3::Y },
+                Frame { p: DVec3::X * length, t: DVec3::X, n: DVec3::Y },
+            ];
+            canonical.length = length;
+            canonical.width = width;
+            canonical.radius = 0.5 * diameter;
+            &canonical
+        } else {
+            &poses[model]
+        };
         let base = pose.at(0.);
-            let leaf = |detail: Option<Detail>| -> Result<meshes::Geometry> {
+        let leaf = |detail: Option<Detail>| -> Result<meshes::Geometry> {
             let mut b = Builder::new();
             lamina(&mut b, pose, model, recipe, detail)?;
             Ok(meshes::Geometry {
@@ -2964,24 +3090,6 @@ pub fn foliage_templates(recipe: &Recipe, poses: &[Pose]) -> Result<Vec<FoliageT
                 });
             }
         }
-        let placements = members
-            .iter()
-            .map(|&i| {
-                let q = &poses[i];
-                let f = q.at(0.);
-                let rotation = DQuat::from_mat3(&DMat3::from_cols(f.t, f.n, f.b())).normalize();
-                [
-                    f.p.x as f32,
-                    f.p.y as f32,
-                    f.p.z as f32,
-                    q.length as f32,
-                    rotation.x as f32,
-                    rotation.y as f32,
-                    rotation.z as f32,
-                    rotation.w as f32,
-                ]
-            })
-            .collect();
         out.push(FoliageTemplate { geometry, distant, tufts, card_reach, placements });
     }
     Ok(out)

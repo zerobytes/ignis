@@ -138,9 +138,11 @@ pub fn shadow_view_projection(light: &Light) -> Option<Mat4> {
         Vec3::Y
     };
     let extent = shadow.extent;
+    let padding = shadow.caster_padding_meters;
+    let eye = center - direction * extent * 2. - direction * padding;
     Some(
-        Mat4::orthographic_rh(-extent, extent, -extent, extent, 0.01, extent * 4.)
-            * Mat4::look_at_rh(center - direction * extent * 2., center, up),
+        Mat4::orthographic_rh(-extent, extent, -extent, extent, 0.01, extent * 4. + padding)
+            * Mat4::look_at_rh(eye, center, up),
     )
 }
 
@@ -210,6 +212,8 @@ fn scene_bindings(
         layout,
         entries: &[
             volume, linear, joints,
+            wgpu::BindGroupEntry { binding: 22, resource: wgpu::BindingResource::TextureView(&channel.print_view) },
+            wgpu::BindGroupEntry { binding: 21, resource: wgpu::BindingResource::TextureView(&channel.wave_view) },
             wgpu::BindGroupEntry { binding: 20, resource: wgpu::BindingResource::TextureView(&channel.view) },
             wgpu::BindGroupEntry {
                 binding: 0,
@@ -283,12 +287,24 @@ fn scene_bindings(
     })
 }
 
+// Submerged blades bend in both the camera and shadow passes.
+const CONTACT_WAVES_LAYOUT: wgpu::BindGroupLayoutEntry = wgpu::BindGroupLayoutEntry {
+    binding: 21,
+    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+    ty: wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        view_dimension: wgpu::TextureViewDimension::D2,
+        multisampled: false,
+    },
+    count: None,
+};
+
 fn depth_bindings(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     uniform: &wgpu::Buffer,
-    materials: &wgpu::Buffer,
-    procedural: &wgpu::Buffer,
+    materials: (&wgpu::Buffer, &wgpu::Buffer),
+    channel: &channel::Gpu,
     contact: &plant_contact::Volume,
     fixed: &fixed_materials::Gpu,
 ) -> wgpu::BindGroup {
@@ -299,16 +315,20 @@ fn depth_bindings(
         entries: &[
             volume, linear, joints,
             wgpu::BindGroupEntry {
+                binding: CONTACT_WAVES_LAYOUT.binding,
+                resource: wgpu::BindingResource::TextureView(&channel.wave_view),
+            },
+            wgpu::BindGroupEntry {
                 binding: 0,
                 resource: uniform.as_entire_binding(),
             },
             wgpu::BindGroupEntry {
                 binding: 3,
-                resource: materials.as_entire_binding(),
+                resource: materials.0.as_entire_binding(),
             },
             wgpu::BindGroupEntry {
                 binding: 8,
-                resource: procedural.as_entire_binding(),
+                resource: materials.1.as_entire_binding(),
             },
             wgpu::BindGroupEntry {
                 binding: 9,
@@ -582,6 +602,9 @@ const SCENE_ATMOSPHERE: u16 = 32;
 const SCENE_IMPOSTORS: u16 = 64;
 const SCENE_GUIDES: u16 = 128;
 const SCENE_PLANT_IMAGES: u16 = 256;
+const SCENE_FOLIAGE: u16 = 512;
+const SCENE_WOOD: u16 = 1024;
+const SCENE_STATIC: u16 = 2048;
 const SCENE_ALL: u16 = u16::MAX;
 /// Timestamp label of one part of the split scene pass.
 fn scene_part_label(part: u16) -> &'static str {
@@ -589,6 +612,9 @@ fn scene_part_label(part: u16) -> &'static str {
         SCENE_BOXES => "scene_boxes",
         SCENE_EARTHWORK => "scene_earthwork",
         SCENE_INSTANCES => "scene_instances",
+        SCENE_FOLIAGE => "scene_foliage",
+        SCENE_WOOD => "scene_wood",
+        SCENE_STATIC => "scene_static_clusters",
         SCENE_SURFACES => "scene_surface_fields",
         SCENE_PLANT_IMAGES => "scene_plant_images",
         SCENE_COLLECTIVE => "scene_collective_lod",
@@ -923,10 +949,12 @@ impl Renderer {
                     count: None,
                 },
                 fixed_texture_layout(20),
+                fixed_texture_layout(22),
                 fixed_texture_layout(9),
                 fixed_texture_layout(10),
                 fixed_texture_layout(11),
                 fixed_sampler_layout(),
+                CONTACT_WAVES_LAYOUT,
                 plant_contact::LAYOUT[0], plant_contact::LAYOUT[1], plant_contact::LAYOUT[2],
                 crate::world_ambient::texture_layout(13),
                 crate::world_ambient::texture_layout(14),
@@ -1012,6 +1040,7 @@ impl Renderer {
                 fixed_texture_layout(10),
                 fixed_texture_layout(11),
                 fixed_sampler_layout(),
+                CONTACT_WAVES_LAYOUT,
                 plant_contact::LAYOUT[0], plant_contact::LAYOUT[1], plant_contact::LAYOUT[2],
             ],
         });
@@ -1019,8 +1048,8 @@ impl Renderer {
             &device,
             &depth_layout,
             &uniform,
-            &material_buffer,
-            &procedural_buffer,
+            (&material_buffer, &procedural_buffer),
+            &channel,
             &contact,
             &fixed_materials,
         );
@@ -1571,7 +1600,7 @@ impl Renderer {
                         &self.device,
                         &self.queue,
                         &scene.mesh_lods.generated,
-                        &scene.meshes.source,
+                        &scene.meshes,
                         &generated.clustered,
                     );
                 } else {
@@ -1997,8 +2026,8 @@ impl Renderer {
                     &self.device,
                     &self.depth_layout,
                     &self.uniform,
-                    &self.material_buffer,
-                    &self.procedural_buffer,
+                    (&self.material_buffer, &self.procedural_buffer),
+                    &self.channel,
                     &self.contact,
                     &self.fixed_materials,
                 );
@@ -2085,7 +2114,7 @@ impl Renderer {
                 forward,
             )
         };
-        let grass = scene.meshes.planet_grass.as_ref();
+        let grass = scene.meshes.planet_grass.as_ref().filter(|g| g.planar_origin.is_none());
         // Local ground cover shares one wind sample per view. The sky only uses xyz.
         let mut breeze = Vec3::ZERO;
         if (!scene.earthwork.is_empty() || !scene.meshes.perennial.is_empty()) && let Some(source) = &scene.meshes.wind {
@@ -2103,7 +2132,9 @@ impl Renderer {
                 light: [light[0], light[1], light[2], scene.light.ambient],
                 shadow_settings: shadow.map_or([0.; 4], |s| {
                     [
-                        1.,
+                        // Integral part enables shadows. The fraction is the
+                        // edge fade in shadow-map UV, at most half the map.
+                        1. + s.edge_fade_meters / (2. * s.extent),
                         s.bias,
                         1. / s.resolution as f32,
                         f32::from(s.receiver_plane_bias),
@@ -2256,7 +2287,12 @@ impl Renderer {
                     [a, b * metric, 0., 0.]
                 },
                 channel_metric: scene.meshes.channel_materials.as_ref().map_or([0.;4], |m|m.metric),
-                water_film: scene.meshes.water_film.as_deref().copied().unwrap_or_else(crate::planet::wet::Gpu::zeroed),
+                water_film: scene.meshes.water_film.as_deref().copied().unwrap_or_else(|| {
+                    let mut film = crate::planet::wet::Gpu::zeroed();
+                    // Authored liquid sites can flow even without weather or wind.
+                    film.water[1] = scene.meshes.water_seconds;
+                    film
+                }),
                 weather_sky: scene.meshes.weather_sky.map_or([0.; 4], |[r,g,b]| [r,g,b,1.]),
                 plant_wind: scene.meshes.plant_wind.as_ref().map_or([[0.; 4]; 4], |a| a.head),
                 plant_air: scene.meshes.plant_wind.as_ref().map_or([[0.; 4]; PLANT_AIR_VEC4S], |a| {
@@ -2278,6 +2314,15 @@ impl Renderer {
                 ],
             }),
         );
+        self.channel.upload_tracks(&self.queue, &scene.meshes.snow_tracks);
+        if let Some(samples) = &scene.meshes.contact_waves {
+            let n = samples.len().isqrt() as u32;
+            self.queue.write_texture(
+                self.channel.waves.as_image_copy(), bytemuck::cast_slice(samples.as_slice()),
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n*8), rows_per_image: None },
+                wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
+            );
+        }
         let mut combined;
         let chunks = if scene.meshes.perennial.is_empty() {
             &scene.earthwork
@@ -2286,6 +2331,7 @@ impl Renderer {
             self.channel.wakes.prepare(
                 &scene.meshes.current_obstacles,
                 scene.meshes.water_film.as_ref().map_or(0., |film| film.water[1]),
+                !scene.meshes.vehicle_vertices.is_empty() && scene.meshes.contact_waves.is_some(),
             );
             crate::planet::hydrography::visible_chunks(
                 &scene.meshes.perennial, vp, &self.channel.wakes, &mut combined,
@@ -2300,6 +2346,15 @@ impl Renderer {
         );
         let mut dirty = self.geometry.update(&self.visibility.boxes);
         // Keep this dynamic geometry out of the static forest's bounds cache.
+        if !scene.meshes.vehicle_vertices.is_empty() {
+            let start = self.geometry.vertices.len();
+            self.geometry.vertices.extend_from_slice(&scene.meshes.vehicle_vertices);
+            let end = self.geometry.vertices.len();
+            let range = start as u32..end as u32;
+            self.visibility.box_camera.push(range.clone());
+            self.visibility.box_shadow.push(range);
+            dirty = Some(dirty.map_or(start, |span| span.start)..end);
+        }
         if let Some(c) = &scene.meshes.contact && !c.walker.is_empty() {
             let start = self.geometry.vertices.len();
             self.geometry.vertices.extend_from_slice(&c.walker);
@@ -2546,7 +2601,9 @@ impl Renderer {
             if self
                 .planet_grass
                 .as_ref()
-                .is_none_or(|(hash, c, _)| *hash != grass.source_hash || *c != grass.config)
+                .is_none_or(|(hash, c, field)| *hash != grass.source_hash
+                    || *c != grass.config
+                    || field.has_block_styles() != grass.block_styles.is_some())
             {
                 self.planet_grass = Some((
                     grass.source_hash,
@@ -2731,6 +2788,9 @@ impl Renderer {
                 (SCENE_BOXES, !self.visibility.box_camera.is_empty()),
                 (SCENE_EARTHWORK, self.earthwork.drawn()),
                 (SCENE_INSTANCES, true),
+                (SCENE_FOLIAGE, self.plant_foliage.as_ref().is_some_and(|f| f.active())),
+                (SCENE_WOOD, self.plant_clusters.as_ref().is_some_and(|c| c.active())),
+                (SCENE_STATIC, self.static_clusters.is_some()),
                 (
                     SCENE_SURFACES,
                     self.surface_field.is_some() || self.planet_grass.is_some(),
@@ -2822,15 +2882,15 @@ impl Renderer {
                     &self.distant_buffer,
                     &self.distant_index_buffer,
                 );
-                if let Some(leaves) = &self.plant_foliage {
-                    leaves.draw(&mut pass, &self.bind_group, reverse);
-                }
-                if let Some(wood) = &self.plant_clusters {
-                    wood.draw(&mut pass, &self.bind_group, reverse);
-                }
-                if let Some(clusters) = &self.static_clusters {
-                    clusters.draw(&mut pass, &self.bind_group, reverse);
-                }
+            }
+            if parts & SCENE_FOLIAGE != 0 && let Some(leaves) = &self.plant_foliage {
+                leaves.draw(&mut pass, &self.bind_group, reverse);
+            }
+            if parts & SCENE_WOOD != 0 && let Some(wood) = &self.plant_clusters {
+                wood.draw(&mut pass, &self.bind_group, reverse);
+            }
+            if parts & SCENE_STATIC != 0 && let Some(clusters) = &self.static_clusters {
+                clusters.draw(&mut pass, &self.bind_group, reverse);
             }
             if parts & SCENE_SURFACES != 0 {
                 if let Some(field) = &self.surface_field {

@@ -81,6 +81,9 @@ impl Engine {
                     "Inspection flight requires a player with a character controller",
                 ));
             }
+            if let Some(world) = self.simulation.planet.as_mut() {
+                world.boat = None;
+            }
             self.inspection_flight = Some(State {
                 config: c,
                 reference: self.simulation.actors.reference(a as u16),

@@ -1,5 +1,14 @@
 # Sombras direcionais — EAF-80
 
+## Cobertura de paisagem
+
+`Light.shadow.extent` é a meia largura do mapa. `caster_padding_meters`
+estende o volume na direção do sol para incluir oclusores acima ou a montante
+da área de jogo. `edge_fade_meters` reduz gradualmente a sombra de superfície
+junto às bordas laterais. Os dois parâmetros começam em zero e estão no painel
+de luz e em `set_light`. O renderizador também aceita mapas de 4096 × 4096.
+O bias continua normalizado pela profundidade total do volume.
+
 ## Correção opcional do receptor — EAF-208
 
 `Light.shadow.receiver_plane_bias: true` corrige a profundidade de comparação

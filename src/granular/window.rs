@@ -548,6 +548,8 @@ impl Lab {
             resolution: 1024,
             bias: 0.0015,
             receiver_plane_bias: true,
+            caster_padding_meters: 0.,
+            edge_fade_meters: 0.,
         });
         frame.selection_mesh = self
             .hovered

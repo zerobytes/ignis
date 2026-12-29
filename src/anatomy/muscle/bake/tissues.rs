@@ -5,6 +5,7 @@ mod contact;
 mod grid;
 mod maps;
 mod pelvic;
+mod skin;
 mod surface;
 use self::grid::{Boundary, Grid};
 use super::*;
@@ -26,6 +27,7 @@ enum Layer {
     DeepAdipose,
     #[default]
     SuperficialAdipose,
+    Skin,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -33,6 +35,8 @@ enum Layer {
 pub(super) struct Tissues {
     /// Outermost compartment to publish. All boundaries are cumulative.
     layer: Layer,
+    /// Optional skin controls, only for layer "skin".
+    skin: Option<skin::Skin>,
     /// Adult external anatomy in the pelvic frame. Omit for a neutral study.
     adult_pelvis: Option<AdultPelvis>,
     /// Regional contrast and specialized deposition controls.
@@ -70,6 +74,7 @@ impl Default for Tissues {
     fn default() -> Self {
         Self {
             layer: Layer::default(),
+            skin: None,
             adult_pelvis: None,
             maps: Maps::default(),
             bust: None,
@@ -89,6 +94,12 @@ impl Default for Tissues {
 impl Tissues {
     pub(super) fn validate(&self, atlas: &[Bundle]) -> Result<()> {
         self.maps.validate()?;
+        if let Some(skin) = self.skin {
+            if !matches!(self.layer, Layer::Skin) {
+                return Err(invalid("skin controls require layer skin"));
+            }
+            skin.validate()?;
+        }
         if let Some(bust) = &self.bust {
             bust.validate()?;
         }
@@ -134,6 +145,7 @@ impl Tissues {
     }
     pub(super) fn color(&self) -> [f32; 3] {
         match self.layer {
+            Layer::Skin => [0.72, 0.78, 0.82],
             Layer::Interstitial => [0.64, 0.29, 0.19],
             Layer::Fascia => [0.63, 0.74, 0.78],
             Layer::DeepAdipose => [0.82, 0.40, 0.11],
@@ -191,7 +203,10 @@ impl Tissues {
                 // fascial bed to the posed medial half of the fan only.
                 let shoulder = body.at(b.path[3].joint);
                 let xf = sample.xf[b.path[0].joint];
-                let clavicle = recipe.clavicle(shoulder);
+                let mut clavicle = recipe.clavicle(shoulder);
+                if let Some(profile) = recipe.trunk_depth {
+                    clavicle = clavicle.map(|p| profile.point(p));
+                }
                 let across = xf.transform_vector3(Vec3::X);
                 let deep = xf.transform_vector3(Vec3::Z);
                 let medial = &poses[0].rings[..=N / 2];
@@ -213,6 +228,7 @@ impl Tissues {
                 );
             }
         }
+        let depth_at = |y| recipe.trunk_depth.map_or(1., |profile| profile.factor(y));
         // The thoracoabdominal cavity is occupied before connective fill.
         // Stay inside the ribs and move each station with its own vertebra.
         sources.sweep(
@@ -230,7 +246,7 @@ impl Tissues {
                 Ring {
                     centre: xf.transform_point3(vec3(0., body.at(j).y, -0.003)),
                     u: xf.transform_vector3(Vec3::X * width),
-                    v: xf.transform_vector3(Vec3::Z * depth),
+                    v: xf.transform_vector3(Vec3::Z * depth * depth_at(body.at(j).y)),
                 }
             }),
             self.deposit("abdomen", ""),
@@ -261,7 +277,7 @@ impl Tissues {
                     Ring {
                         centre: xf.transform_point3(vec3(side * edge * 0.57, body.at(j).y, -0.006)),
                         u: xf.transform_vector3(Vec3::X * (edge * 0.43)),
-                        v: xf.transform_vector3(Vec3::Z * depth),
+                        v: xf.transform_vector3(Vec3::Z * depth * depth_at(body.at(j).y)),
                     }
                 }),
                 self.deposit("abdomen", ""),
@@ -290,7 +306,7 @@ impl Tissues {
             .map(|(j, width, back)| {
                 let xf = sample.xf[j];
                 let pivot = body.at(j);
-                let depth = (back - pivot.z) * 0.5;
+                let depth = (back * depth_at(pivot.y) - pivot.z) * 0.5;
                 Ring {
                     centre: xf.transform_point3(pivot + Vec3::Z * depth),
                     u: xf.transform_vector3(Vec3::X * width * recipe.bone_girth.sqrt()),
@@ -312,7 +328,7 @@ impl Tissues {
                 Ring {
                     centre: xf.transform_point3(centre),
                     u: xf.transform_vector3(Vec3::X * radius),
-                    v: xf.transform_vector3(Vec3::Z * (radius * 1.18)),
+                    v: xf.transform_vector3(Vec3::Z * (radius * 1.18 * depth_at(centre.y))),
                 }
             }),
             self.deposit("neck", ""),
@@ -445,8 +461,14 @@ impl Tissues {
             }
             measure("fascia", &field);
         }
+        // Keep only the regional label through adipose allocation.
+        let regions = matches!(self.layer, Layer::Skin)
+            .then(|| deposits.iter().map(|d| d.region).collect::<Vec<_>>());
         let mut composition = None;
-        if matches!(self.layer, Layer::DeepAdipose | Layer::SuperficialAdipose) {
+        if matches!(
+            self.layer,
+            Layer::DeepAdipose | Layer::SuperficialAdipose | Layer::Skin
+        ) {
             if let Some(percent) = self.body_fat_percent {
                 composition = Some(self.allocate(
                     percent,
@@ -488,7 +510,7 @@ impl Tissues {
                 }
             }
         }
-        let geometry = grid.extract(field, recipe.scale_m, pelvis.as_ref(), &contact)?;
+        let mut geometry = grid.extract(field, recipe.scale_m, pelvis.as_ref(), &contact)?;
         let mut settings = json!(self);
         if self.body_fat_percent.is_none() {
             settings["deep_mm"] = json!(self.deep_mm.unwrap_or(3.));
@@ -501,6 +523,14 @@ impl Tissues {
         let mut report = json!({"settings":settings,"cell_mm":grid.pitch*recipe.scale_m*1000.,
             "dimensions":grid.dims,"estimated_increment_cm3":volumes,"static_pose":true,
             "regions":atlas.iter().map(|b|(b.zone,self.deposit(b.zone,"").weight)).collect::<BTreeMap<_,_>>()});
+        if let Some(labels) = regions {
+            report["skin"] = self.skin.unwrap_or_default().cover(
+                &mut geometry,
+                &grid,
+                &labels,
+                recipe.scale_m,
+            )?;
+        }
         if let Some(summary) = composition {
             report["composition"] = summary;
         }

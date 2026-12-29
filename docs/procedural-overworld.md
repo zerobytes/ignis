@@ -31,6 +31,91 @@ MCP can load the document with `load_overworld { path }`, read the active
 coordinates and tile set with `inspect_overworld`, and query the generator
 with `sample_overworld { points }` for up to 4,096 canonical positions.
 Queries use the horizontal coordinates and leave the tile set unchanged.
-This release supports one local
-player. Persistent world edits, saved progression, multiplayer, and
+This release supports one local player. Persistent world edits, saved progression, multiplayer, and
 transitions to a dungeon are separate runtime contracts.
+
+## Rendering
+
+The overworld `light` uses the same directional light, shadow, environment
+probe and atmospheric layers as scene rendering. With `appearance.shadow_follows_player`,
+the shadow center becomes an offset from the player. The projection advances
+in texel-aligned steps so static shadows can be reused as the player walks.
+`appearance.weather_lighting` adds the native sky and cloud controls.
+`inspect_overworld` reports the resolved shadow and cloud cover.
+Set `appearance.near_clip_meters` between 0.01 and 1 m to tune the camera's
+near plane. A larger value gives distant surfaces more depth precision while
+clipping geometry closer to the eye. Inspection flight and explicit capture
+settings can override the world default.
+
+An optional `appearance.terrain_variation` Surface draft in the range −1 to 1
+controls the blend between each biome's two ground colors. A biome's `surface`
+can add exposed colors on steeper faces and set roughness. Slopes at tile edges
+use the same neighboring heights on both sides. `appearance.terrain_detail`
+adds a standard Ignis detail layer in padded atlas UV coordinates.
+Water in an overworld uses Ignis hydrography. A biome's `water_level_meters`
+sets the standing water elevation wherever that biome dominates. The depth
+comes from the resident terrain triangles, including the shoreline where
+the water meets the bed. These surfaces use the same wave shading,
+screen-space reflections, refraction and depth-dependent absorption as
+permanent water on a planet.
+
+`water_appearance` can set the deep-water linear RGB `color` and
+`clarity_m` (0.05–100 metres). The older material fields still load in
+version-1 worlds. Hydrography takes its optical appearance from the biome's
+color and clarity, and its depth from terrain. Overworld biome rules supply
+standing water levels. Watersheds, rainfall runoff and shallow-water
+dynamics belong to the planetary runtime.
+
+`inspect_overworld` reports the water renderer and the resident water
+batch and triangle counts.
+
+`appearance.ground_cover` lays a tileable material over terrain selected by
+the `biomes` strength map. `diffuse`, `arm` and `displacement` refer to
+matching square PNGs in the project root. The renderer uses linearized color,
+roughness, indirect occlusion and height for shading. `width_meters` is a
+power of two from 1 to 32 so neighboring terrain cells share the image phase.
+`relief_meters` controls the strength of shading relief. `patch_meters` sets the
+size of natural variations in the coverage, which also thins on steep faces.
+An optional `grass_suppression` between 0 and 1 reduces planting under this
+cover. The material shares one mip chain across tiles and blends into their
+existing terrain. Relief is evaluated in shading on the existing mesh.
+
+## Vegetation
+
+The optional `vegetation` field refers to a root-relative ecology document.
+It lists native `.ignis-species` files and seeds for shared templates. The
+templates can feed the same projected botanical representations as a planet
+population. Derived templates are cached below `artifacts/overworld-vegetation`
+and regenerated after a change to the profile, seed or engine build.
+`impostor_pixels` selects 128 or 256 pixels per view for this ecology.
+Both sizes keep the same 64 views and the same projected selection rules.
+
+Each layer defines metres per resident cell, candidates per axis, a resident
+radius and a continuous patch field. Its rules multiply the biome weights by
+elevation, slope, patch cover and water-depth bands. An optional `biome_weight`
+band applies to the combined weight of the biomes listed in a rule. Its four
+thresholds define the rise, plateau and fall, each within 0–1. This allows
+plants that need interior conditions to thin gradually at biome edges.
+Dry terrain can use a different set of plants from shallow water within the
+same biome. Plant roots
+land on the rendered terrain triangles. Placement is deterministic by global
+cell and seed. Incoming cells are independent, and neighboring cells keep their
+existing plants when the residency window moves.
+
+The renderer shares template geometry. Projected detail selection and wind use
+the existing botanical paths. The planting layers are presentation instances
+with independent residency budgets. The overworld terrain and rock colliders
+continue to be owned by the surface runtime.
+
+An ecology can also include a `grass` field with a regional grass `profile`,
+native foliage and optional plume recipes, biome occupancy weights and a wind
+response. Its six generated blade levels use the same renderer as planetary
+grass. The planar adapter samples the resident terrain triangles, excludes
+submerged locations and keeps blade addresses stable as the physics origin
+moves. The profile's spherical center has no effect on planar placement.
+An optional `grass.biome_styles` map adjusts the shared blades by biome. Each
+entry sets `height_scale`, `width_scale`, `seedhead_scale` and a linear RGB
+`tint` multiplier. Biomes without an entry use the shared recipe as authored.
+Ignis blends the adjustments per planting block using the local biome weights.
+`inspect_overworld` reports the residency window, planted sites and the grass
+style at the center of that window.

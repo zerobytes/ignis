@@ -8,6 +8,60 @@ use std::sync::{Mutex, OnceLock};
 
 type FieldCache = Vec<(String, Procedural)>;
 static FIELD_CACHE: OnceLock<Mutex<FieldCache>> = OnceLock::new();
+
+/// Shared, mipmapped bark in rest space. It does not search the organ graph
+/// per fragment. Fiber projection follows the authored axes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BarkMaterial {
+    pub recipe: MaterialRecipe,
+    pub resolution: u16,
+}
+
+impl BarkMaterial {
+    pub(crate) fn validate(&self) -> Result<()> {
+        use crate::materials::recipe::Mapping;
+        let p = Procedural::runtime(self.recipe.clone());
+        p.validate()?;
+        if !matches!(
+            self.recipe.mapping,
+            Mapping::Mesh | Mapping::Triplanar | Mapping::Fiber { .. }
+        ) || self.recipe.unique_instances
+            || p.translucent()
+            || !matches!(self.resolution, 16 | 32 | 64 | 128 | 256 | 512 | 1024)
+        {
+            return Err(invalid(
+                "Fixed bark requires an opaque mesh, triplanar or fiber field",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn follows_axes(&self) -> bool {
+        matches!(
+            self.recipe.mapping,
+            crate::materials::recipe::Mapping::Fiber { .. }
+        )
+    }
+
+    pub(super) fn build(&self) -> Result<Arc<Procedural>> {
+        let key = serde_json::to_string(&(&self.recipe, Some(self.resolution)))
+            .map_err(|error| invalid(error.to_string()))?;
+        let mut cache = FIELD_CACHE
+            .get_or_init(|| Mutex::new(Vec::new()))
+            .lock()
+            .map_err(|_| invalid("Surface cache unavailable"))?;
+        if let Some((_, material)) = cache.iter().find(|(cached, _)| *cached == key) {
+            return Ok(Arc::new(material.clone()));
+        }
+        let material = Procedural::runtime(self.recipe.clone()).bake(self.resolution)?;
+        if cache.len() >= 2 {
+            cache.remove(0);
+        }
+        cache.push((key, material.clone()));
+        Ok(Arc::new(material))
+    }
+}
 /// Reuse a validated, loaded fixed field when only the 3D coating changes.
 pub(crate) fn remember_field(profile: &Profile, current: &Procedural) -> Result<()> {
     let mut base = current.clone();

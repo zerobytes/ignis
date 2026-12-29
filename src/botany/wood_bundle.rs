@@ -644,4 +644,4 @@ pub fn editor(ui: &mut egui::Ui, edit: &mut OrganEdit) {
     });
 }
 
-mod skin_mesh;
+pub(super) mod skin_mesh;

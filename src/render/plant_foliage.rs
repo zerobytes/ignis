@@ -153,7 +153,7 @@ pub(crate) struct State {
     /// leaf material's slot in `materials`.
     pack_templates: Vec<Vec<usize>>,
     templates: Vec<Template>,
-    material_of: Vec<Option<u32>>,
+    material_of: Vec<Option<[u32; 2]>>,
     materials: Vec<crate::materials::Material>,
     near: Vec<NearPlant>,
     uploaded: Vec<Plant>,
@@ -524,8 +524,8 @@ impl State {
                 rotation: p.rotation,
                 tint: p.tint,
                 material: [
-                    material + self.material_of[p.pack[0] as usize].unwrap_or(0),
-                    0,
+                    material + self.material_of[p.pack[0] as usize].unwrap_or_default()[0],
+                    material + self.material_of[p.pack[0] as usize].unwrap_or_default()[1],
                     p.pack[2],
                     p.pack[3],
                 ],
@@ -831,6 +831,9 @@ impl State {
                 available_indices = available_indices.saturating_sub(geo.triangles.len() * 3);
             }
         }
+        // Draw lists and snow remain per package. Identical leaf meshes and
+        // their card silhouettes occupy one range even across distinct seeds.
+        let mut shared = Vec::new();
         for p in packs {
             let mut list = vec![];
             for (part, f) in p.foliage.iter().enumerate() {
@@ -842,18 +845,31 @@ impl State {
                     break;
                 }
                 let t = self.templates.len() as u32;
-                let base_vertex = vertices.len() as i32;
-                vertices.extend(
-                    g.positions
-                        .iter()
-                        .zip(a.normals.iter())
-                        .map(|(v, n)| Vertex {
-                            position: [v[0], v[1], v[2], 1.],
-                            normal: [n[0], n[1], n[2], 0.],
-                        }),
-                );
-                let first = indices.len() as u32;
-                indices.extend(g.triangles.iter().flatten());
+                let common = p.materials[a.material].procedural.is_some() || f.card.reach > 1.;
+                let reuse = common.then(|| shared.iter().position(|old: &(&crate::meshes::Geometry, i32, std::ops::Range<u32>, usize)| {
+                    // Different needle cores may yield identical near tufts.
+                    old.0 == g.as_ref() && images[old.3].extent == f.card.extent
+                        && images[old.3].texels == f.card.texels
+                })).flatten();
+                let (base_vertex, leaf_indices, layer) = if let Some(k) = reuse {
+                    let (_, base, range, layer) = &shared[k];
+                    (*base, range.clone(), *layer)
+                } else {
+                    let base = vertices.len() as i32;
+                    vertices.extend(g.positions.iter().zip(a.normals.iter()).map(|(v,n)| Vertex {
+                        position: [v[0], v[1], v[2], 1.],
+                        normal: [n[0], n[1], n[2], 0.],
+                    }));
+                    let first = indices.len() as u32;
+                    indices.extend(g.triangles.iter().flatten());
+                    let range = first..indices.len() as u32;
+                    let layer = images.len();
+                    images.push(&f.card);
+                    if common { shared.push((g.as_ref(), base, range.clone(), layer)); }
+                    stats.template_triangles += g.triangles.len();
+                    stats.templates += 1;
+                    (base, range, layer)
+                };
                 let start = placements.len() as u32;
                 placements.extend(f.placements.iter());
                 // Each leaf copy rides its insertion, including both cards.
@@ -868,12 +884,11 @@ impl State {
                 }
                 let e = f.card.extent;
                 cards.push(CardInfo {
-                    low: [e[0], e[2], e[4], images.len() as f32],
+                    low: [e[0], e[2], e[4], layer as f32],
                     high: [e[1], e[3], e[5], 0.],
                 });
-                images.push(&f.card);
                 list.push(self.templates.len());
-                let leaf_indices = first..indices.len() as u32;
+
                 let cached = p.snow.as_ref().and_then(|model| model.get(part));
                 stats.snow_ready_templates += usize::from(cached.is_some());
                 let mut fallback = None;
@@ -955,15 +970,14 @@ impl State {
                     placements: start..placements.len() as u32,
                     reach: f.card.reach,
                 });
-                stats.templates += 1;
-                stats.template_triangles += g.triangles.len();
+
                 stats.placements += f.placements.len();
             }
             let material = p
                 .foliage
                 .first()
                 .map(|f| p.materials[p.assets[f.asset].material].clone());
-            self.material_of.push(material.map(|m| {
+            let mut slot_for = |m: crate::materials::Material| {
                 let slot = self
                     .materials
                     .iter()
@@ -973,6 +987,21 @@ impl State {
                         self.materials.len() - 1
                     });
                 slot as u32
+            };
+            self.material_of.push(material.map(|mut m| {
+                let fine = slot_for(m.clone());
+                // Crossed silhouettes keep the species tint and mean optical
+                // properties but need neither UVs nor the vein texture.
+                let card = if let Some(program) = m.procedural.take() {
+                    m.transmission = program.recipe.base.emission[3];
+                    m.reflectance = Some(crate::materials::Reflectance {
+                        roughness: program.recipe.base.color_roughness[3],
+                        metallic: 0.,
+                        f0: 0.04,
+                    });
+                    slot_for(m)
+                } else { fine };
+                [fine, card]
             }));
             self.pack_templates.push(list);
         }
