@@ -16,6 +16,7 @@ pub mod contact;
 pub(crate) mod canopy_deposit;
 pub(crate) mod wind;
 pub mod blade_surface;
+pub mod broadleaf;
 pub mod cable_network;
 pub mod deformation;
 pub mod development;
@@ -223,6 +224,8 @@ pub struct Settings {
     pub bark_material: Option<surface::BarkMaterial>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leaf_pattern: Option<crate::materials::Pattern>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub broadleaf: Option<broadleaf::Broadleaf>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -254,6 +257,7 @@ impl Default for Settings {
             bark_pattern: None,
             bark_material: None,
             leaf_pattern: None,
+            broadleaf: None,
         }
     }
 }
@@ -1002,6 +1006,12 @@ impl Recipe {
         }
         if !s.vigor.is_finite() || !(0.25..=2.).contains(&s.vigor) {
             return Err(invalid("Invalid botanical vigor"));
+        }
+        if let Some(model) = s.broadleaf {
+            model.validate()?;
+            if self.source.organs.iter().any(|o| matches!(o.shape, Shape::Blade { outline: Outline::Needles { .. }, .. })) {
+                return Err(invalid("Broadleaf templates cannot replace needle shoots"));
+            }
         }
         for pattern in [s.bark_pattern, s.leaf_pattern].into_iter().flatten() {
             pattern.validate()?;

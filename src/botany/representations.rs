@@ -841,6 +841,13 @@ fn compile_placed_with(
             chosen.expect("tufts are not empty")
         };
         let card = FoliageCard { reach: t.card_reach, ..card };
+        if let Some(model) = recipe.settings.broadleaf {
+            a.material.pattern = None;
+            a.material.secondary_pattern = None;
+            a.material.reflectance = None;
+            a.material.transmission = 0.;
+            a.material.procedural = Some(model.program());
+        }
         a.geometry = Arc::new(geometry);
         distant.push(t.distant);
         let n = normals(&a.geometry);

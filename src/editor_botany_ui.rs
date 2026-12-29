@@ -689,6 +689,25 @@ pub(super) fn properties(
                 changed=true;
             }
         });
+        ui.collapsing("Folha larga compartilhada", |ui| {
+            let mut enabled = draft.settings.broadleaf.is_some();
+            if ui.checkbox(&mut enabled, "Uma folha por espécie").changed() {
+                draft.settings.broadleaf = enabled.then(Default::default);
+                changed = true;
+            }
+            if let Some(m) = &mut draft.settings.broadleaf {
+                for response in [
+                    ui.add(egui::Slider::new(&mut m.width_ratio, 0.15..=0.9).text("Largura relativa")),
+                    ui.add(egui::Slider::new(&mut m.vein_pairs, 4..=20).text("Pares de nervuras")),
+                    ui.add(egui::Slider::new(&mut m.serration, 0.0..=0.14).text("Serrilhado")),
+                    ui.add(egui::Slider::new(&mut m.thickness_mm, 0.03..=2.0).text("Espessura (mm)")),
+                    ui.add(egui::Slider::new(&mut m.wax, 0.0..=1.0).text("Cera")),
+                    ui.add(egui::Slider::new(&mut m.fuzz, 0.0..=1.0).text("Penugem óptica")),
+                ] {
+                    changed |= response.drag_stopped() || (response.changed() && !response.dragged());
+                }
+            }
+        });
         ui.collapsing("Resolução das lâminas", |ui| {
             let along=ui.add(egui::Slider::new(&mut draft.settings.blade_samples,4..=32).text("Amostras do contorno"));
             let across=ui.add(egui::Slider::new(&mut draft.settings.blade_columns,2..=64).text("Divisões transversais"));

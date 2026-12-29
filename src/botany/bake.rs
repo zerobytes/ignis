@@ -2667,7 +2667,7 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
                         p
                     })
                 } else {
-                    recipe.settings.leaf_pattern
+                    recipe.settings.leaf_pattern.filter(|_| recipe.settings.broadleaf.is_none())
                 },
                 reflectance: Some(crate::materials::Reflectance {
                     roughness: if i == 0 { 0.85 } else { 0.62 },
@@ -2675,7 +2675,7 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
                     metallic: 0.,
                 }),
                 // Leaf blades are thin: sun behind them shows through.
-                transmission: if i == 0 { 0. } else { LEAF_TRANSMISSION },
+                transmission: if i == 0 { 0. } else { recipe.settings.broadleaf.map_or(LEAF_TRANSMISSION, |m|m.transmission()) },
                 ..Default::default()
             },
             rig: None,
@@ -2980,12 +2980,35 @@ pub fn foliage_templates(recipe: &Recipe, poses: &[Pose]) -> Result<Vec<FoliageT
         if p.width > 0. && p.length > 0.
             && let Shape::Blade { fold, cup, outline, .. } = &recipe.source.organs[p.source].shape
         {
-            let key = serde_json::to_string(&(fold, cup, outline)).map_err(|e| invalid(e.to_string()))?;
+            let key = if recipe.settings.broadleaf.is_some() {
+                String::new()
+            } else {
+                serde_json::to_string(&(fold, cup, outline)).map_err(|e| invalid(e.to_string()))?
+            };
             organs.entry(key).or_default().push(i);
         }
     }
     let mut out = vec![];
     for members in organs.values() {
+        let placements = members
+            .iter()
+            .map(|&i| {
+                let q = &poses[i];
+                let f = q.at(0.);
+                let rotation = DQuat::from_mat3(&DMat3::from_cols(f.t, f.n, f.b())).normalize();
+                [f.p.x as f32, f.p.y as f32, f.p.z as f32, q.length as f32,
+                 rotation.x as f32, rotation.y as f32, rotation.z as f32, rotation.w as f32]
+            }).collect();
+        if let Some(model) = recipe.settings.broadleaf {
+            out.push(FoliageTemplate {
+                geometry: model.geometry(true),
+                distant: model.geometry(false),
+                tufts: vec![],
+                card_reach: 1.,
+                placements,
+            });
+            continue;
+        }
         let mut by_length = members.clone();
         by_length.sort_by(|a, b| poses[*a].length.total_cmp(&poses[*b].length));
         let model = by_length[by_length.len() / 2];
@@ -3049,24 +3072,6 @@ pub fn foliage_templates(recipe: &Recipe, poses: &[Pose]) -> Result<Vec<FoliageT
                 });
             }
         }
-        let placements = members
-            .iter()
-            .map(|&i| {
-                let q = &poses[i];
-                let f = q.at(0.);
-                let rotation = DQuat::from_mat3(&DMat3::from_cols(f.t, f.n, f.b())).normalize();
-                [
-                    f.p.x as f32,
-                    f.p.y as f32,
-                    f.p.z as f32,
-                    q.length as f32,
-                    rotation.x as f32,
-                    rotation.y as f32,
-                    rotation.z as f32,
-                    rotation.w as f32,
-                ]
-            })
-            .collect();
         out.push(FoliageTemplate { geometry, distant, tufts, card_reach, placements });
     }
     Ok(out)
