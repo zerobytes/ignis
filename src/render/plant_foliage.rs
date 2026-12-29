@@ -845,8 +845,12 @@ impl State {
                     break;
                 }
                 let t = self.templates.len() as u32;
-                let common = p.materials[a.material].procedural.is_some();
-                let reuse = common.then(|| shared.iter().position(|old: &(&crate::meshes::Geometry, i32, std::ops::Range<u32>, usize)| old.0 == g.as_ref())).flatten();
+                let common = p.materials[a.material].procedural.is_some() || f.card.reach > 1.;
+                let reuse = common.then(|| shared.iter().position(|old: &(&crate::meshes::Geometry, i32, std::ops::Range<u32>, usize)| {
+                    // Different needle cores may yield identical near tufts.
+                    old.0 == g.as_ref() && images[old.3].extent == f.card.extent
+                        && images[old.3].texels == f.card.texels
+                })).flatten();
                 let (base_vertex, leaf_indices, layer) = if let Some(k) = reuse {
                     let (_, base, range, layer) = &shared[k];
                     (*base, range.clone(), *layer)

@@ -3012,9 +3012,27 @@ pub fn foliage_templates(recipe: &Recipe, poses: &[Pose]) -> Result<Vec<FoliageT
         let mut by_length = members.clone();
         by_length.sort_by(|a, b| poses[*a].length.total_cmp(&poses[*b].length));
         let model = by_length[by_length.len() / 2];
-        let pose = &poses[model];
+        // Use a species frame for needles, independent of the median
+        // placement's bend, seed and position (including f32 rounding).
+        let mut canonical;
+        let pose = if let Some([length, width, diameter]) = recipe.settings.needle_model_m
+            && matches!(recipe.source.organs[poses[model].source].shape,
+                Shape::Blade { outline: Outline::Needles { .. }, .. })
+        {
+            canonical = poses[model].clone();
+            canonical.samples = vec![
+                Frame { p: DVec3::ZERO, t: DVec3::X, n: DVec3::Y },
+                Frame { p: DVec3::X * length, t: DVec3::X, n: DVec3::Y },
+            ];
+            canonical.length = length;
+            canonical.width = width;
+            canonical.radius = 0.5 * diameter;
+            &canonical
+        } else {
+            &poses[model]
+        };
         let base = pose.at(0.);
-            let leaf = |detail: Option<Detail>| -> Result<meshes::Geometry> {
+        let leaf = |detail: Option<Detail>| -> Result<meshes::Geometry> {
             let mut b = Builder::new();
             lamina(&mut b, pose, model, recipe, detail)?;
             Ok(meshes::Geometry {

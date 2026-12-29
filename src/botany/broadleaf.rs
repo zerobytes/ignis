@@ -4,9 +4,38 @@ use super::*;
 use crate::materials::recipe::{Fixed, NormalFilter, Procedural, Recipe as Tile, Sample};
 use std::f32::consts::{PI, TAU};
 
+/// Outline of a shared pinnately veined blade in its own unit frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Contour {
+    #[default]
+    Ovate,
+    Elliptic,
+    Obovate,
+    Cordate,
+    Deltoid,
+    Lobed,
+}
+
+impl Contour {
+    fn default_shape(&self) -> bool {
+        *self == Self::Ovate
+    }
+    pub const OPTIONS: [(Self, &'static str); 6] = [
+        (Self::Ovate, "Oval"),
+        (Self::Elliptic, "Elíptico"),
+        (Self::Obovate, "Obovado"),
+        (Self::Cordate, "Cordiforme"),
+        (Self::Deltoid, "Triangular"),
+        (Self::Lobed, "Lobado"),
+    ];
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Broadleaf {
+    #[serde(skip_serializing_if = "Contour::default_shape")]
+    pub contour: Contour,
     pub width_ratio: f32,
     pub vein_pairs: u8,
     pub serration: f32,
@@ -17,6 +46,7 @@ pub struct Broadleaf {
 impl Default for Broadleaf {
     fn default() -> Self {
         Self {
+            contour: Contour::Ovate,
             width_ratio: 0.57,
             vein_pairs: 12,
             serration: 0.065,
@@ -42,11 +72,17 @@ impl Broadleaf {
     }
     fn radius(self, t: f32) -> f32 {
         let t = t.clamp(0., 1.);
-        self.width_ratio
-            * 0.5
-            * (PI * t).sin().max(0.).powf(0.64)
-            * (1.18 - 0.45 * t)
-            * (1. - 0.38 * ((t - 0.79) / 0.21).clamp(0., 1.))
+        let belly = (PI * t).sin().max(0.);
+        let tip = ((t - 0.79) / 0.21).clamp(0., 1.);
+        let width = match self.contour {
+            Contour::Ovate => belly.powf(0.64) * (1.18 - 0.45 * t) * (1. - 0.38 * tip),
+            Contour::Elliptic => belly.powf(0.72) * (1.04 - 0.08 * t) * (1. - 0.22 * tip),
+            Contour::Obovate => belly.powf(0.48) * (0.73 + 0.47 * t),
+            Contour::Cordate => belly.powf(0.43) * (1.32 - 0.87 * t) * (1. - 0.7 * tip),
+            Contour::Deltoid => (t / 0.29).min((1. - t) / 0.71).powf(0.83) * (1. - 0.28 * tip),
+            Contour::Lobed => belly.powf(0.46) * (0.76 + 0.42 * t),
+        };
+        self.width_ratio * 0.5 * width
     }
     // Veins fan from the rib towards the apex. Keep this field identical
     // for the physical pleats, tooth tips and optical thickness map.
@@ -55,7 +91,9 @@ impl Broadleaf {
         f32::from(self.vein_pairs) * (t - 0.31 * d - 0.14 * d * d) + 0.13 * y.signum()
     }
     pub(super) fn geometry(self, fine: bool) -> meshes::Geometry {
-        let rows = if fine {
+        let rows = if self.contour == Contour::Lobed {
+            usize::from(self.vein_pairs) * if fine { 12 } else { 3 }
+        } else if fine {
             usize::from(self.vein_pairs) * 8
         } else {
             8
@@ -71,7 +109,26 @@ impl Broadleaf {
                 let radius = self.radius(t).max(if x < 0.5 { 0.009 } else { 0.001 });
                 let tooth = (self.phase(t, radius * v.signum()) * 2.).rem_euclid(1.);
                 let saw = (tooth / 0.72).min((1. - tooth) / 0.28);
+                // Cut each sinus between lateral veins, retaining a round lobe
+                // at each vein end. The petiole stays fixed at the origin.
+                let margin = match self.contour {
+                    Contour::Lobed => {
+                        let phase = self.phase(t, radius * v.signum());
+                        let sinus = (0.5 - 0.5 * (TAU * phase).cos()).powf(1.65);
+                        1. - 0.38 * sinus * (PI * t).sin().max(0.).sqrt()
+                    }
+                    _ => 1.,
+                };
+                let x = if self.contour == Contour::Cordate {
+                    x - 0.118
+                        * v.abs().powf(1.4)
+                        * (-((t - 0.115) / 0.135).powi(2)).exp()
+                        * (t / 0.08).min(1.)
+                } else {
+                    x
+                };
                 let y = v
+                    * margin
                     * radius
                     * (1. + 0.048 * v)
                     * (1. + self.serration * (saw - 0.48) * v.powi(4));

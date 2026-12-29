@@ -226,6 +226,9 @@ pub struct Settings {
     pub leaf_pattern: Option<crate::materials::Pattern>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub broadleaf: Option<broadleaf::Broadleaf>,
+    /// Canonical shoot length, needle length and diameter in metres.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needle_model_m: Option<[f64; 3]>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -258,6 +261,7 @@ impl Default for Settings {
             bark_material: None,
             leaf_pattern: None,
             broadleaf: None,
+            needle_model_m: None,
         }
     }
 }
@@ -1006,6 +1010,13 @@ impl Recipe {
         }
         if !s.vigor.is_finite() || !(0.25..=2.).contains(&s.vigor) {
             return Err(invalid("Invalid botanical vigor"));
+        }
+        if let Some([shoot, blade, diameter]) = s.needle_model_m {
+            if s.broadleaf.is_some() || !(0.03..=0.6).contains(&shoot)
+                || !(0.005..=0.2).contains(&blade) || !(0.0004..=0.01).contains(&diameter)
+                || blade > shoot || diameter > blade {
+                return Err(invalid("Invalid shared needle shoot dimensions"));
+            }
         }
         if let Some(model) = s.broadleaf {
             model.validate()?;
