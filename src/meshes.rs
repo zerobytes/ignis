@@ -788,6 +788,10 @@ impl Clip {
     }
 }
 impl Asset {
+    pub(crate) fn adaptation(&self) -> Option<crate::materials::adaptive::Settings> {
+        self.material.procedural.as_ref()?.recipe.adaptive
+    }
+
     /// Project directly from the undeformed mesh without erasing a separate
     /// chart. Switching back to an authored material restores its coordinates.
     pub(crate) fn projects_mesh(&self) -> bool {
@@ -1482,7 +1486,7 @@ fn push_vertices(
     out: &mut Vec<crate::render::Vertex>,
 ) {
     let smooth = asset.shading == Shading::Smooth;
-    let projection_weights = projection_cache.get(&asset.geometry);
+    let (rest, projection_weights) = projection_cache.channels(asset);
     normals.resize(asset.geometry.positions.len(), Vec3::ZERO);
     if smooth {
         crate::mesh_normals::accumulate(
@@ -1500,7 +1504,7 @@ fn push_vertices(
                 position: p.to_array(),
                 normal: normal.to_array(),
                 color,
-                rest_position: asset.material_positions()[index as usize],
+                rest_position: rest[index as usize],
                 material,
                 material_projection_weights: projection_weights[index as usize],
             });
@@ -2100,7 +2104,12 @@ impl Frame {
     ) -> Vec<crate::render::Vertex> {
         let weights =
             crate::mesh_projection::weights(&asset.geometry).expect("validated canonical geometry");
-        let rest = asset.material_positions();
+        let adaptive = crate::materials::adaptive::Projection::new(asset);
+        let (rest, weights) = adaptive
+            .as_ref()
+            .map_or((asset.material_positions(), weights.as_slice()), |a| {
+                (a.rest.as_slice(), a.masks.as_slice())
+            });
         asset
             .geometry
             .triangles
@@ -2765,7 +2774,7 @@ impl Frame {
                 .push((asset.geometry.clone(), skin.clone(), fields.clone()));
             fields
         });
-        let weights = self.projection_cache.get(&asset.geometry);
+        let (rest, weights) = self.projection_cache.channels(asset);
         for tri in &asset.geometry.triangles {
             let corners = tri.map(|i| Vec3::from(positions[i as usize]));
             let face = crate::mesh_normals::face(corners).0;
@@ -2776,7 +2785,7 @@ impl Frame {
                     normal: crate::mesh_normals::corner(smooth, normals[index], face)
                         .to_array(),
                     color: skin_fields.as_ref().map_or(color, |f| f[index]),
-                    rest_position: asset.material_positions()[index],
+                    rest_position: rest[index],
                     material: asset_index + 1,
                     material_projection_weights: weights[index],
                 });

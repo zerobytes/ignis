@@ -46,12 +46,36 @@ struct Entry {
 #[derive(Default)]
 pub(crate) struct Cache {
     entries: Vec<Entry>,
+    adaptive: Vec<(
+        Arc<Geometry>,
+        crate::materials::adaptive::Settings,
+        crate::materials::adaptive::Projection,
+    )>,
 }
 impl Cache {
     pub fn prepare(&mut self, assets: &[Asset]) {
         self.entries
             .retain(|e| assets.iter().any(|a| Arc::ptr_eq(&a.geometry, &e.geometry)));
+        self.adaptive.retain(|(g, c, _)| {
+            assets
+                .iter()
+                .any(|a| Arc::ptr_eq(g, &a.geometry) && a.adaptation() == Some(*c))
+        });
         for asset in assets {
+            if let Some(cfg) = asset.adaptation() {
+                if !self
+                    .adaptive
+                    .iter()
+                    .any(|(g, c, _)| Arc::ptr_eq(g, &asset.geometry) && *c == cfg)
+                {
+                    self.adaptive.push((
+                        asset.geometry.clone(),
+                        cfg,
+                        crate::materials::adaptive::Projection::new(asset).unwrap(),
+                    ));
+                }
+                continue;
+            }
             if !self
                 .entries
                 .iter()
@@ -63,6 +87,17 @@ impl Cache {
                 });
             }
         }
+    }
+    pub fn channels<'a>(&'a self, asset: &'a Asset) -> (&'a [[f32; 3]], &'a [[f32; 3]]) {
+        if let Some(cfg) = asset.adaptation() {
+            let (_, _, p) = self
+                .adaptive
+                .iter()
+                .find(|(g, c, _)| Arc::ptr_eq(g, &asset.geometry) && *c == cfg)
+                .expect("prepared adaptive projection");
+            return (&p.rest, &p.masks);
+        }
+        (asset.material_positions(), self.get(&asset.geometry))
     }
     pub fn get(&self, geometry: &Arc<Geometry>) -> &[[f32; 3]] {
         &self

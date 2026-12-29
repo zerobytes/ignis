@@ -2083,14 +2083,17 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
             // plane cannot blur a better-oriented projection through its mip.
             let metric=domain.z>4.5;
             let relief=procedural_data.items[info.y+1u];
-            let gradient=info.w==0u && relief.w>0.5 && relief.x>0.0;
+            let gradient=domain.z<5.5 && info.w==0u && relief.w>0.5 && relief.x>0.0;
             var weights=vec3<f32>(1.,0.,0.);
             if metric {
                 let area=abs(cross(rest_dx,rest_dy));
                 let largest=max(area.x,max(area.y,area.z));
                 if largest>1e-25 {
                     let n=area/largest;
-                    let power=n*n*n*n;
+                    var power=n*n*n*n;
+                    if domain.z>5.5 {
+                        power=mix(power,power*power,in.material_projection_weights.z);
+                    }
                     weights=power/dot(power,vec3<f32>(1.));
                 }
             }
@@ -2121,6 +2124,20 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
                 }
             }
             pixel_normals=gradient;
+            if domain.z>5.5 {
+                // Adapt after tile filtering, retaining metric relief sampling.
+                let masks=in.material_projection_weights;
+                let h=result.sample.response.y;
+                let dirt=clamp(masks.x*(1.25-0.5*h),0.,1.);
+                let wear=clamp(masks.y*(0.65+0.7*h),0.,1.);
+                let stain=mix(vec3<f32>(1.),vec3<f32>(0.39,0.29,0.20),dirt);
+                let tone=result.sample.color.rgb*stain;
+                let rough=mix(mix(result.sample.color.w,0.98,dirt),0.28,wear);
+                result.sample.color=vec4<f32>(mix(tone,tone*1.18+vec3<f32>(0.135),wear),rough);
+                result.sample.response.y=clamp(h+0.24*dirt-0.18*wear,0.,1.);
+                result.sample.response.w*=1.-0.55*dirt;
+                pixel_normals=false;
+            }
         }
         recipe_color=result.sample.color.xyz;recipe_height=result.sample.response.y*procedural_data.items[info.y+1u].x+overlay_height;
         let relief=procedural_data.items[info.y+1u];

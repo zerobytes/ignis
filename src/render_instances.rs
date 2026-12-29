@@ -50,6 +50,7 @@ struct PlanetCompactVertex {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Key {
     mesh_projection: bool,
+    adaptive: Option<crate::materials::adaptive::Settings>,
     source: usize,
     anatomy: usize,
     smooth: bool,
@@ -973,7 +974,8 @@ impl Gpu {
                 .get(draw.asset)
                 .and_then(|p| p.as_ref());
             let planet_compact =
-                planet.is_some() && self.compact_vertices && material.detail.is_none();
+                planet.is_some() && self.compact_vertices && material.detail.is_none()
+                && frame.meshes.source.assets[draw.asset].adaptation().is_none();
             let asset = &frame.meshes.source.assets[draw.asset];
             let representations = &self.representations[draw.asset];
             let opaque_no_discard = material
@@ -1065,6 +1067,7 @@ impl Gpu {
             // Compact/minimal layouts remap material via Instance; full64 embeds it.
             let key = Key {
                 mesh_projection: asset.projects_mesh(),
+                adaptive: asset.adaptation(),
                 source: Arc::as_ptr(&asset.geometry) as usize,
                 anatomy: anatomy.map_or(0, |d| Arc::as_ptr(d) as usize),
                 smooth: asset.shading == crate::meshes::Shading::Smooth,

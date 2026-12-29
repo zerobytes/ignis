@@ -104,6 +104,29 @@ impl Service {
                 )
             }
 
+            Op::AnalyzeMesh {
+                asset,
+                offset,
+                settings,
+            } => {
+                let a = self.engine.scene.meshes.asset(asset)?;
+                if *offset >= a.geometry.positions.len() {
+                    return Err(invalid("Vertex offset outside mesh"));
+                }
+                let cfg = settings.or(a.adaptation()).unwrap_or_default();
+                let analysis = crate::materials::adaptive::analyze(&a.geometry, cfg)?;
+                let vertices = &analysis.vertices;
+                let end = vertices.len().min(*offset + 128);
+                Ok(json!({
+                    "asset":asset, "world_changed":false, "settings":cfg,
+                    "frame_columns":analysis.frame.to_cols_array_2d(),
+                    "vertex_count":vertices.len(), "offset":offset,
+                    "next":(end < vertices.len()).then_some(end),
+                    "thickness_hits":vertices.iter().filter(|v|v.thickness_m.is_some()).count(),
+                    "masks":vertices[*offset..end].iter().map(|v|v.masks(cfg)).collect::<Vec<_>>(),
+                    "vertices":&vertices[*offset..end]
+                }))
+            }
             Op::Inspect { asset } => Ok(library::inspect(
                 &self.engine.scene.meshes.asset(asset)?.material,
             )),

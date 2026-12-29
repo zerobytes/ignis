@@ -4,6 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 mod asset_file;
+pub mod adaptive;
 pub(crate) mod raster;
 pub mod anatomy;
 pub mod dermis;

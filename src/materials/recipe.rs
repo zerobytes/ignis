@@ -165,6 +165,8 @@ fn no_edge(value: &f32) -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Recipe {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adaptive: Option<super::adaptive::Settings>,
     #[serde(default, skip_serializing_if = "no_edge")]
     pub edge_darkening: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -195,6 +197,7 @@ pub struct Recipe {
 impl Default for Recipe {
     fn default() -> Self {
         Self {
+            adaptive: None,
             edge_darkening: 0.,
             anti_tiling: None,
             anatomy: None,
@@ -262,6 +265,12 @@ impl Procedural {
             return Err(invalid(
                 "Fiber mapping requires a positive integer repeat count",
             ));
+        }
+        if let Some(s) = r.adaptive {
+            s.validate()?;
+            if r.mapping != Mapping::Mesh {
+                return Err(invalid("Adaptive materials require mesh mapping"));
+            }
         }
         if r.mapping == Mapping::Mesh
             && (r.base.response[2] != 1. || r.layers.iter().any(|l| l.target.response[2] != 1.)
@@ -508,12 +517,27 @@ impl Procedural {
     }
     /// Explicit normal for rest-space queries; sample_rest uses equal weights when absent.
     pub fn sample_triplanar(&self, p: [f32; 3], normal: [f32; 3], footprint: f32) -> Sample {
+        self.sample_mesh(p, normal, footprint, [0.; 3])
+    }
+    /// Coordinates and normal in projection frame, interpolated per-vertex masks.
+    pub fn sample_mesh(
+        &self,
+        p: [f32; 3],
+        normal: [f32; 3],
+        footprint: f32,
+        masks: [f32; 3],
+    ) -> Sample {
         let scale = normal
             .iter()
             .map(|n| n.abs())
             .fold(0f32, f32::max)
             .max(1e-30);
         let w = normal.map(|n| (n.abs() / scale).powi(4));
+        let w = if self.recipe.adaptive.is_some() {
+            w.map(|x| x + (x * x - x) * masks[2])
+        } else {
+            w
+        };
         let total = w.iter().sum::<f32>().max(1e-20);
         let tile = self.recipe.tile_size;
         let fp = footprint / tile[0].min(tile[1]);
@@ -530,7 +554,11 @@ impl Procedural {
         ] {
             out.add_scaled(self.sample(uv, fp), weight / total);
         }
-        out
+        if self.recipe.adaptive.is_some() {
+            super::adaptive::finish(out, masks)
+        } else {
+            out
+        }
     }
     pub fn instance(&self, id: &str) -> Option<Self> {
         if self.fixed.is_some() || !self.recipe.unique_instances {
@@ -928,7 +956,9 @@ pub(crate) fn pack_gpu(
                     r.tile_size[0]
                 },
                 r.tile_size[1],
-                if r.mapping == Mapping::Mesh {
+                if r.adaptive.is_some() {
+                    6.
+                } else if r.mapping == Mapping::Mesh {
                     5.
                 } else if r.mapping == Mapping::Triplanar {
                     4.

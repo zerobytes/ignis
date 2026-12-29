@@ -237,7 +237,13 @@ impl Raster {
             side,
         }
     }
-    fn triangle(&mut self, a: &Asset, t: [u32; 3], capture: &Capture) {
+    fn triangle(
+        &mut self,
+        a: &Asset,
+        t: [u32; 3],
+        adaptive: Option<&crate::materials::adaptive::Projection>,
+        capture: &Capture,
+    ) {
         let Capture {
             center,
             right,
@@ -247,7 +253,8 @@ impl Raster {
         } = *capture;
         let g = &a.geometry;
         let p = t.map(|i| Vec3::from(g.positions[i as usize]));
-        let rest = t.map(|i| Vec3::from(a.material_positions()[i as usize]));
+        let coords = adaptive.map_or(a.material_positions(), |p| &p.rest);
+        let rest = t.map(|i| Vec3::from(coords[i as usize]));
         let screen = p.map(|p| {
             let d = p - center;
             glam::Vec2::new(
@@ -294,7 +301,15 @@ impl Raster {
                     continue;
                 }
                 let point = rest[0] * u + rest[1] * v + rest[2] * w;
-                let mut s = if let Some(material) = metric {
+                let mut s = if let (Some(material), Some(projection)) = (metric, adaptive) {
+                    let [ma, mb, mc] = t.map(|i| Vec3::from(projection.masks[i as usize]));
+                    material.sample_mesh(
+                        point.to_array(),
+                        (projection.frame * Vec3::from(normal)).to_array(),
+                        pixel_m,
+                        (ma * u + mb * v + mc * w).to_array(),
+                    )
+                } else if let Some(material) = metric {
                     material.sample_triplanar(point.to_array(), normal, pixel_m)
                 } else {
                     sample(a, point, fp)
@@ -342,6 +357,7 @@ fn cards(
             .to_array();
         groups.entry(key).or_default().extend(faces);
     }
+    let adaptive = crate::materials::adaptive::Projection::new(a);
     let count = groups.len() * 3;
     let tile = 20usize;
     let columns = (count as f32).sqrt().ceil() as usize;
@@ -391,6 +407,7 @@ fn cards(
                 raster.triangle(
                     a,
                     *t,
+                    adaptive.as_ref(),
                     &Capture {
                         center,
                         right,
@@ -664,9 +681,10 @@ fn impostor_frame(
     let mut raster = Raster::new(side * 2);
     for instance in &doc.instances {
         let a = doc.asset(&instance.asset)?;
+        let adaptive = crate::materials::adaptive::Projection::new(a);
         raster.tint = instance.color;
         for t in &a.geometry.triangles {
-            raster.triangle(a, *t, &capture);
+            raster.triangle(a, *t, adaptive.as_ref(), &capture);
         }
     }
     let mut out = vec![Texel::default(); side * side];
