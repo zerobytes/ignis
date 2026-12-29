@@ -32,6 +32,9 @@ struct Site {
     grass: f32,
     film: Film,
     snow: Column,
+    rim: super::hydrography::Rim,
+    clearance: f32,
+    swash: Option<f32>,
 }
 impl Default for Site {
     fn default() -> Self {
@@ -43,6 +46,9 @@ impl Default for Site {
             grass: 0.,
             film: Default::default(),
             snow: Default::default(),
+            rim: Default::default(),
+            clearance: 0.,
+            swash: None,
         }
     }
 }
@@ -70,6 +76,8 @@ pub struct Reading {
     pub exposure: f32,
     pub puddle_mm: f32,
     pub puddle_cells: usize,
+    pub runup_cells: usize,
+    pub runup_elevation_m: f32,
     pub deepest: Option<[f32; 3]>,
     pub rain_mm_h: f32,
     pub snow_swe_mm: f64,
@@ -301,6 +309,12 @@ impl Patch {
             site.height = y;
             let pos = origin + (Vec2::new(x as f32, z as f32) + Vec2::splat(0.5)) * SPACING;
             let local = DVec3::new(pos.x as f64, y as f64, pos.y as f64);
+            if let Some(map) = &world.sampler.hydro {
+                let (unit, bed) = self.anchor.unproject(local);
+                let (_, clearance, _, rim) = map.column(unit, bed);
+                site.rim = rim;
+                site.clearance = clearance as f32;
+            }
             if let Some(g) = &world.grass {
                 let (unit, h) = self.anchor.unproject(local);
                 let p = self.anchor.point_in(g.anchor, local);
@@ -526,6 +540,8 @@ impl Patch {
         let mut released = [melt; N];
         let litres = f64::from(SPACING).powi(2) * 1000.;
         let mut balance = SnowBalance::default();
+        let frame = world.swell.as_ref().map(|s| (s, s.frame(self.anchor)));
+        let profiles = settings.profiles.entries();
         for (i, site) in self.cells.iter_mut().enumerate() {
             if site.height.is_finite() {
                 let exposure = through(site, settings);
@@ -538,6 +554,24 @@ impl Patch {
                 balance.canopy_l += site.snow.canopy * litres;
                 balance.melt_l += melt * litres;
                 released[i] = melt;
+                site.swash = None;
+                if site.rim.lake != 0 && site.clearance.abs() < 3. {
+                    let cell = Vec2::new((i % SIDE) as f32, (i / SIDE) as f32);
+                    let pos = self.origin + (cell + Vec2::splat(0.5)) * SPACING;
+                    let mut depth = site.clearance;
+                    if let Some((s, bands)) = &frame && s.lake == site.rim.lake {
+                        depth += s.sample(bands, pos, site.clearance, site.rim.gain).0;
+                        site.swash = Some(depth.max(0.));
+                    }
+                    if let Some(boat) = &world.boat {
+                        let p = self.anchor.point_in(world.anchor,
+                            DVec3::new(pos.x.into(), site.height.into(), pos.y.into()));
+                        let wake = boat.displacement(Vec2::new(p.x as f32, p.z as f32));
+                        if wake != 0. {
+                            site.swash = Some((depth + wake).max(0.));
+                        }
+                    }
+                }
                 site.film.step(
                     settings,
                     rain,
@@ -546,6 +580,14 @@ impl Patch {
                     exposure,
                     site.retention,
                 );
+                // Retain only a surface film. Repeated overtopping refreshes
+                // the film without injecting a lake's volume into rain runoff.
+                if let Some(depth) = site.swash && depth > 0. {
+                    for k in [0, 3, 4] {
+                        let amount = (depth * 1000.).min(profiles[k].capacity_mm);
+                        site.film.amounts[k] = site.film.amounts[k].max(amount);
+                    }
+                }
             }
         }
         balance.residual_l = balance.initial_l + balance.snowfall_l
@@ -671,6 +713,9 @@ impl Patch {
             puddle_mm: regional.map_or(cell.film.pool_mm, |(level, i)| {
                 level.depth(i) * 1000.
             }),
+            runup_cells: self.cells.iter().filter(|c| c.clearance < 0. && c.swash.unwrap_or(0.) > 0.001).count(),
+            runup_elevation_m: self.cells.iter().filter(|c| c.swash.unwrap_or(0.) > 0.001)
+                .map(|c| -c.clearance).fold(0., f32::max),
             puddle_cells: self
                 .cells
                 .iter()

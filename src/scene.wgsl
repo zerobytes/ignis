@@ -1598,27 +1598,44 @@ fn mixing_roll(p:vec2<f32>,flow:vec2<f32>,amount:f32,depth:f32)->vec3<f32>{
     var world=position;
     var water_rest=rest;
     var column=weights;
-    if weights.z>1.5 && globals.basin.x>0. && material==u32(globals.basin.x) {
-        let fade=smoothstep(0.,globals.basin.y,weights.y);
+    let lake_id=material&0x00ffffffu;
+    let rim=weights.z>1.5 && lake_id!=0u;
+    if rim && lake_id==u32(globals.basin.x) {
+        let near_bank=1.-smoothstep(0.,globals.basin.y,weights.y);
+        let skew=0.16+0.18*near_bank;
         var rise=0.;
         var slope=vec2<f32>(0.);
         for(var i=0u;i<8u;i++){
             let band=globals.swell[i];
-            let phase=dot(position.xz,band.xy)+band.z;
+            let phase=dot(position.xz,band.xy)+band.z+0.48*near_bank;
             let s=sin(phase);
-            rise+=band.w*(s+0.16*(s*s-0.5));
-            slope+=band.xy*(band.w*cos(phase)*(1.+0.32*s));
+            rise+=band.w*(s+skew*(s*s-0.5));
+            slope+=band.xy*(band.w*cos(phase)*(1.+2.*skew*s));
         }
-        world+=ambient_up()*(rise*fade);
-        water_rest+=vec3<f32>(slope.x,0.,slope.y)*fade;
-        column.y+=rise*fade;
+        let scale=(f32(material>>24u)/255.)*(1.-0.14*near_bank);
+        let r=rise/globals.basin.z;
+        let cap=inverseSqrt(1.+near_bank*r*r);
+        let lift=rise*scale*cap;
+        world+=ambient_up()*lift;
+        water_rest+=vec3<f32>(slope.x,0.,slope.y)*(scale*cap*cap*cap);
+        column.y+=lift;
+        // Only a steep crest in the shallows can entrain air. Leave the
+        // retreating sheet transparent and avoid a permanent white outline.
+        let breaker=near_bank*smoothstep(0.14,0.46,r)*smoothstep(0.09,0.32,length(slope));
+        column.z+=0.38*breaker;
+        column.x+=0.16*breaker;
     }
-    if weights.z>0.5 && weights.y>0. {
+    let hull_shore=rim && globals.basin.w>0.;
+    if weights.z>0.5 && (weights.y>0. || hull_shore) {
         let p=vec2<f32>(dot(globals.film_x.xyz,position)+globals.film_x.w,
                         dot(globals.film_z.xyz,position)+globals.film_z.w)+globals.film_origin.xy;
         let wake=local_wave(p);
         let lake=select(0.,1.-smoothstep(0.03,0.55,length(color)),weights.z>1.5);
-        var lift=wake.x;
+        var lift=select(wake.x,0.,hull_shore);
+        if hull_shore {
+            column.y+=wake.x;
+            world+=ambient_up()*wake.x;
+        }
         if lake>0. && globals.wave_light.z>0. {
             lift+=lake*globals.wave_light.z*pond_swells(p,globals.film_water.y,0.).x;
         }
@@ -2933,6 +2950,7 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     }
     if outside_horizon(in.world) { discard; }
     if in.material_projection_weights.z>0.5 {
+        if in.material_projection_weights.y<=0. {discard;}
         return lake_surface(in,dx,dy);
     }
     var water=in;

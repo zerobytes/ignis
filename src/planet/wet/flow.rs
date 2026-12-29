@@ -385,7 +385,14 @@ impl Flow {
                 let sample = view.at(i);
                 let j = level.index(self.views[l] + xy(i, SIDE)).unwrap();
                 let speed = (sample.velocity + level.base_velocity[j]).clamp_length_max(4.);
-                let depth = (sample.depth + level.base_depth[j]) * 1000.;
+                // The inner view shares the film lattice. Bed lighting and
+                // grass immersion must retreat with the moving waterline.
+                let base = if l == 0 {
+                    cells[i].swash.unwrap_or(level.base_depth[j])
+                } else {
+                    level.base_depth[j]
+                };
+                let depth = (sample.depth + base) * 1000.;
                 let encode = |v: f32| (v * 31. + 128.).round() as u8;
                 let saturation = (sample.soil * 1000. / capacity as f32).min(1.);
                 // Classify the column before the GPU blends it with dry banks

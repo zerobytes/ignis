@@ -228,7 +228,7 @@ impl State {
             let v =
                 self.velocity + Vec3::Y * (self.heave + z * self.pitch_rate + x * self.roll_rate);
             let mut lift = water.support_n(bottom, 0.84, 4.5 / 4., mass / 4., v, gravity);
-            if water.level_m > bottom {
+            if water.depth_m > 0. && water.level_m > bottom {
                 self.wet_stations += 1;
                 self.wet_mask |= 1 << i;
                 if previous & (1 << i) == 0 {
@@ -277,9 +277,16 @@ impl State {
             world.channel_wake_strength * contact,
             impacts,
             |p| {
-                world
-                    .still_column(delta + Vec3::new(p.x, 0., p.y))
-                    .map_or(0., |c| c.1)
+                let Some(map) = &world.sampler.hydro else { return 0. };
+                let (unit, _) = world.anchor.unproject((delta + Vec3::new(p.x, 0., p.y)).as_dvec3());
+                let (water, signed, _, rim) = map.column(unit, world.sampler.height(unit));
+                // Continue the pressure stencil onto the wettable beach.
+                // This extra head is a propagation margin, never water depth.
+                if rim.lake != 0 {
+                    signed as f32 + 0.30 * rim.gain
+                } else {
+                    water.depth_m as f32
+                }
             },
         );
         self.trail.retain_mut(|sample| {

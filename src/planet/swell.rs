@@ -42,11 +42,10 @@ impl State {
                 "Lake waves require 0.01–3 m height, 9–80 m wavelength, height/wavelength <= 0.12 and a finite direction",
             ));
         }
-        let lake = world
-            .sampler
-            .hydro
-            .as_ref()
-            .map_or(0, |m| m.lake_id(world.anchor.basis.y_axis));
+        let lake = world.sampler.hydro.as_ref().map_or(0, |m| {
+            let unit = world.anchor.basis.y_axis;
+            m.column(unit, world.sampler.height(unit)).3.lake
+        });
         if lake == 0
             || world
                 .perennial_water()
@@ -96,22 +95,39 @@ impl State {
         })
     }
 
-    // Height, gradient and vertical water velocity. Match vs_water.
-    fn sample(&self, current: Anchor, point: Vec2, depth: f32) -> (f32, Vec2, f32) {
+    // Same phase lag and shallow crest response as vs_water. Keep the
+    // travelling signal at zero still depth. The bed clips the moving
+    // surface instead of pinning every wave to a stationary waterline.
+    pub(super) fn sample(
+        &self,
+        frame: &[[f32; 4]; 8],
+        point: Vec2,
+        depth: f32,
+        gain: f32,
+    ) -> (f32, Vec2, f32) {
+        let hs = self.config.significant_height_m;
+        let t = (depth / (hs * 1.6)).clamp(0., 1.);
+        let near = 1. - t * t * (3. - 2. * t);
         let mut h = 0.;
         let mut v = 0.;
         let mut gradient = Vec2::ZERO;
-        let t = (depth / (self.config.significant_height_m * 1.6)).clamp(0., 1.);
-        let fade = t * t * (3. - 2. * t);
-        for [x, z, phase, amp] in self.frame(current) {
+        for &[x, z, phase, amp] in frame {
             let k = Vec2::new(x, z);
-            let (s, c) = (point.dot(k) + phase).sin_cos();
-            h += amp * (s + 0.16 * (s * s - 0.5));
-            let slope = amp * c * (1. + 0.32 * s);
+            // Shorten the distance between fronts as they shoal. The
+            // positive phase offset delays arrival for k.x - omega.t.
+            let (s, c) = (point.dot(k) + phase + 0.48 * near).sin_cos();
+            let skew = 0.16 + 0.18 * near;
+            h += amp * (s + skew * (s * s - 0.5));
+            let slope = amp * c * (1. + 2. * skew * s);
             gradient += k * slope;
             v -= slope * (self.gravity * k.length()).sqrt();
         }
-        (h * fade, gradient * fade, v * fade)
+        // Limit the swash head smoothly and dissipate it towards the
+        // outer edge of the connected lake's interpolation footprint.
+        let scale = gain * (1. - 0.14 * near);
+        let limit = (1. + near * (h / hs).powi(2)).sqrt().recip();
+        let derivative = scale * limit * limit * limit;
+        (h * scale * limit, gradient * derivative, v * derivative)
     }
 }
 
@@ -125,25 +141,35 @@ pub struct Surface {
 
 impl World {
     pub(crate) fn water_surface(&self, p: Vec3) -> Option<Surface> {
-        let (mut level, mut depth, mut velocity) = self.still_column(p)?;
+        let map = self.sampler.hydro.as_ref()?;
+        let (unit, _) = self.anchor.unproject(p.as_dvec3());
+        let bed = self.sampler.height(unit);
+        let (water, signed, _, rim) = map.column(unit, bed);
+        let mut velocity = map.current(self.anchor, water);
+        let mut depth = if rim.lake != 0 {
+            signed as f32
+        } else {
+            water.depth_m as f32
+        };
         let mut gradient = Vec2::ZERO;
-        if depth > 0.
-            && let Some(state) = &self.swell
+        if let Some(state) = &self.swell
+            && rim.lake == state.lake
         {
-            let (unit, _) = self.anchor.unproject(p.as_dvec3());
-            if self.sampler.hydro.as_ref()?.lake_id(unit) == state.lake {
-                let (h, slope, v) = state.sample(self.anchor, p.xz(), depth);
-                level += h;
-                depth += h;
-                gradient = slope;
-                velocity.y += v;
-            }
-        }
-        if let Some(boat) = &self.boat {
-            let h = boat.displacement(p.xz());
-            level += h;
+            let (h, slope, v) = state.sample(&state.frame(self.anchor), p.xz(), depth, rim.gain);
             depth += h;
+            gradient = slope;
+            velocity.y += v;
         }
+        if let Some(boat) = &self.boat
+            && (rim.lake != 0 || depth > 0.)
+        {
+            depth += boat.displacement(p.xz());
+        }
+        if depth <= 0. {
+            velocity = Vec3::ZERO;
+            gradient = Vec2::ZERO;
+        }
+        let level = self.anchor.project(unit, bed + f64::from(depth.max(0.))).y as f32;
         Some(Surface {
             level_m: level,
             depth_m: depth.max(0.),
@@ -158,9 +184,15 @@ impl World {
     pub(crate) fn configure_water(&self, gpu: &mut super::wet::Gpu) {
         if let Some(s) = &self.swell {
             gpu.swell = s.frame(self.anchor);
-            gpu.basin = [s.lake as f32, s.config.significant_height_m * 1.6, 0., 0.];
+            gpu.basin = [
+                s.lake as f32,
+                s.config.significant_height_m * 1.6,
+                s.config.significant_height_m,
+                0.,
+            ];
         }
         if let Some(boat) = &self.boat {
+            gpu.basin[3] = 1.;
             boat.wave_mapping(gpu);
         }
     }

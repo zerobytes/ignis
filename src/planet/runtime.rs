@@ -696,6 +696,8 @@ impl World {
     pub(super) fn draw_hydrography(&self, patch: Option<&super::wet::Patch>, out: &mut Vec<super::hydrography::Draw>) {
         if self.sampler.hydro.is_some() {
             let optics = super::hydrography::Whitewater {
+                active_lake: self.swell.as_ref().map_or(0, |s| s.lake),
+                hull: self.boat.is_some(),
                 foam: self.channel_foam_strength,
                 air: self.channel_aeration_strength,
             };

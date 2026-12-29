@@ -294,7 +294,7 @@ ondas viajam em graus no referencial local da ativação, com zero em −Z.
 A altura significativa define a escala estatística de oito componentes de
 períodos, amplitudes e direções diferentes. As cristas individuais variam.
 A velocidade de fase depende da gravidade e do comprimento de onda. As
-amplitudes diminuem na margem rasa. A configuração não estima a altura com
+cristas avançam e recuam na margem rasa. A configuração não estima a altura com
 base no vento ou no tamanho da bacia. A física e a malha usam as mesmas
 fases e uma leve assimetria entre crista e vale. A superfície visível ainda
 inclui o detalhe de vento, chuva e turbulência.
@@ -320,3 +320,31 @@ esteira se perde ao retirar ou reposicionar o barco. A espuma de popa
 acompanha o caminho por até 2,5 segundos ou 32 m e pode sumir enquanto
 as ondas ainda se propagam. A vazão média e o volume da bacia permanecem
 inalterados.
+
+### Avanço e recuo na margem
+
+O nível médio do lago serve de referência. Os vértices da praia guardam
+a diferença entre esse nível e a cota do terreno, inclusive acima da linha
+de água. A malha reserva uma faixa dentro da área de influência da bacia.
+As ondas atrasam e ficam mais assimétricas ao chegar ao raso. A crista pode
+cobrir um trecho normalmente seco e o vale pode expor parte do leito.
+A altura do terreno e o alcance da interpolação da bacia limitam o avanço.
+A esteira do casco também pode alcançar a borda, mesmo com **L** desligado.
+
+`sample_planet_water` usa a profundidade instantânea e devolve `null` no
+recuo se o ponto ficar seco. `perennial_water` continua descrevendo a
+hidrografia média. A flutuação consulta a superfície móvel, enquanto a
+sondagem de segurança do barco ainda usa a profundidade de repouso.
+
+Com o sistema de superfícies ativo, cada passagem molha solo, vegetação
+baixa e pedra. A película residual seca conforme o material e o clima. A
+iluminação do fundo e a imersão da grama usam a profundidade variável na
+janela local. Em `inspect_surface_wetness`, `runup_cells` conta as células
+normalmente secas com mais de 1 mm de água na última atualização. O campo
+`runup_elevation_m` indica a maior cota dessas células acima do nível médio,
+em metros. Ambos cobrem a janela de 24 × 24 m próxima ao jogador, com
+amostragem a cada 0,1 s. Fora dela a onda continua percorrendo o lago.
+
+O avanço é uma aproximação de superfície livre. Não há transporte
+conservativo de volume entre a bacia e a chuva, erosão da praia, verificação
+de barreiras menores que a malha ou armazenamento de poças atrás de dunas.

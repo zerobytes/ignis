@@ -259,7 +259,7 @@ impl Wakes {
             (p.current + Vec3::new(change.x, 0., change.y) * scale).to_array(),
         );
         let grad = (slope * scale).clamp_length_max(1.45);
-        vertex.material = p.lake;
+        vertex.material = p.rim.packed();
         vertex.rest_position = [grad.x, agitation.min(1.).max(p.mixing), grad.y];
         let air = p.aeration + (1. - p.aeration) * (bubbles * scale).min(1.);
         let foam = p.aeration + (1. - p.aeration) * (caps * scale).min(1.);
@@ -286,7 +286,7 @@ impl Wakes {
                 let mid = |a: &Corner, b: &Corner| {
                     let (a, b) = (a.point, b.point);
                     let point = Point {
-                        lake: a.lake.max(b.lake),
+                        rim: a.rim.midpoint(b.rim),
                         pos: (a.pos + b.pos) * 0.5,
                         normal: (a.normal + b.normal) * 0.5,
                         fall: (a.fall + b.fall) * 0.5,
