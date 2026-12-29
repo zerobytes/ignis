@@ -223,6 +223,12 @@ struct ShadowOut {
 // Compile-time diagnostic oracle; other shader consumers retain the legacy default.
 override cull_zero_light_shadow: bool = false;
 const quality_shadow_filter: bool = false;
+fn fade_shadow_edge(visibility: f32, uv: vec2<f32>) -> f32 {
+    let width = fract(globals.shadow_settings.x);
+    if width == 0.0 { return visibility; }
+    let border = min(uv, 1.0 - uv);
+    return mix(1.0, visibility, smoothstep(0.0, width, min(border.x, border.y)));
+}
 fn visibility(world: vec3<f32>) -> f32 {
     if globals.shadow_settings.x < 0.5 { return 1.0; }
     let p = globals.shadow_projection * vec4<f32>(world, 1.0);
@@ -266,7 +272,7 @@ fn visibility(world: vec3<f32>) -> f32 {
             weights += weight;
         }
     }
-    return sum / weights;
+    return fade_shadow_edge(sum / weights, uv);
 }
 // Sky light without an environment map. Outdoors (atmosphere, no IBL) the
 // flat ambient becomes sky from above and darker, warmer bounce from below,
@@ -288,7 +294,8 @@ fn sky_openness(world:vec3<f32>,up:vec3<f32>)->f32{
         let c=globals.shadow_projection*vec4<f32>(q,1.0);let ndc=c.xyz/c.w;
         let uv=vec2<f32>(ndc.x*0.5+0.5,0.5-ndc.y*0.5);
         if any(uv<vec2<f32>(0.0)) || any(uv>vec2<f32>(1.0)) || ndc.z<0.0 || ndc.z>1.0 {lit+=1.0;continue;}
-        lit+=textureSampleCompareLevel(shadow_map,shadow_sampler,uv,ndc.z-globals.shadow_settings.y*4.0);
+        let sample=textureSampleCompareLevel(shadow_map,shadow_sampler,uv,ndc.z-globals.shadow_settings.y*4.0);
+        lit+=fade_shadow_edge(sample,uv);
     }
     return lit/6.0;
 }
@@ -354,7 +361,7 @@ fn ground_visibility(world:vec3<f32>,dx:vec3<f32>,dy:vec3<f32>)->f32 {
             sum+=w[x].x*w[y].y*textureSampleCompareLevel(shadow_map,shadow_sampler,uv+offset*texel,reference);
         }
     }
-    return sum/25.;
+    return fade_shadow_edge(sum/25.,uv);
 }
 // The waterline has no caster of its own. A compact bilinear kernel keeps
 // narrow caster silhouettes that the wider terrain filter washes out.
@@ -373,7 +380,7 @@ fn water_sun(world:vec3<f32>)->f32 {
     // Fade before leaving the directional light's finite projection.
     let border=min(uv,1.-uv);
     let edge=min(min(border.x,border.y),min(q.z,1.-q.z));
-    return mix(1.,visibility,smoothstep(0.,0.095,edge));
+    return mix(1.,visibility,smoothstep(0.,max(0.095,fract(globals.shadow_settings.x)),edge));
 }
 fn selected_visibility(world: vec3<f32>, needed: bool) -> f32 {
     if globals.shadow_settings.x < 0.5 { return 1.0; }
@@ -420,7 +427,7 @@ fn selected_visibility(world: vec3<f32>, needed: bool) -> f32 {
             weights += weight;
         }
     }
-    return sum / weights;
+    return fade_shadow_edge(sum / weights, uv);
 }
 // Light reaching a point inside a hair mass: the depth of hair between the
 // point and the shadow map's nearest occluder, in metres, attenuated
@@ -445,7 +452,7 @@ fn hair_transmittance(world: vec3<f32>) -> f32 {
             sum += max(exp(-depth / 0.009), 0.12);
         }
     }
-    return sum / 9.0;
+    return fade_shadow_edge(sum / 9.0, uv);
 }
 fn hash_cell(p: vec3<i32>, seed: u32) -> f32 {
     let q = bitcast<vec3<u32>>(p);

@@ -185,6 +185,8 @@ pub fn studio_light() -> Option<crate::model::Light> {
             resolution: 1024,
             bias: 0.002,
             receiver_plane_bias: false,
+            caster_padding_meters: 0.,
+            edge_fade_meters: 0.,
         }),
     })
 }

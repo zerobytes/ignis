@@ -138,9 +138,11 @@ pub fn shadow_view_projection(light: &Light) -> Option<Mat4> {
         Vec3::Y
     };
     let extent = shadow.extent;
+    let padding = shadow.caster_padding_meters;
+    let eye = center - direction * extent * 2. - direction * padding;
     Some(
-        Mat4::orthographic_rh(-extent, extent, -extent, extent, 0.01, extent * 4.)
-            * Mat4::look_at_rh(center - direction * extent * 2., center, up),
+        Mat4::orthographic_rh(-extent, extent, -extent, extent, 0.01, extent * 4. + padding)
+            * Mat4::look_at_rh(eye, center, up),
     )
 }
 
@@ -2130,7 +2132,9 @@ impl Renderer {
                 light: [light[0], light[1], light[2], scene.light.ambient],
                 shadow_settings: shadow.map_or([0.; 4], |s| {
                     [
-                        1.,
+                        // Integral part enables shadows. The fraction is the
+                        // edge fade in shadow-map UV, at most half the map.
+                        1. + s.edge_fade_meters / (2. * s.extent),
                         s.bias,
                         1. / s.resolution as f32,
                         f32::from(s.receiver_plane_bias),
