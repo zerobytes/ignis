@@ -137,7 +137,7 @@ From this checkout run `python3 website/deploy.py` (or `python3 deploy.py` insid
 
 First run `--prepare`, commit the intended website files and push them to the public `main` through the normal Git workflow. The command captures the static bytes once and requires **website/dist/** in public `main` to match exactly. It then dispatches/awaits the existing Pages workflow and publishes the same bytes to Firebase through an automatically removed staging directory. A source mismatch stops deployment before either destination is published. The command creates no remote-only source commits and does not push unrelated local changes. No credentials are written to source.
 
-Completion requires matching version.json and SHA256 of every served file on both domains; cache propagation retries are bounded. A failed destination is reported as incomplete, and rerunning reconciles the same snapshot. Publication across two services is sequential, not an atomic distributed transaction. Use this paired command for normal releases; the Firebase-only command is reserved for explicit destination-specific recovery.
+The deploy hashes every file locally. It then fetches only version.json from each domain with bounded retries and requires both manifests to match the local release. This confirms the release ID without downloading individual assets. A failed destination is reported as incomplete, and rerunning reconciles the same snapshot. Publication across two services is sequential, not an atomic distributed transaction. Use this paired command for normal releases; the Firebase-only command is reserved for explicit destination-specific recovery.
 
 ## Catalog detail camera
 
@@ -171,5 +171,4 @@ portable GLB compatibility notes remain unchanged.
 See `docs/catalog-fidelity.md` for authoring and publication. Large runtime parts
 are hash-pinned Release assets served from the canonical Firebase origin; the
 Pages portal references the same bytes through `runtime_base`. Its workflow checks
-the manifest without duplicating the large payload library. Deployment integrity
-checks cover all canonical files and all mirrored portal files.
+the manifest without duplicating the large payload library. Local integrity checks cover the assembled release.
