@@ -854,6 +854,8 @@ pub enum Command {
     /// Read a procedural world document and start a local surface session.
     LoadOverworld { path: String },
     InspectOverworld,
+    /// Preview a biome light profile in this session. Null restores global lighting.
+    SetBiomeLighting { biome: String, lighting: Option<crate::overworld::BiomeLighting> },
     SampleOverworld { points: Vec<crate::world_space::Position> },
     /// Local player contact with generated plants. Omitted switches are off.
     SetPlantContact {
@@ -2338,6 +2340,7 @@ impl Engine {
             frame.meshes.weather_sky = Some(lighting.effective.sky);
         }
         if let Some(world) = &self.simulation.overworld {
+            frame.meshes.biome_lighting.clone_from(&world.lighting);
             frame.meshes.planet_grass = world.grass_frame();
             world.draw_water(&mut frame.meshes, self.simulation.tick);
         }
@@ -3720,6 +3723,12 @@ impl Engine {
             }
             Command::InspectPlanetRuntime => return Ok(self.inspect_planet_runtime()),
             Command::InspectOverworld => return self.inspect_overworld(),
+            Command::SetBiomeLighting { biome, lighting } => {
+                self.simulation.overworld.as_mut().ok_or_else(|| invalid("No open overworld"))?
+                    .set_lighting(&biome, lighting)?;
+                self.view_revision += 1;
+                return Ok(json!({"biome":biome,"lighting":lighting,"session_only":true}));
+            }
             Command::SampleOverworld { points } => {
                 if points.len() > 4096 {
                     return Err(invalid("Overworld sample query supports at most 4096 points"));

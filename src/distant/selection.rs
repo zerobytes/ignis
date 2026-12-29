@@ -101,7 +101,8 @@ impl Selection {
         visibility: &crate::render_visibility::Visibility,
     ) {
         let lod_changed = self.lods.update(frame, height);
-        let enabled = frame.light.atmosphere.is_some_and(|a| {
+        // Global extinction cannot bound error in a clearer local biome.
+        let enabled = frame.meshes.biome_lighting.is_none() && frame.light.atmosphere.is_some_and(|a| {
             a.reduce_details && (a.density > 0. || a.layers.is_some()) && a.color_error > 0.
         }) && !frame.distant_meshes.is_empty()
             && frame.light.shadow.is_none()

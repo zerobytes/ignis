@@ -424,7 +424,7 @@ fn blade_water(p:vec2<f32>)->vec3<f32>{
         let through=pow(clamp(dot(-e,l),0.0,1.0),3.0)*(0.4+0.6*clamp(dot(-normalize(v.normal),l)*0.5+0.5,0.0,1.0));
         let h=normalize(l+e);
         let sheen=pow(max(dot(normalize(v.normal),h),0.0),28.0)*max(dot(normalize(v.normal),l),0.0);
-        color+=globals.direct_light.xyz*lit*(in.color*vec3<f32>(1.1,1.2,0.75)*through*field.blade_light.x+vec3<f32>(sheen*field.blade_light.y));
+        color+=local_direct(in.world)*lit*(in.color*vec3<f32>(1.1,1.2,0.75)*through*field.blade_light.x+vec3<f32>(sheen*field.blade_light.y));
     }
     return vec4<f32>(color,1.0);
 }

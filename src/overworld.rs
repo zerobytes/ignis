@@ -15,6 +15,9 @@ const MAX_BIOMES: usize = 8;
 type TileKey = [i64; 2];
 
 mod grass;
+mod lighting;
+pub use lighting::BiomeLighting;
+pub(crate) use lighting::LightField;
 pub(crate) mod ground_cover;
 mod massifs;
 mod rock_deposits;
@@ -65,6 +68,8 @@ pub struct Appearance {
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Biome {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lighting: Option<BiomeLighting>,
     pub id: String,
     /// Climate coordinates: temperature and moisture, each normalized 0..1.
     pub climate: [f64; 2],
@@ -205,6 +210,9 @@ impl Source {
             ));
         }
         config.light.validate()?;
+        for profile in config.biomes.iter().filter_map(|b| b.lighting) {
+            profile.validate()?;
+        }
         if let Some(appearance) = &config.appearance {
             if appearance
                 .near_clip_meters
@@ -459,11 +467,13 @@ impl Source {
                 .map(|(biome, weight)| (&biome.id, weight)).collect::<BTreeMap<_, _>>(),
             "water_level_meters": sample.water, "surface_color": &self.color_roughness(horizontal, sample.weights, 0.)?[..3],
             "level_ground_cover_weight": ground_cover,
+            "lighting": self.inspect_light(sample.weights),
         }))
     }
 }
 
 struct Tile {
+    light_weights: Vec<[f32; MAX_BIOMES]>,
     ground: Asset,
     shape: SharedShape,
     water: Vec<crate::planet::hydrography::StillWater>,
@@ -707,6 +717,7 @@ impl Tile {
         let count = ((CELLS + 1) * (CELLS + 1)) as usize;
         let mut vertices = Vec::with_capacity(count);
         let mut water = Vec::with_capacity(count);
+        let mut light_weights = Vec::with_capacity(count);
         let mut uv = Vec::with_capacity(count);
         let tex = u32::from(TEXTURE);
         for z in 0..=CELLS {
@@ -719,6 +730,7 @@ impl Tile {
                 let sample = source.sample(translated(origin, [x, 0., z])?)?;
                 vertices.push([x as f32, sample.height as f32, z as f32]);
                 water.push(source.water_biome(sample.weights));
+                light_weights.push(sample.weights.map(|w| w as f32));
                 uv.push(
                     [u, v, 0.].map(|c| ((c * f64::from(tex - 3) + 1.5) / f64::from(tex)) as f32),
                 );
@@ -863,6 +875,7 @@ impl Tile {
         }
         Ok(Self {
             ground,
+            light_weights,
             shape,
             water,
             props,
@@ -872,6 +885,7 @@ impl Tile {
 }
 
 pub(crate) struct World {
+    pub lighting: Option<Arc<LightField>>,
     pub config: Arc<Config>,
     pub source: Source,
     pub meshes: Document,
@@ -901,6 +915,7 @@ impl World {
         let start: Coordinates = config.start.into();
         let center = [start.cell[0], start.cell[2]];
         let mut world = Self {
+            lighting: None,
             config,
             source,
             meshes: Document::default(),
@@ -1005,6 +1020,7 @@ impl World {
         self.tiles.retain(|key, _| keys.contains(key));
         self.tiles.extend(prepared);
         self.center = center;
+        self.refresh_lighting();
         self.water.clear();
         let mut meshes = Document::default();
         meshes

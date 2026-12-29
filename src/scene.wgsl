@@ -54,6 +54,7 @@ struct Globals {
     shore_cells:array<vec4<u32>,1024>,
     water_projection:vec4<f32>,
     channel_metric:vec4<f32>,
+    // native biome metric
 };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var shadow_map: texture_depth_2d;
@@ -171,6 +172,17 @@ struct MaterialTable { items: array<SurfaceMaterial>, };
 @group(0) @binding(5) var environment_diffuse: texture_cube<f32>;
 @group(0) @binding(6) var environment_dfg: texture_2d<f32>;
 @group(0) @binding(7) var environment_sampler: sampler;
+// Portable material previews have no world field. Native shaders insert it here.
+fn biome_active()->bool {return false;}
+fn biome_layer(world:vec3<f32>,layer:i32)->vec4<f32> {return vec4<f32>(0.);}
+fn local_direct(world:vec3<f32>)->vec3<f32> {
+    if !biome_active() {return globals.direct_light.xyz;}
+    return globals.direct_light.xyz*biome_layer(world,0).rgb;
+}
+fn local_fill(world:vec3<f32>)->vec3<f32> {
+    if !biome_active() {return vec3<f32>(1.);}
+    return biome_layer(world,1).rgb;
+}
 struct VertexOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) world: vec3<f32>,
@@ -2551,28 +2563,30 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
         color += (1.0 - globals.light.w) * visible * (vec3<f32>(response.y) - base * response.x);
     }
     if detailed && material.procedural.x>0u {color-=base*globals.light.w*ambient_visibility*(1.0-recipe_ao);}
-    if any(globals.direct_light.xyz != vec3<f32>(1.0)) {
+    let direct_rgb=local_direct(in.world);
+    let fill_rgb=local_fill(in.world);
+    if biome_active() || any(direct_rgb != vec3<f32>(1.0)) {
         let ambient_color = base * globals.light.w * recipe_ao * ambient_visibility;
-        color = ambient_color + (color-ambient_color) * globals.direct_light.xyz;
+        color = ambient_color*fill_rgb + (color-ambient_color) * direct_rgb;
     }
     if globals.environment.x > 0.0 {
         let response=environment_response(base,normal,in.world,material);
-        color += globals.environment.x * recipe_ao * (response.diffuse*ambient_visibility+response.specular);
+        color += globals.environment.x * recipe_ao * (response.diffuse*ambient_visibility*fill_rgb+response.specular);
     }
     if material.surface.w > 0.5 {
         // Thin-sheet glass has reflection, no diffuse lobe or invented ambient.
         let direct = dielectric(normal, light, in.world, material.low.w, material.response.w).y;
-        if globals.direct_light.w > 0.5 {
+        if globals.direct_light.w > 0.5 && !biome_active() {
             // Preserve the old scalar multiplication order for exact white renders.
             color = vec3<f32>((1.0-globals.light.w) * globals.environment.z * visible * direct);
         } else {
-            color = ((1.0-globals.light.w) * visible * direct) * globals.direct_light.xyz;
+            color = ((1.0-globals.light.w) * visible * direct) * direct_rgb;
         }
         if globals.environment.x > 0.0 {
             color += globals.environment.x * environment_light(vec3<f32>(0.0), normal, in.world, material);
         }
     }
-    color+=base*globals.direct_light.xyz*(1.-globals.light.w)*scattered_snow;
+    color+=base*direct_rgb*(1.-globals.light.w)*scattered_snow;
     if receiver==1u && snow>0. && visible>0. && film.water_depth<0.002 && diffuse>0. {
         let eye=globals.view_position.xyz-in.world;
         let scale=log2(max(0.01,length(eye))/0.22);
@@ -2580,13 +2594,13 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
         let fp=max(length(px),length(py));
         let flash=mix(crystal_flash(snow_p,normal,light,eye,fp,lod),
                       crystal_flash(snow_p,normal,light,eye,fp,lod+1.),smoothstep(0.,1.,fract(scale)));
-        color+=flash*globals.direct_light.xyz*visible*diffuse*snow*(1.-globals.light.w)*(1.-imprint.w);
+        color+=flash*direct_rgb*visible*diffuse*snow*(1.-globals.light.w)*(1.-imprint.w);
     }
     if receiver==1u && film.water_depth>0.025 && visible>0. && globals.wave_light.w>0. {
         let q=vec2<f32>(dot(globals.film_x.xyz,in.world)+globals.film_x.w,
                         dot(globals.film_z.xyz,in.world)+globals.film_z.w)+globals.film_origin.xy;
         let focus=bed_focus(in.world,q,film.water_depth,light);
-        color=max(vec3<f32>(0.),color+base*globals.direct_light.xyz*
+        color=max(vec3<f32>(0.),color+base*direct_rgb*
             ((1.-globals.light.w)*visible*max(dot(normal,light),0.)*focus));
     }
     // The sky reflection already carries the incident colour. Applying the
@@ -2605,7 +2619,7 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
     if globals.environment.w < 0.5 && in.world.y < 0.02 && in.world.y > -0.02 && in.normal.y > 0.9 {
         color = mix(color, color + vec3<f32>(0.055, 0.075, 0.08), line * 0.65);
     }
-    if globals.atmosphere.w > 0.0 || globals.atmosphere_sky.w > 0.0 {
+    if biome_active() || globals.atmosphere.w > 0.0 || globals.atmosphere_sky.w > 0.0 {
         if globals.planet_optics.x > 0.0 && in.material>0u && in.material<=u32(globals.planet_space.w) {
             color=planet_terrain_air(color,in.world,in.rest);
         }else if material.surface.w > 0.5 {
@@ -3043,8 +3057,8 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     let ray=reflect(-eye,n);
     let light=-normalize(globals.light.xyz);
     let sun=water_sun(in.world);
-    let direct=globals.direct_light.xyz*(1.-globals.light.w)*sun;
-    let ambient=globals.light.w*outdoor_ambient(in.world,up,true);
+    let direct=local_direct(in.world)*(1.-globals.light.w)*sun;
+    let ambient=globals.light.w*outdoor_ambient(in.world,up,true)*local_fill(in.world);
     let illumination=ambient+direct*max(0.,dot(light,up));
     // Dielectric water. Fresnel is about two percent at normal incidence.
     // Unresolved capillary waves broaden the highlight at the horizon.
@@ -3271,7 +3285,7 @@ fn outside_horizon(world:vec3<f32>) -> bool {
 // Share of a surface's own colour that reaches the eye through the air.
 // Planet terrain has its own air (planet_terrain_air) and keeps full detail.
 fn air_transmission(world: vec3<f32>, material: u32) -> f32 {
-    if globals.atmosphere.w <= 0.0 && globals.atmosphere_sky.w <= 0.0 { return 1.0; }
+    if !biome_active() && globals.atmosphere.w <= 0.0 && globals.atmosphere_sky.w <= 0.0 { return 1.0; }
     if globals.planet_optics.x > 0.0 && material>0u && material<=u32(globals.planet_space.w) { return 1.0; }
     return air_path_transmission(world);
 }
@@ -3280,6 +3294,10 @@ fn air_path_transmission(world: vec3<f32>) -> f32 {
     let distance = length(ray);
     if globals.planet_optics.x > 0.0 {
         return exp(-planet_air_path(ray/max(distance,0.000001),distance/globals.planet_radial.w)*globals.planet_optics.w);
+    }
+    if biome_active() {
+        let density=globals.atmosphere.w*(1.-biome_layer(world,1).a)+biome_layer(world,2).a;
+        return exp(-density*distance);
     }
     return exp(-globals.atmosphere.w * distance);
 }
@@ -3291,7 +3309,9 @@ const AIR_DETAIL: f32 = 1.0 / 64.0;
 const AIR_SURFACE: f32 = 1.0 / 512.0;
 fn air_only(world: vec3<f32>) -> vec3<f32> {
     let ray = world - globals.view_position.xyz;
-    return atmosphere_color(ray / max(length(ray), 0.000001));
+    let air=atmosphere_color(ray / max(length(ray), 0.000001));
+    if !biome_active() {return air;}
+    return air*(1.-biome_layer(world,0).a)+biome_layer(world,2).rgb;
 }
 fn atmosphere_surface(surface: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     return atmosphere_through(surface, world, air_path_transmission(world));
@@ -3308,7 +3328,7 @@ fn atmosphere_through(surface: vec3<f32>, world: vec3<f32>, transmission: f32) -
         let fade = smoothstep(globals.atmosphere_detail.x, globals.atmosphere_detail.y, distance) * globals.atmosphere_base.w;
         color = mix(color, globals.atmosphere_base.xyz, fade);
     }
-    return mix(atmosphere_color(ray / max(distance,0.000001)),color,transmission);
+    return mix(air_only(world),color,transmission);
 }
 
 struct StaticInstance {

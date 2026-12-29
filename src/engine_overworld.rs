@@ -59,6 +59,10 @@ impl Engine {
         self.simulation.overworld.is_some()
     }
 
+    pub fn overworld_biomes(&self) -> &[crate::overworld::Biome] {
+        self.simulation.overworld.as_ref().map_or(&[], |world| &world.config.biomes)
+    }
+
     pub fn inspect_overworld(&self) -> Result<Value> {
         let Some(world) = self.simulation.overworld.as_ref() else {
             return Ok(json!({"active": false}));
@@ -80,7 +84,9 @@ impl Engine {
             "uses_scene_file": false, "vegetation": world.vegetation_info(),
             "water": world.water_info(),
             "massifs": world.massif_info()?,
-            "lighting": {"shadow": light.shadow, "cloud_cover": weather.cloud_cover},
+            "lighting": {"shadow": light.shadow, "cloud_cover": weather.cloud_cover,
+                "profiles": world.config.biomes.iter().map(|b| (&b.id,b.lighting)).collect::<std::collections::BTreeMap<_,_>>(),
+                "field_step_m": world.lighting.as_ref().map(|field| field.step_m)},
             "camera_clip": world.camera_clip(),
         }))
     }

@@ -47,6 +47,53 @@ near plane. A larger value gives distant surfaces more depth precision while
 clipping geometry closer to the eye. Inspection flight and explicit capture
 settings can override the world default.
 
+### Biome lighting
+
+Each entry of `biomes` can include a `lighting` object. For example, use
+this fragment for a warm key light and cooler shadows.
+
+```json
+{
+  "lighting": {
+    "direct_gain": 1.25,
+    "direct_color": [1.0, 0.82, 0.64],
+    "fill_gain": 0.75,
+    "fill_color": [0.60, 0.77, 1.0],
+    "fog_color": [0.63, 0.74, 0.86],
+    "fog_density": 0.0008
+  }
+}
+```
+
+Gains range from 0 to 4 and default to 1. Colors use linear RGB from 0
+to 1. Direct and fill colors default to white. Their products with gain
+multiply the shared weather-resolved light and diffuse fill, respectively.
+A zero global direct intensity stays dark. The diffuse environment receives
+the fill tint while specular reflections retain the shared environment.
+Fog color and extinction (0 to 1 per meter) override the corresponding
+global channels independently. Omit either or use null to inherit it.
+A density of zero clears exponential fog while preserving authored layers.
+
+The resident terrain grid supplies normalized climate weights every 16 m.
+The renderer interpolates the weighted responses at each surface's XZ
+position, including across tile boundaries. Opposite sides of a valley can
+therefore have different illumination in one view. Fog uses the receiving
+surface's profile over its distance to the eye, an approximation for rays
+crossing several climates. The background sky, sun or moon direction and
+shadow projection remain global. With no profiles there is no field upload.
+
+Use the lighting panel or live climate controls to preview changes. The MCP
+equivalent is `{"op":"set_biome_lighting","biome":"ridge","lighting":{"fill_gain":0.6}}`.
+This replaces the session profile for the specified biome ID. Pass
+`"lighting":null` to remove it. To persist a profile, put it in the world
+document. `inspect_overworld` reports profiles and grid spacing.
+`sample_overworld` evaluates the continuous generator at each requested
+point, so values may differ from the interpolated grid. For either fog
+channel the result is its contribution plus (1 − weight) times the shared
+value.
+
+### Terrain and water
+
 An optional `appearance.terrain_variation` Surface draft in the range −1 to 1
 controls the blend between each biome's two ground colors. A biome's `surface`
 can add exposed colors on steeper faces and set roughness. Slopes at tile edges

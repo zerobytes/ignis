@@ -97,6 +97,9 @@ struct CollectiveFragment { @location(0) color:vec4<f32>,@builtin(frag_depth) de
     let normal=normalize((i.world*vec4<f32>(n,0.0)).xyz);let base=collective_colors[i.control.x+collective_triangles[hit+18u]].color;
     let diffuse=max(dot(normal,-normalize(globals.light.xyz)),0.0);var color=base*(globals.light.w+(1.0-globals.light.w)*diffuse);
     if globals.environment.z!=1.0 {let ambient=base*globals.light.w;color=ambient+(color-ambient)*globals.environment.z;}
-    if globals.atmosphere.w>0.0||globals.atmosphere_sky.w>0.0 {color=atmosphere_surface(color,world);}
+    if biome_active() {
+        color=base*(globals.light.w*local_fill(world)+(1.-globals.light.w)*diffuse*local_direct(world));
+    }
+    if biome_active()||globals.atmosphere.w>0.0||globals.atmosphere_sky.w>0.0 {color=atmosphere_surface(color,world);}
     var out:CollectiveFragment;out.color=vec4<f32>(color,1.0);out.depth=depth;return out;
 }

@@ -1700,6 +1700,7 @@ pub struct Frame {
     pub(crate) horizon_distance: Option<f32>,
     pub(crate) snow_tracks: Vec<Arc<Vec<[u16; 4]>>>,
     pub(crate) contact_waves: Option<Arc<Vec<[u16; 4]>>>,
+    pub(crate) biome_lighting: Option<Arc<crate::overworld::LightField>>,
     pub(crate) water_film: Option<Arc<crate::planet::wet::Gpu>>,
     pub(crate) water_seconds: f32,
     pub(crate) channel_materials: Option<Arc<crate::render::channel::Images>>,
@@ -2217,6 +2218,7 @@ impl Frame {
         self.weather_sky = None;
         self.snow_tracks.clear();
         self.contact_waves = None;
+        self.biome_lighting = None;
         self.water_film = None;
         self.water_seconds = (tick % 36000) as f32 / 60.;
         self.perennial.clear();
@@ -3112,6 +3114,7 @@ impl Frame {
         self.weather_sky = input.weather_sky;
         self.snow_tracks.clone_from(&input.snow_tracks);
         self.contact_waves.clone_from(&input.contact_waves);
+        self.biome_lighting.clone_from(&input.biome_lighting);
         self.water_film.clone_from(&input.water_film);
         self.perennial.clone_from(&input.perennial);
         self.vehicle_vertices.clone_from(&input.vehicle_vertices);

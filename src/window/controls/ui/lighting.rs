@@ -23,6 +23,9 @@ pub(super) fn color(ui: &mut Ui, label: &str, rgb: &mut [f32; 3]) {
 }
 
 pub(super) fn show(ui: &mut Ui, game: &crate::engine::Engine, commands: &mut Vec<Command>) {
+    if game.overworld_active() {
+        card(ui, |ui| crate::editor_ui::biome_controls(ui, game, commands));
+    }
     let reading = game.weather_lighting();
     let mut settings = reading.settings;
     let mut restore = false;

@@ -4,6 +4,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 
 pub(crate) mod anatomy;
+mod biome_lighting;
 mod core_pipelines;
 mod plant_contact;
 pub(crate) mod channel;
@@ -17,7 +18,12 @@ mod warmup;
 use warmup::Warm;
 
 pub(crate) fn shader_source() -> String {
-    let source = fixed_materials::shader();
+    let source = fixed_materials::shader()
+        .replace("// native biome metric", "biome_metric:vec4<f32>,")
+        .replace(
+            "fn biome_active()->bool {return false;}\nfn biome_layer(world:vec3<f32>,layer:i32)->vec4<f32> {return vec4<f32>(0.);}",
+            include_str!("render/biome_lighting.wgsl"),
+        );
     if crate::render_quality::Quality::requested() {
         source.replace(
             "const quality_shadow_filter: bool = false;",
@@ -97,6 +103,7 @@ struct Globals {
     water_film: crate::planet::wet::Gpu,
     water_projection: [f32; 4],
     channel_metric: [f32; 4],
+    biome_metric: [f32; 4],
 }
 
 #[cfg(test)]
@@ -205,6 +212,7 @@ fn scene_bindings(
     fixed: &fixed_materials::Gpu,
     channel: &channel::Gpu,
     ambient: &crate::world_ambient::Field,
+    biome: &biome_lighting::Atlas,
 ) -> wgpu::BindGroup {
     let [volume, linear, joints] = contact.entries();
     device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -212,6 +220,7 @@ fn scene_bindings(
         layout,
         entries: &[
             volume, linear, joints,
+            wgpu::BindGroupEntry { binding: 23, resource: wgpu::BindingResource::TextureView(&biome.view) },
             wgpu::BindGroupEntry { binding: 22, resource: wgpu::BindingResource::TextureView(&channel.print_view) },
             wgpu::BindGroupEntry { binding: 21, resource: wgpu::BindingResource::TextureView(&channel.wave_view) },
             wgpu::BindGroupEntry { binding: 20, resource: wgpu::BindingResource::TextureView(&channel.view) },
@@ -721,6 +730,7 @@ pub struct Renderer {
     atmosphere_edges: crate::atmosphere_edges::Edges,
     screen_occlusion: crate::screen_occlusion::Occlusion,
     world_ambient: crate::world_ambient::Field,
+    biome: biome_lighting::Atlas,
     guide_buffer: wgpu::Buffer,
     guide_capacity: usize,
     uniform: wgpu::Buffer,
@@ -948,6 +958,7 @@ impl Renderer {
                     },
                     count: None,
                 },
+                fixed_texture_layout(23),
                 fixed_texture_layout(20),
                 fixed_texture_layout(22),
                 fixed_texture_layout(9),
@@ -988,6 +999,7 @@ impl Renderer {
         let contact = plant_contact::Volume::new(&device);
         let fixed_materials = fixed_materials::Gpu::new(&device);
         let channel = channel::Gpu::new(&device);
+        let biome = biome_lighting::Atlas::new(&device, &queue, None);
         let world_ambient = crate::world_ambient::Field::new(&device, &queue);
         let bind_group = scene_bindings(
             &device,
@@ -1001,6 +1013,7 @@ impl Renderer {
             &fixed_materials,
             &channel,
             &world_ambient,
+            &biome,
         );
         // Separate depth-only bindings avoid sampling the map while rendering into it.
         let depth_layout = crate::render_pipelines::bind_group_layout(&device, &wgpu::BindGroupLayoutDescriptor {
@@ -1270,6 +1283,7 @@ impl Renderer {
             atmosphere_edges: Default::default(),
             screen_occlusion: Default::default(),
             world_ambient,
+            biome,
             guide_buffer,
             guide_capacity,
             uniform,
@@ -1779,10 +1793,11 @@ impl Renderer {
             && self.object_impostor.is_none()
             && self.surface_field.is_none()
             && !self.instanced.has_microgeometry();
+        let biome_changed = self.biome.prepare(&self.device, &self.queue, scene.meshes.biome_lighting.as_ref());
         let channel_changed = self.channel.prepare(&self.device, &self.queue, scene.meshes.channel_materials.as_ref());
         if self
             .world_ambient
-            .prepare(&self.device, &self.queue, scene, ambient_supported) || channel_changed
+            .prepare(&self.device, &self.queue, scene, ambient_supported) || channel_changed || biome_changed
         {
             self.bind_group = scene_bindings(
                 &self.device,
@@ -1796,6 +1811,7 @@ impl Renderer {
                 &self.fixed_materials,
                 &self.channel,
                 &self.world_ambient,
+                &self.biome,
             );
         }
         if let Some(c) = &scene.meshes.contact {
@@ -1828,6 +1844,7 @@ impl Renderer {
                 &self.fixed_materials,
                 &self.channel,
                 &self.world_ambient,
+                &self.biome,
             );
         }
         self.visibility
@@ -2021,6 +2038,7 @@ impl Renderer {
                     &self.fixed_materials,
                     &self.channel,
                     &self.world_ambient,
+                    &self.biome,
                 );
                 self.shadow_bind_group = depth_bindings(
                     &self.device,
@@ -2286,6 +2304,9 @@ impl Renderer {
                     let [a,b,metric] = crate::render_occlusion::depth_parameters(scene.clip);
                     [a, b * metric, 0., 0.]
                 },
+                biome_metric: scene.meshes.biome_lighting.as_ref().map_or([0.;4], |field| {
+                    [field.min_m, field.step_m.recip(), 1. / field.side as f32, 1.]
+                }),
                 channel_metric: scene.meshes.channel_materials.as_ref().map_or([0.;4], |m|m.metric),
                 water_film: scene.meshes.water_film.as_deref().copied().unwrap_or_else(|| {
                     let mut film = crate::planet::wet::Gpu::zeroed();
