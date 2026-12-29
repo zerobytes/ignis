@@ -1,6 +1,7 @@
 //! Native spline/frame compiler; stable material addresses precede triangles.
 use super::*;
 mod collar;
+mod trunk;
 mod moss_growth;
 mod moss_layer;
 mod moss_habitat;
@@ -2322,7 +2323,10 @@ fn bundle_skin(
     poses: &[Pose],
     recipe: &Recipe,
 ) -> Result<()> {
-    let surface = skin.mesh()?;
+    let mut surface = skin.mesh()?;
+    if let Some(cfg) = &recipe.settings.cable_network {
+        trunk::shape(&mut surface, poses, recipe, cfg)?;
+    }
     if !ports.is_empty() {
         return collar::join(b, poses, recipe, ports, surface);
     }
@@ -2375,6 +2379,9 @@ impl Detail {
         let mut r = recipe.clone();
         let e = self.tolerance;
         if let Some(c) = r.settings.cable_network.as_mut() {
+            if e >= c.cell_m / 8. {
+                c.trunk_quality = cable_network::TrunkQuality::Economy;
+            }
             c.error_m = c.error_m.max(e);
             c.cell_m = c.cell_m.max(8. * e);
             // Section structure finer than the level resolves is smoothed out,

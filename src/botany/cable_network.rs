@@ -10,9 +10,28 @@ pub const ANALYTIC_CROWN_SCENE_VERSION: u32 = 135;
 pub const MAX_NODES: usize = 8192;
 pub const MAX_EDGES: usize = 16384;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TrunkQuality {
+    #[default]
+    Economy,
+    Intermediate,
+    Aaa,
+}
+
+impl TrunkQuality {
+    fn economy(&self) -> bool { *self == Self::Economy }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Network {
+    /// Local rest mesh refinement. Economy preserves the original lattice.
+    #[serde(default, skip_serializing_if = "TrunkQuality::economy")]
+    pub trunk_quality: TrunkQuality,
+    /// Flute and bark displacement as a fraction of local radius.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub trunk_relief: f64,
     /// Keep volumetric root/stem cords and mesh the crown with continuous native
     /// collars, so fine branches are not discarded by the extraction lattice.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -53,6 +72,8 @@ pub struct Network {
 impl Default for Network {
     fn default() -> Self {
         Self {
+            trunk_quality: TrunkQuality::Economy,
+            trunk_relief: 0.,
             analytic_crown: false,
             branch_flare: 0.,
             continuous_collars: false,
@@ -134,6 +155,7 @@ impl Network {
             || self.split_fraction == 0.
             || !(4..=64).contains(&self.stem_steps)
             || !(4..=64).contains(&self.samples_per_edge)
+            || !(0.0..=0.14).contains(&self.trunk_relief)
             || self.cell_m <= 0.
             || self.error_m <= 0.
         {
@@ -900,6 +922,13 @@ pub fn editor(ui: &mut egui::Ui, cfg: &mut Network) {
         ui.text_edit_singleline(&mut cfg.stem);
     });
     ui.add(egui::DragValue::new(&mut cfg.seed).prefix("Semente "));
+    ui.horizontal(|ui| {
+        ui.label("Tronco");
+        ui.selectable_value(&mut cfg.trunk_quality, TrunkQuality::Economy, "Econômico");
+        ui.selectable_value(&mut cfg.trunk_quality, TrunkQuality::Intermediate, "Intermediário");
+        ui.selectable_value(&mut cfg.trunk_quality, TrunkQuality::Aaa, "AAA");
+    });
+    ui.add(egui::Slider::new(&mut cfg.trunk_relief, 0.0..=0.14).text("Relevo do tronco"));
     if cfg.analytic_crown {
         ui.checkbox(&mut cfg.continuous_collars, "Costurar a superfície dos galhos");
         ui.add(egui::DragValue::new(&mut cfg.branch_flare).range(0. ..=1.)
