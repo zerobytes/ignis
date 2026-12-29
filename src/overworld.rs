@@ -49,6 +49,8 @@ pub struct Appearance {
     pub weather_lighting: Option<crate::weather::Lighting>,
     pub terrain_variation: Option<Draft>,
     pub terrain_detail: Option<Arc<crate::materials::Detail>>,
+    pub terrain_grain: bool,
+    pub rock_material_resolution: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ground_cover: Option<ground_cover::Settings>,
     /// Legacy surface material. Accepted when loading older worlds.
@@ -168,6 +170,10 @@ impl Source {
         ground_cover: Option<ground_cover::Prepared>,
     ) -> Result<Self> {
         let start: Coordinates = config.start.into();
+        let rock_resolution = config.appearance.as_ref().and_then(|a| a.rock_material_resolution);
+        if rock_resolution.is_some_and(|n| !matches!(n, 16 | 32 | 64 | 128 | 256 | 512 | 1024)) {
+            return Err(invalid("Overworld rock material resolution must be a power of two from 16 to 1024"));
+        }
         if config.version != 1
             || !(1..=2).contains(&config.tile_radius)
             || !(0.002..=0.5).contains(&config.blend)
@@ -266,7 +272,7 @@ impl Source {
                 ));
             }
             for (rule_index, rule) in biome.rocks.iter().enumerate() {
-                rocks.push(RockAsset::new(index, rule_index, rule.clone())?);
+                rocks.push(RockAsset::new(index, rule_index, rule.clone(), rock_resolution)?);
             }
         }
         if rocks
@@ -307,7 +313,7 @@ impl Source {
             detail,
             relief,
             rocks,
-            massifs: massifs::prepare(&config.biomes)?,
+            massifs: massifs::prepare(&config.biomes, rock_resolution)?,
             ground_cover,
             config,
         })
@@ -451,8 +457,17 @@ fn mesh(
     }
 }
 
+fn bake_rock_material(material: &mut Material, resolution: Option<u16>) -> Result<()> {
+    if let (Some(resolution), Some(program)) = (resolution, &material.procedural) {
+        if program.fixed.is_none() {
+            material.procedural = Some(Arc::new(program.bake(resolution)?));
+        }
+    }
+    Ok(())
+}
+
 impl RockAsset {
-    fn new(biome: usize, index: usize, rule: RockRule) -> Result<Self> {
+    fn new(biome: usize, index: usize, rule: RockRule, resolution: Option<u16>) -> Result<Self> {
         let variant_count = rule.variants.unwrap_or(1);
         if !rule.scale.iter().all(|v| (0.05..=12.).contains(v))
             || rule.scale[0] > rule.scale[1]
@@ -466,7 +481,7 @@ impl RockAsset {
         {
             return Err(invalid("Invalid overworld rock scale, color, size, detail or variant count"));
         }
-        let material = rule.material.as_deref().cloned().unwrap_or_else(|| Material {
+        let mut material = rule.material.as_deref().cloned().unwrap_or_else(|| Material {
                 pattern: Some(crate::materials::Pattern {
                     kind: crate::materials::PatternKind::Ridged,
                     frequency: [1.26, 1.42, 1.13],
@@ -481,6 +496,7 @@ impl RockAsset {
                 ..Default::default()
         });
         material.validate()?;
+        bake_rock_material(&mut material, resolution)?;
         let [min, max] = rule.scale;
         let scales = std::array::from_fn(|i| min + (max - min) * i as f32 / 3.);
         let variants = (0..variant_count).map(|variant| {
@@ -662,7 +678,12 @@ impl Tile {
         let use_ground_cover =
             source.ground_cover.is_some() && samples.iter().any(|sample| sample.response[1] > 0.);
         let mut ground_material = crate::terrain_workshop::atlas_material(samples, TEXTURE)?;
-        ground_material.detail = appearance.and_then(|a| a.terrain_detail.clone());
+        if appearance.is_some_and(|a| a.terrain_grain) {
+            ground_material.terrain_grain = Some([1.5 / f32::from(TEXTURE),
+                f32::from(TEXTURE) / f32::from(TEXTURE - 3)]);
+        } else {
+            ground_material.detail = appearance.and_then(|a| a.terrain_detail.clone());
+        }
         if use_ground_cover {
             ground_material.planar_overlay = source
                 .ground_cover

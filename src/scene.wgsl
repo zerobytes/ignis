@@ -86,6 +86,18 @@ fn meadow_grain(q:vec2<f32>,seed:u32)->f32 {
     let b=mix(meadow_cell(c+vec2<i32>(0,1),seed),meadow_cell(c+vec2<i32>(1,1),seed),w.x);
     return mix(a,b,w.y);
 }
+// Periodic lattice on the padded terrain atlas chart. Shared tile edges
+// have the same value and gradient, independent of the floating origin.
+fn terrain_grain(q: vec2<f32>, period: i32, seed: u32) -> f32 {
+    let p = q * f32(period);
+    let cell = vec2<i32>(floor(p));
+    let mask = vec2<i32>(period - 1);
+    let f = fract(p);
+    let w = f * f * (3.0 - 2.0 * f);
+    let a = mix(meadow_cell(cell & mask, seed), meadow_cell((cell + vec2<i32>(1, 0)) & mask, seed), w.x);
+    let b = mix(meadow_cell((cell + vec2<i32>(0, 1)) & mask, seed), meadow_cell((cell + vec2<i32>(1, 1)) & mask, seed), w.x);
+    return mix(a, b, w.y);
+}
 fn meadow_patch(xz:vec2<f32>,footprint:f32)->f32{
     let seed=bitcast<u32>(globals.grass_far[1].y);
     var sum=0.0;var amp=0.5;var q=xz/globals.grass_far[1].x;var cell=globals.grass_far[1].x;
@@ -2175,6 +2187,25 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
             hy += material.detail_control.x * dot(projection_weights, projected_dy);
         }
     }
+    let ground_chart = (in.rest.xy - vec2<f32>(material.detail_domain.x)) * material.detail_domain.y;
+    let ground_footprint = max(length(dpdx(ground_chart)), length(dpdy(ground_chart)));
+    var ground_height = 0.0;
+    if (u32(material.attenuation.w) & 32u) != 0u && ground_footprint < 0.003 {
+        let bare = 1.0 - overlay_weight;
+        let clods = terrain_grain(ground_chart, 256, 0x153c9u) * meadow_fade(1.0 / 256.0, ground_footprint);
+        var granules = 0.0;
+        var grit = 0.0;
+        if ground_footprint < 0.00018 {
+            granules = terrain_grain(ground_chart, 4096, 0x317b9u) * meadow_fade(1.0 / 4096.0, ground_footprint);
+        }
+        if ground_footprint < 0.000023 {
+            grit = terrain_grain(ground_chart, 32768, 0x18e53u) * meadow_fade(1.0 / 32768.0, ground_footprint);
+        }
+        tint *= 1.0 + bare * (0.38 * clods + 0.50 * granules + 0.28 * grit);
+        ground_height = bare * (0.013 * granules + 0.0025 * grit);
+    }
+    hx += dpdx(ground_height);
+    hy += dpdy(ground_height);
     // Evaluate relief before lighting. Differentiate outside the branch
     // and limit the slope across object silhouettes and subpixel grains.
     var channel=SurfaceSample(vec4<f32>(0.),vec4<f32>(0.),vec4<f32>(0.));

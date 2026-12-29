@@ -12,7 +12,7 @@ use glam::{Quat, Vec3};
 use rapier3d::prelude::*;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -55,7 +55,7 @@ pub(super) struct Placement {
     yaw: f32,
 }
 
-pub(super) fn prepare(biomes: &[super::Biome]) -> Result<Catalog> {
+pub(super) fn prepare(biomes: &[super::Biome], resolution: Option<u16>) -> Result<Catalog> {
     let mut ids = std::collections::BTreeSet::new();
     biomes
         .iter()
@@ -88,9 +88,20 @@ pub(super) fn prepare(biomes: &[super::Biome]) -> Result<Catalog> {
                             "Overworld massif footprint must fit inside its generating tile",
                         ));
                     }
-                    let (assets, _) = massif::build_assets(recipe)?;
+                    let mut recipe = recipe.clone();
+                    if let Some(material) = &mut recipe.material {
+                        super::bake_rock_material(material, resolution)?;
+                    }
+                    let (assets, _) = massif::build_assets(&recipe)?;
+                    let assets = compact(assets, recipe.tile * 2.);
                     let sources: Vec<_> = assets.iter().map(|(asset, _)| asset.clone()).collect();
-                    let lod = massif::lod_pack_for_assets(&sources, recipe)?.map(Arc::new);
+                    let lod = massif::lod_pack_for_assets(&sources, &recipe)?.map(|mut pack| {
+                        for (index, level) in pack.levels.iter_mut().enumerate() {
+                            let region = recipe.tile * 4. * (1u32 << index) as f32;
+                            level.assets = compact(std::mem::take(&mut level.assets), region);
+                        }
+                        Arc::new(pack)
+                    });
                     let parts = assets
                         .into_iter()
                         .map(|(asset, color)| {
@@ -136,6 +147,39 @@ pub(super) fn prepare(biomes: &[super::Biome]) -> Result<Catalog> {
             }))
         })
         .collect()
+}
+
+/// Combine same-colour pieces in local groups. The renderer can still cull
+/// groups independently, and geometry and collision keep the original faces.
+fn compact(pieces: Vec<(Asset, [f32; 3])>, region: f32) -> Vec<(Asset, [f32; 3])> {
+    let mut groups = BTreeMap::<([i32; 3], [u32; 3]), (Asset, [f32; 3])>::new();
+    for (piece, color) in pieces {
+        let mut lo = Vec3::splat(f32::INFINITY);
+        let mut hi = Vec3::splat(f32::NEG_INFINITY);
+        for &point in &piece.geometry.positions {
+            lo = lo.min(Vec3::from(point));
+            hi = hi.max(Vec3::from(point));
+        }
+        let cell = ((lo + hi) * (0.5 / region)).floor().as_ivec3().to_array();
+        match groups.entry((cell, color.map(f32::to_bits))) {
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                slot.insert((piece, color));
+            }
+            std::collections::btree_map::Entry::Occupied(mut slot) => {
+                let mesh = Arc::make_mut(&mut slot.get_mut().0.geometry);
+                let start = mesh.positions.len() as u32;
+                mesh.positions.extend_from_slice(&piece.geometry.positions);
+                mesh.triangles.extend(
+                    piece
+                        .geometry
+                        .triangles
+                        .iter()
+                        .map(|face| face.map(|i| i + start)),
+                );
+            }
+        }
+    }
+    groups.into_values().collect()
 }
 
 pub(super) fn place(

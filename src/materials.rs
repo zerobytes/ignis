@@ -50,6 +50,10 @@ pub struct Material {
     #[serde(skip)]
     #[schemars(skip)]
     pub planar_overlay: Option<Arc<recipe::PlanarOverlay>>,
+    /// Converts padded terrain-atlas UVs to one normalized, periodic terrain tile.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub terrain_grain: Option<[f32; 2]>,
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub rain: Option<wet::Receiver>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -181,7 +185,8 @@ impl PartialEq for Material {
             (None, None) => true,
             (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
             _ => false,
-        }) && self.rain == other.rain
+        }) && self.terrain_grain == other.terrain_grain
+            && self.rain == other.rain
             && self.season_color == other.season_color
             && self.shadows == other.shadows
             && self.surface == other.surface
@@ -793,11 +798,16 @@ impl From<&Material> for GpuMaterial {
             out.surface = [0., 1., 0.5, 0.];
         }
         out.detail_domain[3] = material.rain_receiver() as u8 as f32;
+        if let Some([origin, scale]) = material.terrain_grain {
+            out.detail_domain[0] = origin;
+            out.detail_domain[1] = scale;
+        }
         out.attenuation[3] = (1
             | (u8::from(!material.shadows.cast) << 1)
             | (u8::from(!material.shadows.receive) << 2)
             | (u8::from(material.skin.is_some()) << 3)
-            | (u8::from(material.hair.is_some()) << 4)) as f32;
+            | (u8::from(material.hair.is_some()) << 4)
+            | (u8::from(material.terrain_grain.is_some()) << 5)) as f32;
         out
     }
 }
