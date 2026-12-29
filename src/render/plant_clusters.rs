@@ -506,7 +506,7 @@ impl State {
                         let weights = crate::mesh_projection::weights(g).ok()?;
                         let mut normals = vec![glam::Vec3::ZERO; g.positions.len()];
                         crate::mesh_normals::accumulate(&g.triangles, &g.positions, &mut normals);
-                        let rest = g.material_coordinates.as_ref().unwrap_or(&g.positions);
+                        let rest = a.material_positions();
                         let base = vertices.len() as u32;
                         let pack_normal = |n: glam::Vec3| {
                             let n = n / (n.x.abs() + n.y.abs() + n.z.abs()).max(1e-12);

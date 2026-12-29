@@ -49,6 +49,7 @@ struct PlanetCompactVertex {
 }
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Key {
+    mesh_projection: bool,
     source: usize,
     anatomy: usize,
     smooth: bool,
@@ -1063,6 +1064,7 @@ impl Gpu {
             // Shared static streams are white and use the owning asset's material.
             // Compact/minimal layouts remap material via Instance; full64 embeds it.
             let key = Key {
+                mesh_projection: asset.projects_mesh(),
                 source: Arc::as_ptr(&asset.geometry) as usize,
                 anatomy: anatomy.map_or(0, |d| Arc::as_ptr(d) as usize),
                 smooth: asset.shading == crate::meshes::Shading::Smooth,
@@ -1186,11 +1188,7 @@ impl Gpu {
                     );
                     if direct_planet {
                         let normals = representations.normals.as_ref().unwrap();
-                        let rest = asset
-                            .geometry
-                            .material_coordinates
-                            .as_ref()
-                            .unwrap_or(&asset.geometry.positions);
+                        let rest = asset.material_positions();
                         planet_compact_data = p
                             .iter()
                             .enumerate()

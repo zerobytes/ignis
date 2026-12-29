@@ -1289,6 +1289,11 @@ fn recipe_delta(rest:vec3<f32>,delta:vec3<f32>,domain:vec4<f32>)->vec2<f32> {
     }
     return recipe_uv(delta,domain);
 }
+// Local metric planes. On a vertical surface the second coordinate always
+// points up, even as the normal turns from X to Z.
+fn mesh_plane(p:vec3<f32>,axis:u32)->vec2<f32> {
+    return select(select(p.zy,p.xz,axis==1u),p.xy,axis==2u);
+}
 fn triplanar_sample(info:vec4<u32>,p:vec3<f32>,w:vec3<f32>,footprint:f32)->SurfaceSample {
     let tile=procedural_data.items[info.y].xy;let none=SurfaceSample(vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0));
     // A projection with no weight contributes nothing.
@@ -2034,7 +2039,7 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
             result=ReliefSample(sample,1.0,uv);
             let height=procedural_data.items[info.y+1u].x;
             if gradient {pixel_gradient=vec2<f32>(h.y-h.x,h.z-h.x)*height;pixel_normals=true;}
-        } else if domain.z>3.5 {
+        } else if domain.z>3.5 && domain.z<4.5 {
             var rest_normal=abs(cross(rest_dx,rest_dy));if max(rest_normal.x,max(rest_normal.y,rest_normal.z))<1e-25 {rest_normal=abs(geometric_normal);}let scaled=rest_normal/max(max(rest_normal.x,max(rest_normal.y,rest_normal.z)),1e-30);let powers=scaled*scaled*scaled*scaled;let weights=powers/max(dot(powers,vec3<f32>(1.0)),1e-30);
             let fp=max(length(rest_dx),length(rest_dy))/min(domain.x,domain.y);
             let gradient=procedural_data.items[info.y+1u].w>0.5;
@@ -2046,15 +2051,54 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
             result=ReliefSample(sample,1.0,uv);
             let depth=procedural_data.items[info.y+1u].x;
             if gradient {pixel_gradient=vec2<f32>(h.y-h.x,h.z-h.x)*depth;pixel_normals=true;}
-        } else {result=recipe_relief(info,uv,max(length(dx),length(dy)),du,dv,geometric_normal,in.world,max(length(px),length(py)));}
+        } else {
+            // A single sampling site for planar, fiber, and mesh materials.
+            // Avoid an angular singularity on a small branch. Project the
+            // surface differential as well as the position, so a receding
+            // plane cannot blur a better-oriented projection through its mip.
+            let metric=domain.z>4.5;
+            let relief=procedural_data.items[info.y+1u];
+            let gradient=info.w==0u && relief.w>0.5 && relief.x>0.0;
+            var weights=vec3<f32>(1.,0.,0.);
+            if metric {
+                let area=abs(cross(rest_dx,rest_dy));
+                let largest=max(area.x,max(area.y,area.z));
+                if largest>1e-25 {
+                    let n=area/largest;
+                    let power=n*n*n*n;
+                    weights=power/dot(power,vec3<f32>(1.));
+                }
+            }
+            result=ReliefSample(SurfaceSample(vec4<f32>(0.),vec4<f32>(0.),vec4<f32>(0.)),0.,uv);
+            for(var plane=0u;plane<select(1u,3u,metric);plane++) {
+                let w=weights[plane];
+                if w==0. {continue;}
+                var q=uv;var qx=dx;var qy=dy;var gu=du;var gv=dv;
+                if metric {
+                    q=mesh_plane(in.rest,plane)/domain.xy;
+                    qx=mesh_plane(rest_dx,plane)/domain.xy;
+                    qy=mesh_plane(rest_dy,plane)/domain.xy;
+                    if abs(determinant)>1e-12 {
+                        gu=(qx.x*r1+qy.x*r2)/determinant;
+                        gv=(qx.y*r1+qy.y*r2)/determinant;
+                    }
+                }
+                let fp=max(length(qx),length(qy));
+                let hit=recipe_relief(info,q,fp,gu,gv,geometric_normal,in.world,max(length(px),length(py)));
+                result.sample.color+=w*hit.sample.color;
+                result.sample.response+=w*hit.sample.response;
+                result.sample.emission+=w*hit.sample.emission;
+                result.shadow+=w*hit.shadow;
+                if gradient {
+                    var h=vec2<f32>(0.);
+                    for(var k=0u;k<2u;k++) {h[k]=recipe_sample(info,hit.uv+select(qx,qy,k==1u),fp).response.y;}
+                    pixel_gradient+=w*(h-hit.sample.response.y)*relief.x;
+                }
+            }
+            pixel_normals=gradient;
+        }
         recipe_color=result.sample.color.xyz;recipe_height=result.sample.response.y*procedural_data.items[info.y+1u].x+overlay_height;
         let relief=procedural_data.items[info.y+1u];
-        if info.w==0u && domain.z<3.5 && relief.w>0.5 && relief.x>0.0 {
-            let fp=max(length(dx),length(dy));var h=vec2<f32>(0.0);
-            for(var k=0u;k<2u;k++) {h[k]=recipe_sample(info,result.uv+select(dx,dy,k==1u),fp).response.y;}
-            pixel_gradient=(h-result.sample.response.y)*relief.x;
-            pixel_normals=true;
-        }
         if relief.y<0.0 {recipe_color*=1.0+relief.y*(1.0-clamp(in.material_projection_weights.x,0.0,1.0));}
         recipe_shadow=result.shadow;recipe_ao=result.sample.response.w;
         material.low.w=result.sample.color.w;material.high.w=result.sample.response.x;material.response.w=0.04;

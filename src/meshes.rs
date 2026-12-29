@@ -788,6 +788,20 @@ impl Clip {
     }
 }
 impl Asset {
+    /// Project directly from the undeformed mesh without erasing a separate
+    /// chart. Switching back to an authored material restores its coordinates.
+    pub(crate) fn projects_mesh(&self) -> bool {
+        self.material.procedural.as_ref().is_some_and(|p|
+            p.recipe.mapping == crate::materials::recipe::Mapping::Mesh)
+    }
+
+    pub(crate) fn material_positions(&self) -> &[[f32; 3]] {
+        if !self.projects_mesh() && let Some(rest) = &self.geometry.material_coordinates {
+            return rest;
+        }
+        &self.geometry.positions
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         self.material.validate()?;
         id(&self.id)?;
@@ -1486,11 +1500,7 @@ fn push_vertices(
                 position: p.to_array(),
                 normal: normal.to_array(),
                 color,
-                rest_position: asset
-                    .geometry
-                    .material_coordinates
-                    .as_ref()
-                    .unwrap_or(&asset.geometry.positions)[index as usize],
+                rest_position: asset.material_positions()[index as usize],
                 material,
                 material_projection_weights: projection_weights[index as usize],
             });
@@ -2090,11 +2100,7 @@ impl Frame {
     ) -> Vec<crate::render::Vertex> {
         let weights =
             crate::mesh_projection::weights(&asset.geometry).expect("validated canonical geometry");
-        let rest = asset
-            .geometry
-            .material_coordinates
-            .as_ref()
-            .unwrap_or(&asset.geometry.positions);
+        let rest = asset.material_positions();
         asset
             .geometry
             .triangles
@@ -2770,11 +2776,7 @@ impl Frame {
                     normal: crate::mesh_normals::corner(smooth, normals[index], face)
                         .to_array(),
                     color: skin_fields.as_ref().map_or(color, |f| f[index]),
-                    rest_position: asset
-                        .geometry
-                        .material_coordinates
-                        .as_ref()
-                        .unwrap_or(&asset.geometry.positions)[index],
+                    rest_position: asset.material_positions()[index],
                     material: asset_index + 1,
                     material_projection_weights: weights[index],
                 });

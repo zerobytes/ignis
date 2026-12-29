@@ -247,13 +247,7 @@ impl Raster {
         } = *capture;
         let g = &a.geometry;
         let p = t.map(|i| Vec3::from(g.positions[i as usize]));
-        let rest = t.map(|i| {
-            Vec3::from(
-                g.material_coordinates
-                    .as_ref()
-                    .map_or(g.positions[i as usize], |r| r[i as usize]),
-            )
-        });
+        let rest = t.map(|i| Vec3::from(a.material_positions()[i as usize]));
         let screen = p.map(|p| {
             let d = p - center;
             glam::Vec2::new(
@@ -277,7 +271,10 @@ impl Raster {
             .fold(glam::Vec2::splat(f32::NEG_INFINITY), |x, y| x.max(y))
             .ceil()
             .min(glam::Vec2::splat(self.side as f32));
-        let fp = (extent[0].max(extent[1]) / self.side as f32)
+        let normal = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero().to_array();
+        let metric = a.material.procedural.as_ref().filter(|_| a.projects_mesh());
+        let pixel_m = extent[0].max(extent[1]) / self.side as f32;
+        let fp = pixel_m
             / a.material
                 .procedural
                 .as_ref()
@@ -296,7 +293,12 @@ impl Raster {
                 if z <= self.z[at] {
                     continue;
                 }
-                let mut s = sample(a, rest[0] * u + rest[1] * v + rest[2] * w, fp);
+                let point = rest[0] * u + rest[1] * v + rest[2] * w;
+                let mut s = if let Some(material) = metric {
+                    material.sample_triplanar(point.to_array(), normal, pixel_m)
+                } else {
+                    sample(a, point, fp)
+                };
                 let shade = a
                     .material
                     .foliage_shade
@@ -308,10 +310,7 @@ impl Raster {
                 if s.response[2] < a.material.surface.as_ref().map_or(0.5, |s| s.cutoff) {
                     continue;
                 }
-                self.normals[at] = (p[1] - p[0])
-                    .cross(p[2] - p[0])
-                    .normalize_or_zero()
-                    .to_array();
+                self.normals[at] = normal;
                 self.z[at] = z;
                 self.samples[at] = s;
             }

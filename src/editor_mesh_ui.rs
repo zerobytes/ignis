@@ -2454,6 +2454,13 @@ fn material_recipe_ui(
         });
         ui.checkbox(&mut r.unique_instances, "Variação estável por objeto");
         stochastic_controls(ui, r);
+        let mut metric = r.mapping == crate::materials::recipe::Mapping::Mesh;
+        if ui.checkbox(&mut metric, "Projetar pela malha em metros").changed() {
+            r.mapping = if metric { crate::materials::recipe::Mapping::Mesh } else { Default::default() };
+        }
+        if metric {
+            ui.small("O relevo acompanha a superfície em repouso. A escala do padrão é local.");
+        }
         let mut triplanar=r.mapping==crate::materials::recipe::Mapping::Triplanar;
         if ui.checkbox(&mut triplanar,"Projeção triplanar sem costuras").changed(){r.mapping=if triplanar{crate::materials::recipe::Mapping::Triplanar}else{Default::default()};if triplanar{r.relief=crate::materials::recipe::Relief::Bump;}}
         let mut fiber = matches!(r.mapping, crate::materials::recipe::Mapping::Fiber { .. });

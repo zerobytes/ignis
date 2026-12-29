@@ -22,6 +22,9 @@ pub enum Mapping {
     Fiber { repeats: u16 },
     /// Seam-free source-rest projection, with weights from the rest surface normal.
     Triplanar,
+    /// Metric projections on the rest mesh, Y up on both vertical planes.
+    /// Each plane carries its own relief and parallax footprint.
+    Mesh,
 }
 impl Mapping {
     fn is_planar(&self) -> bool {
@@ -260,6 +263,12 @@ impl Procedural {
                 "Fiber mapping requires a positive integer repeat count",
             ));
         }
+        if r.mapping == Mapping::Mesh
+            && (r.base.response[2] != 1. || r.layers.iter().any(|l| l.target.response[2] != 1.)
+                || self.fixed.as_ref().is_some_and(|f| f.samples.iter().any(|s| s.response[2] != 1.)))
+        {
+            return Err(invalid("Mesh projection requires an opaque material"));
+        }
         if r.mapping == Mapping::Triplanar
             && (r.anatomy.is_some()
                 || r.relief != Relief::Bump
@@ -489,7 +498,7 @@ impl Procedural {
             })
     }
     pub fn sample_rest(&self, rest: [f32; 3], footprint: f32) -> Sample {
-        if self.recipe.mapping == Mapping::Triplanar {
+        if matches!(self.recipe.mapping, Mapping::Triplanar | Mapping::Mesh) {
             return self.sample_triplanar(rest, [1.; 3], footprint);
         }
         self.recipe.anatomy.as_ref().map_or_else(
@@ -509,8 +518,13 @@ impl Procedural {
         let tile = self.recipe.tile_size;
         let fp = footprint / tile[0].min(tile[1]);
         let mut out = Sample::zeroed_value();
+        let side = if self.recipe.mapping == Mapping::Mesh {
+            [p[2] / tile[0], p[1] / tile[1]]
+        } else {
+            [p[1] / tile[0], p[2] / tile[1]]
+        };
         for (uv, weight) in [
-            ([p[1] / tile[0], p[2] / tile[1]], w[0]),
+            (side, w[0]),
             ([p[0] / tile[0], p[2] / tile[1]], w[1]),
             ([p[0] / tile[0], p[1] / tile[1]], w[2]),
         ] {
@@ -721,7 +735,7 @@ impl Recipe {
         {
             return super::stochastic::SCENE_VERSION;
         }
-        if self.mapping == Mapping::Triplanar || self.layers.iter().any(|l| l.field == Field::Moss)
+        if matches!(self.mapping, Mapping::Triplanar | Mapping::Mesh) || self.layers.iter().any(|l| l.field == Field::Moss)
         {
             return 131;
         }
@@ -914,7 +928,9 @@ pub(crate) fn pack_gpu(
                     r.tile_size[0]
                 },
                 r.tile_size[1],
-                if r.mapping == Mapping::Triplanar {
+                if r.mapping == Mapping::Mesh {
+                    5.
+                } else if r.mapping == Mapping::Triplanar {
                     4.
                 } else if !r.mapping.is_planar() {
                     3.

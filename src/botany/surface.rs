@@ -25,13 +25,13 @@ impl BarkMaterial {
         p.validate()?;
         if !matches!(
             self.recipe.mapping,
-            Mapping::Triplanar | Mapping::Fiber { .. }
+            Mapping::Mesh | Mapping::Triplanar | Mapping::Fiber { .. }
         ) || self.recipe.unique_instances
             || p.translucent()
             || !matches!(self.resolution, 16 | 32 | 64 | 128 | 256 | 512 | 1024)
         {
             return Err(invalid(
-                "Fixed bark requires an opaque triplanar or fiber field",
+                "Fixed bark requires an opaque mesh, triplanar or fiber field",
             ));
         }
         Ok(())

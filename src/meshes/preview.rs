@@ -208,7 +208,7 @@ pub fn prepare_exact(document: &Document, id: &str) -> Result<NativePacket> {
                     position: geo.positions[i],
                     normal: crate::mesh_normals::corner(true, normals[i], face).to_array(),
                     color: [1.; 3],
-                    rest_position: geo.material_coordinates.as_ref().unwrap_or(&geo.positions)[i],
+                    rest_position: asset.material_positions()[i],
                     material: 0,
                     material_projection_weights: weights[i],
                 }
@@ -250,7 +250,7 @@ pub fn prepare_exact(document: &Document, id: &str) -> Result<NativePacket> {
         let world = Vec3::from(pose.positions[index]);
         low = low.min(world);
         high = high.max(world);
-        let rest = geo.material_coordinates.as_ref().unwrap_or(&geo.positions)[index];
+        let rest = asset.material_positions()[index];
         append(
             data,
             &[
