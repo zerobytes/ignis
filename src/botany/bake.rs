@@ -1298,6 +1298,7 @@ fn joint_ports(j: &Joint) -> Vec<(usize, f64)> {
 fn tube(
     b: &mut Builder,
     pose: &Pose,
+    collar: Option<f64>,
     index: usize,
     recipe: &Recipe,
     joints: &[Joint],
@@ -1345,7 +1346,8 @@ fn tube(
         .map_or(recipe.settings.axis_samples as usize, |s| {
             s.samples as usize
         });
-    let start = joints.iter().find_map(|j| j.incoming(index)).unwrap_or(0.);
+    let incoming = joints.iter().find_map(|j| j.incoming(index));
+    let start = incoming.or(collar).unwrap_or(0.);
     let end = joints
         .iter()
         .find(|j| j.parent == index && j.terminal)
@@ -1355,6 +1357,9 @@ fn tube(
         .filter(|j| j.parent == index && !j.basal)
         .map(|j| (j.lo, j.hi))
         .collect();
+    if collar.is_some() && (incoming.is_some() || start >= end || windows.iter().any(|w| w.0 <= start)) {
+        return Err(invalid("Branch collar overlaps another woody junction"));
+    }
     // Keep exact collar parameters/addresses. A regular sample very close to
     // one can round to the same f32 ring: face() then drops collapsed triangles,
     // leaving two unstitched boundaries. Omit only that redundant grid sample.
@@ -1486,7 +1491,7 @@ fn tube(
         }
     }
     for (i, flip) in [(0, true), (rings.len() - 1, false)] {
-        if (flip && start > 0.) || (!flip && end < 1.) {
+        if (flip && incoming.is_some()) || (!flip && end < 1.) {
             continue;
         }
         let u = coordinates[i];
@@ -2453,7 +2458,16 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
     for (i, p) in poses.iter().enumerate() {
         if p.width == 0. {
             if skin.as_ref().is_none_or(|s| !s.axes[i]) {
-                tube(&mut builders[0], p, i, recipe, &joints, detail)?;
+                // Begin the closed sweep inside the flared cord volume. A cap
+                // at the stem axis can poke through a narrow or fluted stem.
+                let collar = recipe.settings.cable_network.as_ref().and_then(|cfg| {
+                    let parent = &poses[p.parent?];
+                    (cfg.branch_flare > 0.
+                        && recipe.source.organs[parent.source].id == cfg.stem
+                        && recipe.source.organs[p.source].connection != Connection::Basal)
+                        .then(|| super::cable_network::crown_entry(p, parent, &recipe.source))
+                });
+                tube(&mut builders[0], p, collar, i, recipe, &joints, detail)?;
             }
         } else {
             lamina(&mut builders[1], p, i, recipe, detail)?;

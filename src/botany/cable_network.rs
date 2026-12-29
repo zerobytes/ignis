@@ -17,6 +17,9 @@ pub struct Network {
     /// collars, so fine branches are not discarded by the extraction lattice.
     #[serde(default, skip_serializing_if = "is_false")]
     pub analytic_crown: bool,
+    /// Extra radius at a stem-to-crown collar, relative to the branch radius.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub branch_flare: f64,
     pub stem: String,
     pub seed: u64,
     /// Radius of a unit-flow cord, relative to the current stem base radius.
@@ -48,6 +51,7 @@ impl Default for Network {
     fn default() -> Self {
         Self {
             analytic_crown: false,
+            branch_flare: 0.,
             stem: "trunk".into(),
             seed: 321,
             cord_radius: 0.24,
@@ -102,6 +106,8 @@ impl Network {
                 self.cell_m,
                 self.error_m,
             ])
+            || !(0. ..=1.).contains(&self.branch_flare)
+            || (self.branch_flare > 0. && !self.analytic_crown)
             || self.cord_radius <= 0.
             || self.spread <= 0.
             || self.inner_spread <= 0.
@@ -670,12 +676,7 @@ pub fn generate(recipe: &Recipe, poses: &[Pose]) -> Result<Option<Graph>> {
         if let Some(&i) = build.by_id.get(&branch.id) {
             let p = &poses[i];
             let count = targets.iter().filter(|s| **s == branch.id).count();
-            let u = p
-                .offset(
-                    0.,
-                    poses[stem].radius_at(&recipe.source, branch.insertion).0 * 0.65,
-                )
-                .min(0.65);
+            let u = crown_entry(p, &poses[stem], &recipe.source);
             let f = p.at(u);
             let scale = p.radius_at(&recipe.source, u).0 / (radius * (count as f64).sqrt());
             let node = build.node(
@@ -683,7 +684,7 @@ pub fn generate(recipe: &Recipe, poses: &[Pose]) -> Result<Option<Graph>> {
                 &branch.id,
                 u,
                 f,
-                scale,
+                scale * (1. + cfg.branch_flare),
                 0.,
             );
             build.crown_roots.insert(branch.id.clone(), node);
@@ -695,13 +696,31 @@ pub fn generate(recipe: &Recipe, poses: &[Pose]) -> Result<Option<Graph>> {
     for branch in &branches {
         if let Some(&node) = build.crown_roots.get(&branch.id) {
             let flow = targets.iter().filter(|s| **s == branch.id).count() as f64;
-            build.crown(
-                &branch.id,
-                node,
-                flow,
-                build.graph.nodes[node].u,
-                build.graph.nodes[node].radius_scale,
-            )?;
+            let mut start = node;
+            let u = build.graph.nodes[node].u;
+            let scale = build.graph.nodes[node].radius_scale / (1. + cfg.branch_flare);
+            if cfg.branch_flare > 0. {
+                // Continue the merged stem cords along the actual branch. The
+                // field narrows inside the analytic sweep before it ends.
+                let p = &poses[build.by_id[&branch.id]];
+                let reach = p.radius_at(&recipe.source, u).0 * (3. + 3. * cfg.branch_flare);
+                let mut previous = u;
+                for j in 1..=4 {
+                    let t = j as f64 / 4.;
+                    let at = p.offset(u, (reach.min(p.length * 0.28)) * t);
+                    let r = p.radius_at(&recipe.source, at).0;
+                    let gain = 1. + cfg.branch_flare * (1. - t).powi(2) - 0.45 * t.powi(4);
+                    let next = build.node(
+                        format!("crown:{}/collar/{j}", branch.id),
+                        &branch.id, at, p.at(at), gain * r / (radius * flow.sqrt()), 0.,
+                    );
+                    build.edge(start, next, flow, &format!("collar:{}", branch.id),
+                               &branch.id, [previous, at]);
+                    previous = at;
+                    start = next;
+                }
+            }
+            build.crown(&branch.id, start, flow, build.graph.nodes[start].u, scale)?;
         }
     }
     let mut graph = build.graph;
@@ -709,6 +728,10 @@ pub fn generate(recipe: &Recipe, poses: &[Pose]) -> Result<Option<Graph>> {
     graph.set_arcs()?;
     Ok(Some(graph))
 }
+pub(super) fn crown_entry(p: &Pose, stem: &Pose, source: &Source) -> f64 {
+    p.offset(0., stem.radius_at(source, p.insertion).0 * 0.65).min(0.65)
+}
+
 impl Graph {
     pub fn validate(&self) -> Result<()> {
         if self.nodes.len() > MAX_NODES
@@ -866,6 +889,10 @@ pub fn editor(ui: &mut egui::Ui, cfg: &mut Network) {
         ui.text_edit_singleline(&mut cfg.stem);
     });
     ui.add(egui::DragValue::new(&mut cfg.seed).prefix("Semente "));
+    if cfg.analytic_crown {
+        ui.add(egui::DragValue::new(&mut cfg.branch_flare).range(0. ..=1.)
+            .speed(0.01).prefix("Alargamento da base dos galhos "));
+    }
     for (name, value) in [
         ("Raio do cordão / raio do tronco", &mut cfg.cord_radius),
         ("Afastamento externo", &mut cfg.spread),

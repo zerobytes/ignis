@@ -15,6 +15,24 @@ reference directions and allocates support counts by crown radius demand.
 
 ## Geometry and topology
 
+### Branch collars on an analytic crown
+
+With `settings.cable_network.analytic_crown` enabled, `branch_flare` controls
+the extra radius at each first-level branch entry, from 0 to 1. Zero keeps
+the legacy sweep and graph. The same setting is available in the network
+editor and in species and MCP network settings. Older readers need an
+upgrade to load a nonzero value.
+
+The stem cords converge at the branch entry. Four curved intervals carry
+the combined flow along the branch, following its own taper. The extra
+radius falls quadratically over three to six local radii, capped at 28%
+of branch length. The field retreats inside the normal branch near the
+end. The analytic sweep starts closed at the widened entry, avoiding a
+second piece reaching back through the stem. This is an overlapping
+volumetric collar and a closed sweep, not a welded mesh. Very coarse field
+sampling or unusual cross sections can still expose the interface.
+Secondary forks and sheath attachments retain their own construction.
+
 Each node has one shared position, tangent, frame and radius scale. Edges have
 stable source-based names, a positive allocation weight, a material group and
 an owning source-organ interval. Hermite curves meet at the shared node frame.
