@@ -34,6 +34,7 @@ mod earthwork_ui;
 mod performance_ui;
 #[path = "editor_lighting_ui.rs"]
 mod lighting_ui;
+pub(crate) use lighting_ui::biome_controls;
 #[path = "editor_mesh_ui.rs"]
 mod mesh_ui;
 #[path = "editor_modeling_ui.rs"]

@@ -31,6 +31,10 @@ pub(super) fn controls(ui: &mut egui::Ui, service: &Service, commands: &mut Vec<
             egui::ScrollArea::vertical()
                 .max_height(height)
                 .show(ui, |ui| {
+                    if service.engine.overworld_active() {
+                        biome_controls(ui, &service.engine, commands);
+                        return;
+                    }
                     ui.heading("Luz da cena");
                     ui.small("Iluminação salva com a cena e usada no jogo. Cores em RGB linear.");
                     ui.small("Ao ajustar a luz da cena, a viewport passa a usá-la.");
@@ -343,4 +347,57 @@ fn shadow_coverage(ui: &mut egui::Ui, shadow: &mut DirectionalShadow) -> bool {
         ui.add(egui::Slider::new(&mut shadow.edge_fade_meters, 0. ..=shadow.extent).suffix(" m"))
     }).changed();
     padding_changed || fade_changed
+}
+
+pub(crate) fn biome_controls(ui: &mut egui::Ui, game: &crate::engine::Engine, commands: &mut Vec<Command>) {
+    ui.heading("Iluminação por bioma");
+    ui.small("Prévia da sessão. Para persistir, use lighting no bioma do .ignis-world. Sol e sombras são compartilhados.");
+    for biome in game.overworld_biomes() {
+        ui.push_id(&biome.id, |ui| {
+            ui.collapsing(&biome.id, |ui| {
+                let mut enabled = biome.lighting.is_some();
+                let mut p = biome.lighting.unwrap_or_default();
+                let mut changed = ui.checkbox(&mut enabled, "Usar perfil").changed();
+                if enabled {
+                    for (label, gain, color) in [
+                        ("Direta", &mut p.direct_gain, &mut p.direct_color),
+                        ("Preenchimento", &mut p.fill_gain, &mut p.fill_color),
+                    ] {
+                        changed |= design_ui::field(ui, label, |ui| {
+                            ui.add(egui::Slider::new(gain, 0.0..=4.0))
+                        }).changed();
+                        changed |= design_ui::field(ui, &format!("Cor · {label}"), |ui| {
+                            design_ui::color(ui, color)
+                        }).changed();
+                    }
+                    let air = game.scene.light.atmosphere.unwrap_or_default();
+                    let mut tint = p.fog_color.is_some();
+                    let mut density = p.fog_density.is_some();
+                    changed |= ui.checkbox(&mut tint, "Cor local da névoa").changed();
+                    if tint {
+                        changed |= design_ui::field(ui, "RGB linear", |ui| {
+                            design_ui::color(ui, p.fog_color.get_or_insert(air.color))
+                        }).changed();
+                    } else {
+                        p.fog_color = None;
+                    }
+                    changed |= ui.checkbox(&mut density, "Densidade local da névoa").changed();
+                    if density {
+                        changed |= design_ui::field(ui, "Densidade / m", |ui| {
+                            ui.add(egui::Slider::new(p.fog_density.get_or_insert(air.density), 0.0..=1.0)
+                                .logarithmic(true).smallest_positive(0.00001))
+                        }).changed();
+                    } else {
+                        p.fog_density = None;
+                    }
+                }
+                if changed {
+                    commands.push(Command::SetBiomeLighting {
+                        biome: biome.id.clone(),
+                        lighting: enabled.then_some(p),
+                    });
+                }
+            });
+        });
+    }
 }

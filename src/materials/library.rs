@@ -174,6 +174,22 @@ pub enum Operation {
         id: String,
         reference: crate::mesh_topology::Reference,
     },
+    ScatterField {
+        asset: String,
+        node: u8,
+        count: u16,
+        seed: u32,
+    },
+    SetFields {
+        asset: String,
+        fields: Option<Arc<super::fields::Graph>>,
+    },
+    AddCoating {
+        asset: String,
+        preset: Preset,
+        #[serde(default)]
+        rule: Option<super::coating::Rule>,
+    },
     AnalyzeMesh {
         asset: String,
         #[serde(default)]
@@ -281,9 +297,13 @@ pub fn displace(
             "Moss relief belongs to the botanical source; change its coating settings instead of baking it a second time",
         ));
     }
+    if p.recipe.fields.as_ref().is_some_and(|g|g.preview.is_some()){
+        return Err(invalid("Disable field preview before displacement"));
+    }
     let unique = p.instance(instance);
     let p = unique.as_ref().unwrap_or(p);
-    if p.recipe.height_m == 0. {
+    let span = p.coated_span();
+    if span == 0. {
         return Err(invalid(
             "Displacement bake requires positive material depth",
         ));
@@ -312,7 +332,7 @@ pub fn displace(
             }
             .response[1];
             (Vec3::from(position)
-                + normal.normalize_or_zero() * ((height - 1.) * p.recipe.height_m / world_scale))
+                + normal.normalize_or_zero() * ((height * span - p.recipe.height_m) / world_scale))
                 .to_array()
         })
         .collect::<Vec<_>>();
@@ -337,6 +357,9 @@ pub fn displace(
     });
     let mut p = p.clone();
     p.recipe.height_m = 0.;
+    for c in &mut p.recipe.coatings {
+        Arc::make_mut(&mut c.program).recipe.height_m = 0.;
+    }
     p.recipe.unique_instances = false;
     out.material.procedural = Some(Arc::new(p));
     out.validate()?;

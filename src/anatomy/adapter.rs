@@ -14,6 +14,7 @@ pub(crate) fn register(r: &mut Registry) -> Result<()> {
     r.command("anatomy.compile", Arc::new(Compile))?;
     r.command("anatomy.muscles", Arc::new(muscle::Tool))?;
     r.command("anatomy.growth", Arc::new(growth::Tool))?;
+    r.command("anatomy.skin", Arc::new(skin::Tool))?;
     r.command("anatomy.frame", Arc::new(frame::Tool))?;
     r.command("anatomy.soft_tissue", Arc::new(muscle::SoftTissue))?;
     Ok(())

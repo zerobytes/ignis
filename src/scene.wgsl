@@ -54,6 +54,7 @@ struct Globals {
     shore_cells:array<vec4<u32>,1024>,
     water_projection:vec4<f32>,
     channel_metric:vec4<f32>,
+    // native biome metric
 };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var shadow_map: texture_depth_2d;
@@ -171,6 +172,17 @@ struct MaterialTable { items: array<SurfaceMaterial>, };
 @group(0) @binding(5) var environment_diffuse: texture_cube<f32>;
 @group(0) @binding(6) var environment_dfg: texture_2d<f32>;
 @group(0) @binding(7) var environment_sampler: sampler;
+// Portable material previews have no world field. Native shaders insert it here.
+fn biome_active()->bool {return false;}
+fn biome_layer(world:vec3<f32>,layer:i32)->vec4<f32> {return vec4<f32>(0.);}
+fn local_direct(world:vec3<f32>)->vec3<f32> {
+    if !biome_active() {return globals.direct_light.xyz;}
+    return globals.direct_light.xyz*biome_layer(world,0).rgb;
+}
+fn local_fill(world:vec3<f32>)->vec3<f32> {
+    if !biome_active() {return vec3<f32>(1.);}
+    return biome_layer(world,1).rgb;
+}
 struct VertexOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) world: vec3<f32>,
@@ -187,6 +199,17 @@ struct VertexOut {
     @location(11) chart_evolution: vec4<f32>,
     @location(12) @interpolate(flat) image_share: f32,
 };
+// Adaptive meshes carry stretch and two independent coverage scores.
+// Unpack before interpolation, keeping the ordinary vertex layout unchanged.
+fn surface_vertex(v:VertexOut)->VertexOut {
+    var out=v;
+    if v.material_projection_weights.z<=-1. && v.material_projection_weights.x>=0. {
+        let fields=unpack4x8unorm(u32(-1.-v.material_projection_weights.z));
+        out.material_projection_weights.z=fields.x;
+        out.chart0=vec4<f32>(fields.yz,0.,0.);
+    }
+    return out;
+}
 @vertex fn vs_main(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) color: vec3<f32>,
                   @location(3) rest: vec3<f32>, @location(4) material: u32,
                   @location(5) material_projection_weights: vec3<f32>) -> VertexOut {
@@ -206,7 +229,7 @@ struct VertexOut {
     out.rest = rest;
     out.material = material;
     out.material_projection_weights = material_projection_weights;
-    return out;
+    return surface_vertex(out);
 }
 struct ShadowOut {
     @builtin(position) clip: vec4<f32>,
@@ -651,6 +674,33 @@ fn glass_transmission(base: vec3<f32>, normal: vec3<f32>, world: vec3<f32>, mate
 struct ProceduralData { items: array<vec4<f32>>, };
 @group(0) @binding(8) var<storage,read> procedural_data: ProceduralData;
 struct SurfaceSample { color:vec4<f32>, response:vec4<f32>, emission:vec4<f32>, };
+// Continuous source-space field. Keep in sync with materials/fields/volume.rs.
+fn field_volume(base:SurfaceSample, at:u32, p:vec3<f32>, fp:f32, masks:vec3<f32>, scores:vec2<f32>)->SurfaceSample {
+    let spec=procedural_data.items[at];
+    let axis=procedural_data.items[at+1u];
+    let color=procedural_data.items[at+2u];
+    let params=procedural_data.items[at+3u];
+    let q=p/spec.y;
+    let along=dot(q,axis.xyz);
+    let n=value_noise(q*0.43,u32(spec.w))-0.5;
+    let fine=value_noise(q*1.7,u32(spec.w)+13u)-0.5;
+    let phase=select(along,length(q-axis.xyz*along),spec.x==2.)+spec.z*(n+fine*0.26);
+    let blur=clamp(fp/spec.y,0.,1.);
+    let edge=0.015+blur*0.5;
+    var v=1.-smoothstep(params.z-edge,params.z+edge,abs(fract(phase)-0.5));
+    var mean=params.z*2.;
+    if spec.x==3. { v=0.5+0.5*cos(phase*6.283185307);mean=0.5; }
+    if spec.x==4. { v=fine+0.5;mean=0.5; }
+    var mask=1.;
+    if params.w>3. { mask=scores[u32(params.w)-4u]; }
+    else if params.w>0. { mask=masks[u32(params.w)-1u]; }
+    let weight=axis.w*mask*mix(v,mean,blur);
+    var result=base;
+    result.color=mix(base.color,color,weight);
+    result.response.y=mix(base.response.y,params.x,weight);
+    result.response.w=mix(base.response.w,params.y,weight);
+    return result;
+}
 fn sample_mix(a:SurfaceSample,b:SurfaceSample,t:f32)->SurfaceSample {
     return SurfaceSample(mix(a.color,b.color,t),mix(a.response,b.response,t),mix(a.emission,b.emission,t));
 }
@@ -2074,7 +2124,7 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
                 pixel_gradient=vec2<f32>(prepared_anatomy_sample(info,in,vec2<f32>(1.,0.)).response.y-sample.response.y,prepared_anatomy_sample(info,in,vec2<f32>(0.,1.)).response.y-sample.response.y)*depth;
                 pixel_normals=true;
             }
-        } else if anatomical_material && info.w>0u {
+        } else if anatomical_material && info.w>0u && (info.w&0x40000000u)==0u {
             // The sample and its two pixel neighbours share one call site (see
             // recipe_sample): looped once, or three times for pixel normals.
             let hits=anatomy_hits(info.w,in.rest);let gradient=procedural_data.items[info.y+1u].w>0.5;
@@ -2158,6 +2208,40 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
                 result.sample.color=vec4<f32>(mix(tone,tone*1.18+vec3<f32>(0.135),wear),rough);
                 result.sample.response.y=clamp(h+0.24*dirt-0.18*wear,0.,1.);
                 result.sample.response.w*=1.-0.55*dirt;
+                if (info.w&0x40000000u)!=0u {
+                    let at=info.w&0x3fffffffu;
+                    let field_kind=procedural_data.items[at+4u].x;
+                    if field_kind<0. {
+                        result.sample=SurfaceSample(vec4<f32>(vec3<f32>(masks.x),1.),vec4<f32>(0.,0.,1.,1.),vec4<f32>(0.));
+                        result.shadow=1.;
+                    } else if field_kind>0. {
+                        result.sample=field_volume(result.sample,at+4u,in.rest,max(length(rest_dx),length(rest_dy)),masks,in.chart0.xy);
+                    }
+                    for(var slot=0u;slot<2u && field_kind>=0.;slot++) {
+                        let score=in.chart0[slot];
+                        if score<=0. {continue;}
+                        let image=vec4<u32>(procedural_data.items[at+slot*2u]);
+                        let rule=procedural_data.items[at+slot*2u+1u];
+                        if image.x==0u || rule.w<=0. || score+0.5*rule.z<=rule.x-rule.y {continue;}
+                        let tile=procedural_data.items[image.y].xy;
+                        var layer=SurfaceSample(vec4<f32>(0.),vec4<f32>(0.),vec4<f32>(0.));
+                        for(var axis=0u;axis<3u;axis++){
+                            let w=weights[axis];
+                            if w==0. {continue;}
+                            let fp=max(length(mesh_plane(rest_dx,axis)/tile),length(mesh_plane(rest_dy,axis)/tile));
+                            let texel=recipe_sample(image,mesh_plane(in.rest,axis)/tile,fp);
+                            layer.color+=texel.color*w;
+                            layer.response+=texel.response*w;
+                            layer.emission+=texel.emission*w;
+                        }
+                        let signal=score+(layer.response.y-0.5)*rule.z;
+                        let amount=rule.w*smoothstep(rule.x-rule.y,rule.x+rule.y,signal)*min(1.,score/rule.y);
+                        let base_height=result.sample.response.y;
+                        result.sample=sample_mix(result.sample,layer,amount);
+                        result.sample.response.y=base_height;
+                        overlay_height+=amount*layer.response.y*procedural_data.items[image.y+1u].x;
+                    }
+                }
                 pixel_normals=false;
             }
         }
@@ -2551,28 +2635,30 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
         color += (1.0 - globals.light.w) * visible * (vec3<f32>(response.y) - base * response.x);
     }
     if detailed && material.procedural.x>0u {color-=base*globals.light.w*ambient_visibility*(1.0-recipe_ao);}
-    if any(globals.direct_light.xyz != vec3<f32>(1.0)) {
+    let direct_rgb=local_direct(in.world);
+    let fill_rgb=local_fill(in.world);
+    if biome_active() || any(direct_rgb != vec3<f32>(1.0)) {
         let ambient_color = base * globals.light.w * recipe_ao * ambient_visibility;
-        color = ambient_color + (color-ambient_color) * globals.direct_light.xyz;
+        color = ambient_color*fill_rgb + (color-ambient_color) * direct_rgb;
     }
     if globals.environment.x > 0.0 {
         let response=environment_response(base,normal,in.world,material);
-        color += globals.environment.x * recipe_ao * (response.diffuse*ambient_visibility+response.specular);
+        color += globals.environment.x * recipe_ao * (response.diffuse*ambient_visibility*fill_rgb+response.specular);
     }
     if material.surface.w > 0.5 {
         // Thin-sheet glass has reflection, no diffuse lobe or invented ambient.
         let direct = dielectric(normal, light, in.world, material.low.w, material.response.w).y;
-        if globals.direct_light.w > 0.5 {
+        if globals.direct_light.w > 0.5 && !biome_active() {
             // Preserve the old scalar multiplication order for exact white renders.
             color = vec3<f32>((1.0-globals.light.w) * globals.environment.z * visible * direct);
         } else {
-            color = ((1.0-globals.light.w) * visible * direct) * globals.direct_light.xyz;
+            color = ((1.0-globals.light.w) * visible * direct) * direct_rgb;
         }
         if globals.environment.x > 0.0 {
             color += globals.environment.x * environment_light(vec3<f32>(0.0), normal, in.world, material);
         }
     }
-    color+=base*globals.direct_light.xyz*(1.-globals.light.w)*scattered_snow;
+    color+=base*direct_rgb*(1.-globals.light.w)*scattered_snow;
     if receiver==1u && snow>0. && visible>0. && film.water_depth<0.002 && diffuse>0. {
         let eye=globals.view_position.xyz-in.world;
         let scale=log2(max(0.01,length(eye))/0.22);
@@ -2580,13 +2666,13 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
         let fp=max(length(px),length(py));
         let flash=mix(crystal_flash(snow_p,normal,light,eye,fp,lod),
                       crystal_flash(snow_p,normal,light,eye,fp,lod+1.),smoothstep(0.,1.,fract(scale)));
-        color+=flash*globals.direct_light.xyz*visible*diffuse*snow*(1.-globals.light.w)*(1.-imprint.w);
+        color+=flash*direct_rgb*visible*diffuse*snow*(1.-globals.light.w)*(1.-imprint.w);
     }
     if receiver==1u && film.water_depth>0.025 && visible>0. && globals.wave_light.w>0. {
         let q=vec2<f32>(dot(globals.film_x.xyz,in.world)+globals.film_x.w,
                         dot(globals.film_z.xyz,in.world)+globals.film_z.w)+globals.film_origin.xy;
         let focus=bed_focus(in.world,q,film.water_depth,light);
-        color=max(vec3<f32>(0.),color+base*globals.direct_light.xyz*
+        color=max(vec3<f32>(0.),color+base*direct_rgb*
             ((1.-globals.light.w)*visible*max(dot(normal,light),0.)*focus));
     }
     // The sky reflection already carries the incident colour. Applying the
@@ -2605,7 +2691,7 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
     if globals.environment.w < 0.5 && in.world.y < 0.02 && in.world.y > -0.02 && in.normal.y > 0.9 {
         color = mix(color, color + vec3<f32>(0.055, 0.075, 0.08), line * 0.65);
     }
-    if globals.atmosphere.w > 0.0 || globals.atmosphere_sky.w > 0.0 {
+    if biome_active() || globals.atmosphere.w > 0.0 || globals.atmosphere_sky.w > 0.0 {
         if globals.planet_optics.x > 0.0 && in.material>0u && in.material<=u32(globals.planet_space.w) {
             color=planet_terrain_air(color,in.world,in.rest);
         }else if material.surface.w > 0.5 {
@@ -2631,7 +2717,7 @@ fn surface_opacity(rest: vec3<f32>, material: SurfaceMaterial) -> f32 {
     // skip a second mineral evaluation in the color pass and all opaque shadows.
     if material.surface.x==0.0 {return opacity;}
     if material.procedural.x>0u {
-        if anatomical_material && material.procedural.w>0u && (material.procedural.w&0x80000000u)==0u {opacity*=anatomy_sample(material.procedural,rest,rest_dx,rest_dy,anatomy_hits(material.procedural.w,rest)).response.z;}
+        if anatomical_material && material.procedural.w>0u && (material.procedural.w&0xc0000000u)==0u {opacity*=anatomy_sample(material.procedural,rest,rest_dx,rest_dy,anatomy_hits(material.procedural.w,rest)).response.z;}
         else {opacity*=recipe_sample(material.procedural,uv,max(length(dx),length(dy))).response.z;}
     }
     if material.coverage.frequency.w > 0.5 {
@@ -3043,8 +3129,8 @@ fn lake_surface(in:VertexOut,dx:vec3<f32>,dy:vec3<f32>)->TransparentOut{
     let ray=reflect(-eye,n);
     let light=-normalize(globals.light.xyz);
     let sun=water_sun(in.world);
-    let direct=globals.direct_light.xyz*(1.-globals.light.w)*sun;
-    let ambient=globals.light.w*outdoor_ambient(in.world,up,true);
+    let direct=local_direct(in.world)*(1.-globals.light.w)*sun;
+    let ambient=globals.light.w*outdoor_ambient(in.world,up,true)*local_fill(in.world);
     let illumination=ambient+direct*max(0.,dot(light,up));
     // Dielectric water. Fresnel is about two percent at normal incidence.
     // Unresolved capillary waves broaden the highlight at the horizon.
@@ -3271,7 +3357,7 @@ fn outside_horizon(world:vec3<f32>) -> bool {
 // Share of a surface's own colour that reaches the eye through the air.
 // Planet terrain has its own air (planet_terrain_air) and keeps full detail.
 fn air_transmission(world: vec3<f32>, material: u32) -> f32 {
-    if globals.atmosphere.w <= 0.0 && globals.atmosphere_sky.w <= 0.0 { return 1.0; }
+    if !biome_active() && globals.atmosphere.w <= 0.0 && globals.atmosphere_sky.w <= 0.0 { return 1.0; }
     if globals.planet_optics.x > 0.0 && material>0u && material<=u32(globals.planet_space.w) { return 1.0; }
     return air_path_transmission(world);
 }
@@ -3280,6 +3366,10 @@ fn air_path_transmission(world: vec3<f32>) -> f32 {
     let distance = length(ray);
     if globals.planet_optics.x > 0.0 {
         return exp(-planet_air_path(ray/max(distance,0.000001),distance/globals.planet_radial.w)*globals.planet_optics.w);
+    }
+    if biome_active() {
+        let density=globals.atmosphere.w*(1.-biome_layer(world,1).a)+biome_layer(world,2).a;
+        return exp(-density*distance);
     }
     return exp(-globals.atmosphere.w * distance);
 }
@@ -3291,7 +3381,9 @@ const AIR_DETAIL: f32 = 1.0 / 64.0;
 const AIR_SURFACE: f32 = 1.0 / 512.0;
 fn air_only(world: vec3<f32>) -> vec3<f32> {
     let ray = world - globals.view_position.xyz;
-    return atmosphere_color(ray / max(length(ray), 0.000001));
+    let air=atmosphere_color(ray / max(length(ray), 0.000001));
+    if !biome_active() {return air;}
+    return air*(1.-biome_layer(world,0).a)+biome_layer(world,2).rgb;
 }
 fn atmosphere_surface(surface: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     return atmosphere_through(surface, world, air_path_transmission(world));
@@ -3308,7 +3400,7 @@ fn atmosphere_through(surface: vec3<f32>, world: vec3<f32>, transmission: f32) -
         let fade = smoothstep(globals.atmosphere_detail.x, globals.atmosphere_detail.y, distance) * globals.atmosphere_base.w;
         color = mix(color, globals.atmosphere_base.xyz, fade);
     }
-    return mix(atmosphere_color(ray / max(distance,0.000001)),color,transmission);
+    return mix(air_only(world),color,transmission);
 }
 
 struct StaticInstance {
@@ -3644,7 +3736,7 @@ fn channel_layers(packed:f32)->vec4<f32> {
             out.chart1.w=fract(weights.z)*2.;
         }
     } else if weights.x<=-4. {out.chart0=channel_layers(weights.x);}
-    return out;
+    return surface_vertex(out);
 }
 fn shared_shadow(normal:vec3<f32>, position: vec3<f32>, rest: vec3<f32>, material: u32, i: StaticInstance) -> ShadowOut {
     var out: ShadowOut;
@@ -3678,7 +3770,7 @@ fn shared_shadow(normal:vec3<f32>, position: vec3<f32>, rest: vec3<f32>, materia
             out.chart1.w=fract(weights.z)*2.;
         }
     } else if weights.x<=-4. {out.chart0=channel_layers(weights.x);}
-    return out;
+    return surface_vertex(out);
 }
 @vertex fn vs_shared_distant(@location(0) position: vec3<f32>, i: StaticInstance) -> DistantOut {
     var out: DistantOut;
@@ -3792,7 +3884,7 @@ fn planet_vertex(high:vec3<f32>,normal:vec3<f32>,low:vec3<f32>,rest:vec3<f32>,we
     out.clip=globals.view_projection*vec4<f32>(out.world,1.0);
     out.normal=normalize(axes*normal);
     out.color=i.tint;out.rest=rest;out.material=i.material;out.material_projection_weights=weights;
-    return out;
+    return surface_vertex(out);
 }
 
 // No projection weights are fetched when the material has no detail channel.

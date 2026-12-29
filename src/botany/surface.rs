@@ -44,7 +44,7 @@ impl BarkMaterial {
         )
     }
 
-    pub(super) fn build(&self) -> Result<Arc<Procedural>> {
+    pub(crate) fn build(&self) -> Result<Arc<Procedural>> {
         let key = serde_json::to_string(&(&self.recipe, Some(self.resolution)))
             .map_err(|error| invalid(error.to_string()))?;
         let mut cache = FIELD_CACHE

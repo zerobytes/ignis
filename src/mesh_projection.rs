@@ -48,7 +48,7 @@ pub(crate) struct Cache {
     entries: Vec<Entry>,
     adaptive: Vec<(
         Arc<Geometry>,
-        crate::materials::adaptive::Settings,
+        crate::materials::adaptive::ProjectionKey,
         crate::materials::adaptive::Projection,
     )>,
 }
@@ -59,7 +59,7 @@ impl Cache {
         self.adaptive.retain(|(g, c, _)| {
             assets
                 .iter()
-                .any(|a| Arc::ptr_eq(g, &a.geometry) && a.adaptation() == Some(*c))
+                .any(|a| Arc::ptr_eq(g, &a.geometry) && a.adaptation().as_ref() == Some(c))
         });
         for asset in assets {
             if let Some(cfg) = asset.adaptation() {

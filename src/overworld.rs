@@ -15,13 +15,16 @@ const MAX_BIOMES: usize = 8;
 type TileKey = [i64; 2];
 
 mod grass;
+mod lighting;
+pub use lighting::BiomeLighting;
+pub(crate) use lighting::LightField;
 pub(crate) mod ground_cover;
 mod massifs;
 mod rock_deposits;
 pub(crate) mod vegetation;
 mod water;
 
-pub use massifs::Rule as MassifRule;
+pub use massifs::{Chain as MassifChain, ChainMember as MassifChainMember, Rule as MassifRule};
 pub use rock_deposits::Placement as RockPlacement;
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
@@ -65,6 +68,8 @@ pub struct Appearance {
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Biome {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lighting: Option<BiomeLighting>,
     pub id: String,
     /// Climate coordinates: temperature and moisture, each normalized 0..1.
     pub climate: [f64; 2],
@@ -205,6 +210,9 @@ impl Source {
             ));
         }
         config.light.validate()?;
+        for profile in config.biomes.iter().filter_map(|b| b.lighting) {
+            profile.validate()?;
+        }
         if let Some(appearance) = &config.appearance {
             if appearance
                 .near_clip_meters
@@ -459,16 +467,18 @@ impl Source {
                 .map(|(biome, weight)| (&biome.id, weight)).collect::<BTreeMap<_, _>>(),
             "water_level_meters": sample.water, "surface_color": &self.color_roughness(horizontal, sample.weights, 0.)?[..3],
             "level_ground_cover_weight": ground_cover,
+            "lighting": self.inspect_light(sample.weights),
         }))
     }
 }
 
 struct Tile {
+    light_weights: Vec<[f32; MAX_BIOMES]>,
     ground: Asset,
     shape: SharedShape,
     water: Vec<crate::planet::hydrography::StillWater>,
     props: Vec<Prop>,
-    massif: Option<massifs::Placement>,
+    massifs: Vec<massifs::Placement>,
 }
 
 fn mesh(
@@ -707,6 +717,7 @@ impl Tile {
         let count = ((CELLS + 1) * (CELLS + 1)) as usize;
         let mut vertices = Vec::with_capacity(count);
         let mut water = Vec::with_capacity(count);
+        let mut light_weights = Vec::with_capacity(count);
         let mut uv = Vec::with_capacity(count);
         let tex = u32::from(TEXTURE);
         for z in 0..=CELLS {
@@ -719,6 +730,7 @@ impl Tile {
                 let sample = source.sample(translated(origin, [x, 0., z])?)?;
                 vertices.push([x as f32, sample.height as f32, z as f32]);
                 water.push(source.water_biome(sample.weights));
+                light_weights.push(sample.weights.map(|w| w as f32));
                 uv.push(
                     [u, v, 0.].map(|c| ((c * f64::from(tex - 3) + 1.5) / f64::from(tex)) as f32),
                 );
@@ -805,11 +817,9 @@ impl Tile {
             ^ crate::procedural_fields::random(key[1] as u64)
                 .to_bits()
                 .rotate_left(41);
-        let massif = massifs::place(key, seed, source, &ground.geometry)?;
+        let massifs = massifs::place(key, seed, source, &ground.geometry)?;
         let aprons = if source.rock_exposure.is_some() {
-            massif.as_ref().map_or_else(Vec::new, |placement| {
-                massifs::aprons(&source.massifs, placement, &ground.geometry, seed)
-            })
+            massifs::aprons(&source.massifs, &massifs, &ground.geometry, seed)
         } else {
             Vec::new()
         };
@@ -843,9 +853,7 @@ impl Tile {
                         placement, source, position, &ground.geometry, &candidate, height, slope,
                     )?;
                     if random(5) >= biome_density * f64::from(probability)
-                        || massif.as_ref().is_some_and(|massif| {
-                            massifs::height_at(&source.massifs, massif, x, z, height) > height + 0.24
-                        })
+                        || massifs::chain_height(&source.massifs, &massifs, x, z, height) > height + 0.24
                     {
                         continue;
                     }
@@ -863,15 +871,17 @@ impl Tile {
         }
         Ok(Self {
             ground,
+            light_weights,
             shape,
             water,
             props,
-            massif,
+            massifs,
         })
     }
 }
 
 pub(crate) struct World {
+    pub lighting: Option<Arc<LightField>>,
     pub config: Arc<Config>,
     pub source: Source,
     pub meshes: Document,
@@ -901,6 +911,7 @@ impl World {
         let start: Coordinates = config.start.into();
         let center = [start.cell[0], start.cell[2]];
         let mut world = Self {
+            lighting: None,
             config,
             source,
             meshes: Document::default(),
@@ -974,9 +985,7 @@ impl World {
         let z = start.offset[2] as f32;
         let tile = &self.tiles[&self.center];
         let (y, _) = surface_height(&tile.ground.geometry, x, z);
-        let y = tile.massif.as_ref().map_or(y, |placement| {
-            massifs::height_at(&self.source.massifs, placement, x, z, y)
-        });
+        let y = massifs::chain_height(&self.source.massifs, &tile.massifs, x, z, y);
         Ok([x, y + half + 0.1, z])
     }
 
@@ -1005,6 +1014,7 @@ impl World {
         self.tiles.retain(|key, _| keys.contains(key));
         self.tiles.extend(prepared);
         self.center = center;
+        self.refresh_lighting();
         self.water.clear();
         let mut meshes = Document::default();
         meshes
@@ -1061,8 +1071,16 @@ impl World {
                     attachment: None,
                 });
             }
-            if let Some(placement) = &tile.massif {
-                massifs::append(&self.source.massifs, placement, *key, [x, 0., z], &mut meshes, &mut surfaces);
+            for (chain_index, placement) in tile.massifs.iter().enumerate() {
+                massifs::append(
+                    &self.source.massifs,
+                    placement,
+                    *key,
+                    chain_index,
+                    [x, 0., z],
+                    &mut meshes,
+                    &mut surfaces,
+                );
             }
         }
         if self.vegetation.is_some() {
@@ -1103,11 +1121,11 @@ impl World {
     }
 
     pub fn massif_info(&self) -> Result<Vec<serde_json::Value>> {
-        self.tiles.iter().filter_map(|(key, tile)| {
-            tile.massif.as_ref().map(|placement| {
+        self.tiles.iter().flat_map(|(key, tile)| {
+            tile.massifs.iter().enumerate().map(move |(chain_index, placement)| {
                 let position = translated(datum(*key)?, placement.position.map(f64::from))?;
                 Ok(serde_json::json!({"id": massifs::id(&self.source.massifs, placement),
-                    "position": position}))
+                    "position": position, "chain_index": chain_index, "yaw_degrees": placement.yaw.to_degrees()}))
             })
         }).collect()
     }

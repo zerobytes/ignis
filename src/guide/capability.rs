@@ -316,9 +316,10 @@ pub const CAPABILITIES: &[Capability] = &[
             "tool.anatomy.compile",
             "tool.anatomy.muscles",
             "tool.anatomy.growth",
+            "tool.anatomy.skin",
             "tool.anatomy.frame",
         ],
-        guidance: "For an authored rest mesh use anatomy.growth with a centreline and mobility mask. For generated bundles call anatomy.templates first. Use a recipe with anatomy.compile for skeletal work or a complete physique with anatomy.muscles for posed bundles and regional layers. For female_standard or high_elf, adjust settings.belly_reach for arm guide positions separately from settings.regions for volume. For a static tissue study omit envelope and use the matching tissue_presets entry as tissues. Tune tissues.maps.lateral_hip for fat distribution. Inspect reports before publishing geometry. Keep the source recipe for later changes.",
+        guidance: "Use anatomy.skin on a single outward-wound body asset in metres to preserve its rig and bake a separate surface. For an authored rest mesh use anatomy.growth with a centreline and mobility mask. For generated bundles call anatomy.templates first. Use a recipe with anatomy.compile for skeletal work or a complete physique with anatomy.muscles for posed bundles and regional layers. For female_standard or high_elf, adjust settings.belly_reach for arm guide positions separately from settings.regions for volume. For a static tissue study omit envelope and use the matching tissue_presets entry as tissues. Tune tissues.maps.lateral_hip for fat distribution. Inspect reports before publishing geometry. Keep the source recipe for later changes.",
         related: &["anatomy.dynamics", "modeling.meshes"],
     },
     Capability {

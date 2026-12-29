@@ -302,12 +302,16 @@ impl Raster {
                 }
                 let point = rest[0] * u + rest[1] * v + rest[2] * w;
                 let mut s = if let (Some(material), Some(projection)) = (metric, adaptive) {
-                    let [ma, mb, mc] = t.map(|i| Vec3::from(projection.masks[i as usize]));
-                    material.sample_mesh(
+                    let corners =
+                        t.map(|i| crate::materials::coating::unpack(projection.masks[i as usize]));
+                    let [ma, mb, mc] = corners.map(|c| Vec3::from(c.0));
+                    let [sa, sb, sc] = corners.map(|c| glam::Vec2::from(c.1));
+                    material.sample_coated(
                         point.to_array(),
                         (projection.frame * Vec3::from(normal)).to_array(),
                         pixel_m,
                         (ma * u + mb * v + mc * w).to_array(),
+                        (sa * u + sb * v + sc * w).to_array(),
                     )
                 } else if let Some(material) = metric {
                     material.sample_triplanar(point.to_array(), normal, pixel_m)

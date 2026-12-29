@@ -33,35 +33,8 @@ fn refine(m: &mut SurfaceMesh, stem: usize, limit: f64) -> Result<()> {
                 index
             }));
         }
-        let count = cuts.iter().flatten().count();
         let out = &mut m.triangles;
-        match count {
-            0 => out.push(face),
-            3 => {
-                let [a, b, c] = face;
-                let [x, y, z] = cuts.map(Option::unwrap);
-                out.extend([[a, x, z], [x, b, y], [z, y, c], [x, y, z]]);
-            }
-            _ => {
-                let j = (0..3)
-                    .find(|&j| cuts[j].is_some() && cuts[(j + 2) % 3].is_none())
-                    .unwrap();
-                let (a, b, c) = (face[j], face[(j + 1) % 3], face[(j + 2) % 3]);
-                let x = cuts[j].unwrap();
-                if let Some(y) = cuts[(j + 1) % 3] {
-                    out.push([x, b, y]);
-                    if m.positions[x as usize].distance_squared(m.positions[c as usize])
-                        < m.positions[a as usize].distance_squared(m.positions[y as usize])
-                    {
-                        out.extend([[a, x, c], [x, y, c]]);
-                    } else {
-                        out.extend([[a, x, y], [a, y, c]]);
-                    }
-                } else {
-                    out.extend([[a, x, c], [x, b, c]]);
-                }
-            }
-        }
+        split_face(face, cuts, &m.positions, out);
         if out.len() > MAX_TRIANGLES {
             return Err(invalid(
                 "Trunk refinement exceeds botanical triangle budget",
@@ -179,6 +152,143 @@ pub(super) fn shape(
             ];
             for (v, target) in m.uv[idx].iter_mut().zip(chart) {
                 *v += (target - *v) * mask as f32;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn split_face(
+    face: [u32; 3],
+    cuts: [Option<u32>; 3],
+    positions: &[DVec3],
+    out: &mut Vec<[u32; 3]>,
+) {
+    let count = cuts.iter().flatten().count();
+
+    match count {
+        0 => out.push(face),
+        3 => {
+            let [a, b, c] = face;
+            let [x, y, z] = cuts.map(Option::unwrap);
+            out.extend([[a, x, z], [x, b, y], [z, y, c], [x, y, z]]);
+        }
+        _ => {
+            let j = (0..3)
+                .find(|&j| cuts[j].is_some() && cuts[(j + 2) % 3].is_none())
+                .unwrap();
+            let (a, b, c) = (face[j], face[(j + 1) % 3], face[(j + 2) % 3]);
+            let x = cuts[j].unwrap();
+            if let Some(y) = cuts[(j + 1) % 3] {
+                out.push([x, b, y]);
+                if positions[x as usize].distance_squared(positions[c as usize])
+                    < positions[a as usize].distance_squared(positions[y as usize])
+                {
+                    out.extend([[a, x, c], [x, y, c]]);
+                } else {
+                    out.extend([[a, x, y], [a, y, c]]);
+                }
+            } else {
+                out.extend([[a, x, c], [x, b, c]]);
+            }
+        }
+    }
+}
+
+// Native grafts already share the rim. Refine those exact edges, including
+// the transition triangles, so the stem and its branches cannot drift apart.
+pub(super) fn refine_axes(
+    b: &mut Builder,
+    poses: &[Pose],
+    recipe: &Recipe,
+    detail: Option<Detail>,
+) -> Result<()> {
+    let passes = match recipe.settings.wood_quality {
+        Some(TrunkQuality::Aaa) => 2,
+        Some(TrunkQuality::Intermediate) => 1,
+        _ => return Ok(()),
+    };
+    let tolerance = detail.map_or(0., |d| d.tolerance);
+    for pass in 0..passes {
+        let limit: f64 = if pass == 0 { 0.034 } else { 0.016 };
+        if tolerance > limit / 6. {
+            continue;
+        }
+        let min_radius = if pass == 0 { 0.028 } else { 0.115 };
+        let positions: Vec<_> = b
+            .positions
+            .iter()
+            .map(|p| DVec3::from_array(p.map(f64::from)))
+            .collect();
+        let radii: Vec<_> = b
+            .vertices
+            .iter()
+            .map(|v| poses[v.organ].radius_at(&recipe.source, v.u).0)
+            .collect();
+        let mut normals = vec![DVec3::ZERO; positions.len()];
+        for f in &b.triangles {
+            let [a, c, d] = f.map(|i| positions[i as usize]);
+            let n = (c - a).cross(d - a).normalize_or_zero();
+            for &i in f {
+                normals[i as usize] += n;
+            }
+        }
+        for n in &mut normals {
+            *n = n.normalize_or_zero();
+        }
+        let mut mids = HashMap::new();
+        let mut points = positions.clone();
+        let mut faces = Vec::with_capacity(4);
+        let old = std::mem::take(&mut b.triangles);
+        let owners = std::mem::take(&mut b.owners);
+        for (face, owner) in old.into_iter().zip(owners) {
+            let mut cuts = [None; 3];
+            for j in 0..3 {
+                let a = face[j].min(face[(j + 1) % 3]) as usize;
+                let c = face[j].max(face[(j + 1) % 3]) as usize;
+                let edge = positions[c] - positions[a];
+                let radius = radii[a].min(radii[c]);
+                if radius < min_radius || edge.length_squared() < limit * limit {
+                    continue;
+                }
+                if let Some(&index) = mids.get(&(a, c)) {
+                    cuts[j] = Some(index);
+                    continue;
+                }
+                let va = &b.vertices[a];
+                let vc = &b.vertices[c];
+                let organ = va.organ;
+                let u = if organ == vc.organ {
+                    (va.u + vc.u) * 0.5
+                } else {
+                    va.u
+                };
+                // Cubic Hermite midpoint using tangents projected onto both
+                // endpoint tangent planes. Bound the bulge on long thin faces.
+                let na = normals[a];
+                let nc = normals[c];
+                let delta = (nc * nc.dot(edge) - na * na.dot(edge)) * 0.125;
+                let point =
+                    (positions[a] + positions[c]) * 0.5 + delta.clamp_length_max(0.035 * radius);
+                let key = format!("refine{pass}:{}:{}", va.key, vc.key);
+                let uv = |k: usize| {
+                    b.flow_coordinates
+                        .get(&(k as u32))
+                        .copied()
+                        .unwrap_or_else(|| wood_coordinate(&b.vertices[k], poses, recipe))
+                };
+                let (left, right) = (uv(a), uv(c));
+                let index = b.vertex(organ, &poses[organ], u, point, key, recipe)?;
+                points.push(point);
+                b.flow_coordinates
+                    .insert(index, std::array::from_fn(|k| 0.5 * (left[k] + right[k])));
+                cuts[j] = Some(index);
+                mids.insert((a, c), index);
+            }
+            faces.clear();
+            split_face(face, cuts, &points, &mut faces);
+            for &[a, c, d] in &faces {
+                b.face(a, c, d, owner)?;
             }
         }
     }

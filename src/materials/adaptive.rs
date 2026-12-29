@@ -56,6 +56,7 @@ pub struct Vertex {
     pub area_ratio: f32,
     pub distortion: f32,
     pub projected_area_loss: f32,
+    pub shelter: f32,
     pub dirt: f32,
     pub wear: f32,
 }
@@ -66,6 +67,7 @@ pub struct Analysis {
 #[derive(Default, Clone, Copy)]
 struct Sum {
     normal: DVec3,
+    shelter: f64,
     area: f64,
     mapped: f64,
     distortion: f64,
@@ -78,6 +80,14 @@ struct Sum {
 }
 
 pub fn analyze(g: &Geometry, settings: Settings) -> crate::model::Result<Analysis> {
+    analyze_surface(g, settings, true)
+}
+
+pub(crate) fn analyze_surface(
+    g: &Geometry,
+    settings: Settings,
+    probe: bool,
+) -> crate::model::Result<Analysis> {
     g.validate()?;
     settings.validate()?;
     let mut sums = vec![Sum::default(); g.positions.len()];
@@ -136,8 +146,24 @@ pub fn analyze(g: &Geometry, settings: Settings) -> crate::model::Result<Analysi
             .as_ref()
             .and_then(|m| m.cast_local_ray(&ray, f32::MAX, false))
             .filter(|d| d.is_finite() && *d > 0.);
+        // Outward grazing rays measure local enclosure, independent of scene lights.
+        let mut shelter = 0.;
+        if probe && let Some(mesh) = &mesh {
+            let origin = Point3::from((center + n * epsilon).as_vec3().to_array());
+            let u = n.any_orthonormal_vector();
+            let v = n.cross(u);
+            for j in 0..8 {
+                let (sn, cs) = (j as f64 * std::f64::consts::FRAC_PI_4).sin_cos();
+                let dir = (u * cs + v * sn + n * 0.42).normalize();
+                let ray = Ray::new(origin, Vector3::from(dir.as_vec3().to_array()));
+                if let Some(d) = mesh.cast_local_ray(&ray, 0.75, false) {
+                    shelter += (1. - d as f64 / 0.75).max(0.) / 8.;
+                }
+            }
+        }
         for i in ids {
             let s = &mut sums[i];
+            s.shelter += area * shelter;
             s.area += area;
             s.mapped += area * ratio;
             s.normal += cross;
@@ -209,6 +235,7 @@ pub fn analyze(g: &Geometry, settings: Settings) -> crate::model::Result<Analysi
             let wear = (convexity * (1. + 0.4 * thin) + 0.2 * thin).min(1.);
             Vertex {
                 normal: n.to_array(),
+                shelter: (s.shelter / s.area) as f32,
                 tangent: tangent.to_array(),
                 curvature_per_m: ((s.positive - s.negative) * 1.5 / s.area).clamp(-1e30, 1e30)
                     as f32,
@@ -237,6 +264,11 @@ impl Vertex {
     }
 }
 
+pub(crate) type ProjectionKey = (
+    Settings,
+    [Option<super::coating::Rule>; 2],
+    Option<std::sync::Arc<super::fields::Graph>>,
+);
 pub(crate) struct Projection {
     pub frame: glam::Mat3,
     pub rest: Vec<[f32; 3]>,
@@ -244,17 +276,53 @@ pub(crate) struct Projection {
 }
 impl Projection {
     pub fn new(a: &Asset) -> Option<Self> {
-        let cfg = a.adaptation()?;
-        let analysis = analyze(&a.geometry, cfg).expect("validated geometry");
+        let (mut cfg, rules, fields) = a.adaptation()?;
+        if fields.as_ref().is_some_and(|g| g.source_domain) {
+            cfg.align = false;
+        }
+        let analysis = analyze_surface(
+            &a.geometry,
+            cfg,
+            fields.is_some() || rules.iter().flatten().any(|r| r.shelter != 0),
+        )
+        .expect("validated geometry");
+        let rest = fields
+            .as_ref()
+            .map_or(a.geometry.positions.as_slice(), |g| {
+                g.coordinates(&a.geometry)
+            })
+            .iter()
+            .map(|p| (analysis.frame * Vec3::from(*p)).to_array())
+            .collect();
+        let masks = if let Some(graph) = fields {
+            let result = graph.resolve(&a.geometry, &analysis, cfg, rules, &[]);
+            if rules[0].is_some() || graph.coatings.iter().any(Option::is_some) {
+                result
+                    .masks
+                    .into_iter()
+                    .zip(result.scores)
+                    .map(|(m, s)| super::coating::pack(m, s))
+                    .collect()
+            } else {
+                result.masks
+            }
+        } else {
+            let scores =
+                rules[0].map(|_| super::coating::scores(&a.geometry, &analysis.vertices, rules));
+            analysis
+                .vertices
+                .iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    let m = v.masks(cfg);
+                    scores.as_ref().map_or(m, |s| super::coating::pack(m, s[i]))
+                })
+                .collect()
+        };
         Some(Self {
             frame: analysis.frame,
-            rest: a
-                .geometry
-                .positions
-                .iter()
-                .map(|p| (analysis.frame * Vec3::from(*p)).to_array())
-                .collect(),
-            masks: analysis.vertices.iter().map(|v| v.masks(cfg)).collect(),
+            rest,
+            masks,
         })
     }
 }

@@ -47,10 +47,10 @@ struct PlanetCompactVertex {
     low: [f32; 3],
     rest: [f32; 3],
 }
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Key {
     mesh_projection: bool,
-    adaptive: Option<crate::materials::adaptive::Settings>,
+    adaptive: Option<crate::materials::adaptive::ProjectionKey>,
     source: usize,
     anatomy: usize,
     smooth: bool,
@@ -1106,7 +1106,7 @@ impl Gpu {
             }) {
                 self.geometry.remove(&key);
             }
-            if let std::collections::btree_map::Entry::Vacant(entry) = self.geometry.entry(key) {
+            if let std::collections::btree_map::Entry::Vacant(entry) = self.geometry.entry(key.clone()) {
                 let corner_count = asset.geometry.triangles.len() * 3;
                 let direct_planet = planet.is_some()
                     && asset.geometry.positions.len() * 48 + asset.geometry.triangles.len() * 6
@@ -1438,7 +1438,7 @@ impl Gpu {
                 self.stats.detailed_triangles += geometry.triangles;
             }
             if batches.last().is_none_or(|l: &Batch| l.key != key) {
-                used.insert(key);
+                used.insert(key.clone());
             }
             let start = instances.len();
             self.source_ids.push(n);
@@ -1975,7 +1975,7 @@ impl Gpu {
                     height,
                     crate::render_occlusion::depth_parameters(frame.clip),
                 ) {
-                    used.insert(batch.key, previous + bytes);
+                    used.insert(batch.key.clone(), previous + bytes);
                 }
             }
         }

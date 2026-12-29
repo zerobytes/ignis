@@ -4,6 +4,8 @@ mod adapter;
 mod frame;
 pub use frame::RestFrame;
 mod growth;
+mod skin;
+pub use skin::SkinLayer;
 pub use growth::MuscleGrowth;
 mod trunk;
 pub use trunk::TrunkDepth;

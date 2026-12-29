@@ -104,6 +104,66 @@ impl Service {
                 )
             }
 
+            Op::ScatterField {
+                asset,
+                node,
+                count,
+                seed,
+            } => {
+                if *count > 512 {
+                    return Err(invalid("ScatterField returns up to 512 points"));
+                }
+                let a = self.engine.scene.meshes.asset(asset)?;
+                let Some((cfg, _, Some(graph))) = a.adaptation() else {
+                    return Err(invalid("Choose a field graph first"));
+                };
+                let surface = crate::materials::fields::Surface::new(&a.geometry, &graph, cfg)?;
+                let evaluation = surface.evaluate(&[])?;
+                let x = evaluation
+                    .values
+                    .get(*node as usize)
+                    .ok_or_else(|| invalid("Unknown field node"))?;
+                let points = surface.scatter(x, *seed, *count)?;
+                Ok(json!({"asset":asset,"world_changed":false,"points":points}))
+            }
+            Op::SetFields { asset, fields } => {
+                let mut material = self.engine.scene.meshes.asset(asset)?.material.clone();
+                let p = material
+                    .procedural
+                    .as_mut()
+                    .ok_or_else(|| invalid("Choose a base procedural material first"))?;
+                let r = &mut Arc::make_mut(p).recipe;
+                if let Some(graph) = fields {
+                    graph.validate()?;
+                    r.mapping = crate::materials::recipe::Mapping::Mesh;
+                    r.adaptive.get_or_insert(Default::default());
+                }
+                r.fields = fields.clone();
+                apply(self, asset, material)
+            }
+            Op::AddCoating {
+                asset,
+                preset,
+                rule,
+            } => {
+                let mut material = self.engine.scene.meshes.asset(asset)?.material.clone();
+                let p = material
+                    .procedural
+                    .as_mut()
+                    .ok_or_else(|| invalid("Choose a base procedural material first"))?;
+                let recipe = &mut Arc::make_mut(p).recipe;
+                if recipe.coatings.len() >= 2 {
+                    return Err(invalid("At most two geometry coatings"));
+                }
+                recipe.mapping = crate::materials::recipe::Mapping::Mesh;
+                recipe.adaptive.get_or_insert(Default::default());
+                let mut layer = crate::materials::coating::Coating::preset(*preset);
+                if let Some(rule) = rule {
+                    layer.rule = *rule;
+                }
+                recipe.coatings.push(layer);
+                apply(self, asset, material)
+            }
             Op::AnalyzeMesh {
                 asset,
                 offset,
@@ -113,17 +173,40 @@ impl Service {
                 if *offset >= a.geometry.positions.len() {
                     return Err(invalid("Vertex offset outside mesh"));
                 }
-                let cfg = settings.or(a.adaptation()).unwrap_or_default();
+                let key = a.adaptation();
+                let mut cfg = settings.or(key.as_ref().map(|k| k.0)).unwrap_or_default();
+                if key
+                    .as_ref()
+                    .is_some_and(|k| k.2.as_ref().is_some_and(|g| g.source_domain))
+                {
+                    cfg.align = false;
+                }
                 let analysis = crate::materials::adaptive::analyze(&a.geometry, cfg)?;
                 let vertices = &analysis.vertices;
                 let end = vertices.len().min(*offset + 128);
+                let fields = key.as_ref().and_then(|k| {
+                    k.2.as_ref()
+                        .map(|g| g.resolve(&a.geometry, &analysis, cfg, k.1, &[]))
+                });
+                let scores = fields
+                    .as_ref()
+                    .map(|r| r.scores[*offset..end].to_vec())
+                    .or_else(|| {
+                        key.filter(|k| k.1[0].is_some()).map(|k| {
+                            crate::materials::coating::scores(&a.geometry, vertices, k.1)
+                                [*offset..end]
+                                .to_vec()
+                        })
+                    });
                 Ok(json!({
                     "asset":asset, "world_changed":false, "settings":cfg,
                     "frame_columns":analysis.frame.to_cols_array_2d(),
                     "vertex_count":vertices.len(), "offset":offset,
                     "next":(end < vertices.len()).then_some(end),
                     "thickness_hits":vertices.iter().filter(|v|v.thickness_m.is_some()).count(),
-                    "masks":vertices[*offset..end].iter().map(|v|v.masks(cfg)).collect::<Vec<_>>(),
+                    "coating_scores":scores,
+                    "fields":fields.as_ref().map(|r|r.values.iter().map(|v|&v[*offset..end]).collect::<Vec<_>>()),
+                    "masks":fields.as_ref().map_or_else(||vertices[*offset..end].iter().map(|v|v.masks(cfg)).collect::<Vec<_>>(),|r|r.masks[*offset..end].to_vec()),
                     "vertices":&vertices[*offset..end]
                 }))
             }
