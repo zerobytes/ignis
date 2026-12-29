@@ -1706,7 +1706,13 @@ fn stitch(b: &mut Builder, j: &Joint, poses: &[Pose], recipe: &Recipe) -> Result
     for &[a, c, d] in &mesh.geometry.triangles {
         b.face(map[a as usize], map[c as usize], map[d as usize], j.parent)?;
     }
-    if flow {
+    if flow
+        || recipe
+            .settings
+            .bark_material
+            .as_ref()
+            .is_some_and(super::surface::BarkMaterial::follows_axes)
+    {
         let mut coordinates = vec![DVec3::ZERO; mesh.geometry.positions.len()];
         for boundary in &mesh.boundaries {
             for &i in &boundary.vertices {
@@ -1740,6 +1746,18 @@ fn stitch(b: &mut Builder, j: &Joint, poses: &[Pose], recipe: &Recipe) -> Result
 fn wood_coordinate(v: &Vertex, poses: &[Pose], recipe: &Recipe) -> [f32; 3] {
     let p = &poses[v.organ];
     let angle = v.local.z.atan2(v.local.y);
+    if recipe
+        .settings
+        .bark_material
+        .as_ref()
+        .is_some_and(super::surface::BarkMaterial::follows_axes)
+    {
+        return [
+            (angle.sin() * p.radius) as f32,
+            (v.u * p.length) as f32,
+            (angle.cos() * p.radius) as f32,
+        ];
+    }
     if recipe.wood_details.is_some() {
         let a = p.wood_surface.as_ref().map_or(angle, |s| {
             let a = super::wood_details::grain_angle(s, &p.patches, v.u, angle);
@@ -2543,7 +2561,27 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
         let geometry = meshes::Geometry {
             positions: b.positions,
             triangles: b.triangles,
-            material_edge: None, material_coordinates: if i == 0 && recipe.settings.bark_material.is_some() {
+            material_edge: None,
+            material_coordinates: if i == 0
+                && recipe
+                    .settings
+                    .bark_material
+                    .as_ref()
+                    .is_some_and(super::surface::BarkMaterial::follows_axes)
+            {
+                Some(
+                    b.vertices
+                        .iter()
+                        .enumerate()
+                        .map(|(index, v)| {
+                            b.flow_coordinates
+                                .get(&(index as u32))
+                                .copied()
+                                .unwrap_or_else(|| wood_coordinate(v, &poses, recipe))
+                        })
+                        .collect(),
+                )
+            } else if i == 0 && recipe.settings.bark_material.is_some() {
                 None
             } else if i == 0 && surface.is_some() {
                 anatomical_coordinates.take()
@@ -2673,7 +2711,13 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
     // How the stems bend in the wind, from their thickness; worked out once
     // here so every level and the runtime only apply it.
     if let Some(wind) = plant_wind(&poses, recipe) {
-        document.assets[0].material.plant_wind = Some(wind);
+        // Wood follows the wind-loaded stem and limbs. Leaf flutter and
+        // shoot eddies should not distort the solid bark between them.
+        document.assets[0].material.plant_wind = Some(crate::materials::PlantWind {
+            flutter: 0.,
+            tips: 0.,
+            ..wind
+        });
         document.assets[1].material.plant_wind = Some(wind);
         if recipe.version >= super::contact::RECIPE_VERSION {
             for (i, asset) in document.assets.iter_mut().enumerate() {
@@ -2684,6 +2728,10 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
     super::reproduction::append(recipe, &poses, &mut document)?;
     if let Some(layer) = &mut moss_layer {
         layer.asset = document.assets.len();
+        let bark = &document.assets[0].material;
+        for coating in &mut layer_document.assets {
+            super::moss_layer::inherit_support(&mut coating.material, bark);
+        }
         document.assets.extend(layer_document.assets);
         document.instances.extend(layer_document.instances);
     }

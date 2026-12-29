@@ -323,6 +323,9 @@ pub struct Pack {
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub(crate) snow: Option<Arc<Vec<[super::canopy_deposit::Surface; 2]>>>,
     pub foliage_part: Option<usize>,
+    /// An offset surface that must use the same wood level as its substrate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) coating_part: Option<usize>,
     /// Source parts drawn as cluster hierarchies up close.
     pub clustered: Vec<Clustered>,
     #[serde(skip)]
@@ -407,6 +410,12 @@ impl Pack {
         }
         if self.source.is_empty() || self.source.len() > 256 {
             return Err(invalid(format!("Invalid plant render package sources: {}", self.source.len())));
+        }
+        if self
+            .coating_part
+            .is_some_and(|part| part == 0 || part >= self.source.len())
+        {
+            return Err(invalid("Invalid plant coating part"));
         }
         if !Vec3::from(self.center).is_finite() || !self.radius.is_finite() || self.radius <= 0. {
             return Err(invalid("Invalid plant render package bounds"));
@@ -700,6 +709,16 @@ fn compile_placed_with(
         }
     }
     let limits_px = [600., 140., 40., 10.];
+    let coating_part = full
+        .moss_layer
+        .as_ref()
+        .map(|layer| layer.asset)
+        .or_else(|| {
+            moss.as_ref()
+                .ok()
+                .and_then(Option::as_ref)
+                .and_then(|(coating, _, _)| source.iter().position(|part| part.id == coating.id))
+        });
     // Generator-owned geometric levels: regrow the plant at the tolerance its
     // level's largest projected diameter allows (about one pixel of error).
     let span = f64::from((hi - lo).length());
@@ -792,6 +811,7 @@ fn compile_placed_with(
         snow: None,
         foliage: vec![],
         foliage_part: None,
+        coating_part,
         clustered: vec![],
         preview: None,
         refs: vec![],
@@ -838,7 +858,8 @@ fn compile_placed_with(
     // the renderer cuts by on-screen error.
     let wood_id = format!("{}_wood", recipe.prefix);
     // A placed plant (a planet landmark) has its assets renamed with a prefix.
-    if let Some(part) = full.document.assets.iter().position(|a| a.id.ends_with(&wood_id))
+    if p.coating_part.is_none()
+        && let Some(part) = full.document.assets.iter().position(|a| a.id.ends_with(&wood_id))
         && let Some(s) = p.source.get(part)
         && let Ok(a) = doc.asset(&s.id)
         && a.geometry.triangles.len() >= crate::horizon_lod::clusters::CLUSTER_TRIANGLES * 4
@@ -1201,6 +1222,7 @@ pub(crate) fn compile_landmark(
         snow: None,
         foliage: vec![],
         foliage_part: None,
+        coating_part: None,
         clustered: vec![],
         preview: None,
         refs: vec![],

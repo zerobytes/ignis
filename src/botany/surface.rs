@@ -10,7 +10,7 @@ type FieldCache = Vec<(String, Procedural)>;
 static FIELD_CACHE: OnceLock<Mutex<FieldCache>> = OnceLock::new();
 
 /// Shared, mipmapped bark in rest space. It does not search the organ graph
-/// per fragment. Fine occlusion is sampled from the same field as relief.
+/// per fragment. Fiber projection follows the authored axes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BarkMaterial {
@@ -23,14 +23,25 @@ impl BarkMaterial {
         use crate::materials::recipe::Mapping;
         let p = Procedural::runtime(self.recipe.clone());
         p.validate()?;
-        if self.recipe.mapping != Mapping::Triplanar
-            || self.recipe.unique_instances
+        if !matches!(
+            self.recipe.mapping,
+            Mapping::Triplanar | Mapping::Fiber { .. }
+        ) || self.recipe.unique_instances
             || p.translucent()
             || !matches!(self.resolution, 16 | 32 | 64 | 128 | 256 | 512 | 1024)
         {
-            return Err(invalid("Fixed bark requires an opaque triplanar field"));
+            return Err(invalid(
+                "Fixed bark requires an opaque triplanar or fiber field",
+            ));
         }
         Ok(())
+    }
+
+    pub(super) fn follows_axes(&self) -> bool {
+        matches!(
+            self.recipe.mapping,
+            crate::materials::recipe::Mapping::Fiber { .. }
+        )
     }
 
     pub(super) fn build(&self) -> Result<Arc<Procedural>> {

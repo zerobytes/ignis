@@ -74,13 +74,17 @@ impl Service {
         let mut asset = self.engine.scene.meshes.asset(&id)?.clone();
         let mut expected = old.settings.moss_layer.as_ref().unwrap().material()?;
         expected.shadows = old.settings.shadows;
-        if asset.material != expected {
+        let bark = &self.engine.scene.meshes.asset(&next.parts()[0])?.material;
+        let mut attached = expected.clone();
+        b::moss_layer::inherit_support(&mut attached, bark);
+        if asset.material != expected && asset.material != attached {
             return Err(invalid(
                 "Source-owned moss material was edited independently; undo or configure its layer material",
             ));
         }
         asset.material = layer.material()?;
         asset.material.shadows = next.settings.shadows;
+        b::moss_layer::inherit_support(&mut asset.material, bark);
         if preview {
             let mut overlay = self.engine.scene.meshes.clone();
             overlay.apply(meshes::Edit::PutAsset { asset })?;
