@@ -381,14 +381,14 @@ impl Flow {
             let view = &mut rest[0];
             view.update(level, inner.last(), self.views[l]);
             let capacity = s.soil_storage.capacity_mm.max(0.001);
-            for i in 0..N {
+            for (i, cell) in cells[..N].iter().enumerate() {
                 let sample = view.at(i);
                 let j = level.index(self.views[l] + xy(i, SIDE)).unwrap();
                 let speed = (sample.velocity + level.base_velocity[j]).clamp_length_max(4.);
                 // The inner view shares the film lattice. Bed lighting and
                 // grass immersion must retreat with the moving waterline.
                 let base = if l == 0 {
-                    cells[i].swash.unwrap_or(level.base_depth[j])
+                    cell.swash.unwrap_or(level.base_depth[j])
                 } else {
                     level.base_depth[j]
                 };

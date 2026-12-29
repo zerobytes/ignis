@@ -1011,12 +1011,15 @@ impl Recipe {
         if !s.vigor.is_finite() || !(0.25..=2.).contains(&s.vigor) {
             return Err(invalid("Invalid botanical vigor"));
         }
-        if let Some([shoot, blade, diameter]) = s.needle_model_m {
-            if s.broadleaf.is_some() || !(0.03..=0.6).contains(&shoot)
-                || !(0.005..=0.2).contains(&blade) || !(0.0004..=0.01).contains(&diameter)
-                || blade > shoot || diameter > blade {
-                return Err(invalid("Invalid shared needle shoot dimensions"));
-            }
+        if let Some([shoot, blade, diameter]) = s.needle_model_m
+            && (s.broadleaf.is_some()
+                || !(0.03..=0.6).contains(&shoot)
+                || !(0.005..=0.2).contains(&blade)
+                || !(0.0004..=0.01).contains(&diameter)
+                || blade > shoot
+                || diameter > blade)
+        {
+            return Err(invalid("Invalid shared needle shoot dimensions"));
         }
         if let Some(model) = s.broadleaf {
             model.validate()?;

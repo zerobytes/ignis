@@ -54,6 +54,7 @@ pub const MAX_SCENE_EDITS: usize = 512;
 /// Authoring-only operations. Runtime control and I/O cannot be nested in a transaction.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+#[expect(clippy::large_enum_variant, reason = "Keep public edit constructors compatible and inline in bounded authoring batches")]
 pub enum SceneEdit {
     /// Simulation level of detail (scene 148); `null` removes it.
     SetSimulationLod {

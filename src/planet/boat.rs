@@ -275,8 +275,7 @@ impl State {
         }
         self.path += delta.xz();
         self.waves.step_hull(
-            self.path,
-            dir.xz(),
+            (self.path, dir.xz()),
             (self.velocity - flow).xz(),
             world.config.document.surface_gravity_mps2 as f32,
             world.channel_wake_strength * contact,

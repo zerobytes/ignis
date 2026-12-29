@@ -2263,9 +2263,9 @@ pub(crate) fn install(scene: &mut crate::model::Scene, m: &Massif) -> Result<ser
     Ok(report)
 }
 
-pub(crate) fn build_assets(
-    m: &Massif,
-) -> Result<(Vec<(crate::meshes::Asset, [f32; 3])>, serde_json::Value)> {
+type PositionedAsset = (crate::meshes::Asset, [f32; 3]);
+
+pub(crate) fn build_assets(m: &Massif) -> Result<(Vec<PositionedAsset>, serde_json::Value)> {
     let (pieces, report) = build(m)?;
     let palette = colours(m);
     let material = m.material.as_deref().cloned().unwrap_or_default();

@@ -494,10 +494,10 @@ fn mesh(
 }
 
 fn bake_rock_material(material: &mut Material, resolution: Option<u16>) -> Result<()> {
-    if let (Some(resolution), Some(program)) = (resolution, &material.procedural) {
-        if program.fixed.is_none() {
-            material.procedural = Some(Arc::new(program.bake(resolution)?));
-        }
+    if let (Some(resolution), Some(program)) = (resolution, &material.procedural)
+        && program.fixed.is_none()
+    {
+        material.procedural = Some(Arc::new(program.bake(resolution)?));
     }
     Ok(())
 }

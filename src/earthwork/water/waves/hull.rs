@@ -20,8 +20,7 @@ impl Field {
 
     pub(crate) fn step_hull(
         &mut self,
-        center: Vec2,
-        forward: Vec2,
+        (center, forward): (Vec2, Vec2),
         relative: Vec2,
         gravity: f32,
         gain: f32,
