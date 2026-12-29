@@ -1598,7 +1598,7 @@ impl Renderer {
                         &self.device,
                         &self.queue,
                         &scene.mesh_lods.generated,
-                        &scene.meshes.source,
+                        &scene.meshes,
                         &generated.clustered,
                     );
                 } else {
