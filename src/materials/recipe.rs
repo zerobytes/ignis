@@ -1167,7 +1167,9 @@ pub(crate) fn pack_gpu(
                 }
                 let fields = p.recipe.fields.as_deref();
                 let mut words=fields.and_then(|g|g.volume).map_or([[0.;4];4], |v|v.words());
-                if fields.is_some_and(|g|g.preview.is_some()){words[0][0]=-1.;}
+                if fields.is_some_and(|g| g.preview.is_some()) {
+                    words[0][0] = -1.;
+                }
                 data.extend(words);
                 gpu.procedural[3] = at | 0x40000000;
             } else if material.planar_overlays.iter().any(Option::is_some) {

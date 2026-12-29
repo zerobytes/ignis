@@ -57,8 +57,8 @@ impl Source {
         let mut out = [[0.; 4]; 3];
         for (biome, w) in self.config.biomes.iter().zip(weights) {
             let p = biome.lighting.unwrap_or_default();
-            for i in 0..3 {
-                out[0][i] += w * p.direct_gain * p.direct_color[i];
+            for (i, direct) in p.direct_color.into_iter().enumerate() {
+                out[0][i] += w * p.direct_gain * direct;
                 out[1][i] += w * p.fill_gain * p.fill_color[i];
                 out[2][i] += w * p.fog_color.unwrap_or_default()[i];
             }
