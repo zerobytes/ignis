@@ -174,6 +174,16 @@ pub enum Operation {
         id: String,
         reference: crate::mesh_topology::Reference,
     },
+    ScatterField {
+        asset: String,
+        node: u8,
+        count: u16,
+        seed: u32,
+    },
+    SetFields {
+        asset: String,
+        fields: Option<Arc<super::fields::Graph>>,
+    },
     AddCoating {
         asset: String,
         preset: Preset,
@@ -286,6 +296,9 @@ pub fn displace(
         return Err(invalid(
             "Moss relief belongs to the botanical source; change its coating settings instead of baking it a second time",
         ));
+    }
+    if p.recipe.fields.as_ref().is_some_and(|g|g.preview.is_some()){
+        return Err(invalid("Disable field preview before displacement"));
     }
     let unique = p.instance(instance);
     let p = unique.as_ref().unwrap_or(p);

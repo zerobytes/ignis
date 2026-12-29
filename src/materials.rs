@@ -6,6 +6,8 @@ use std::sync::Arc;
 mod asset_file;
 pub mod adaptive;
 pub mod coating;
+pub mod fields;
+mod noise3;
 pub(crate) mod raster;
 pub mod anatomy;
 pub mod dermis;

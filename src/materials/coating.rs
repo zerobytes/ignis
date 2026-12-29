@@ -8,10 +8,9 @@ use crate::{
     meshes::Geometry,
     model::{Result, invalid},
 };
-use glam::Vec3;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::{collections::BinaryHeap, sync::Arc};
+use std::sync::Arc;
 
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
@@ -118,21 +117,10 @@ pub(crate) fn scores(g: &Geometry, vertices: &[Vertex], rules: [Option<Rule>; 2]
         .fold((f32::INFINITY, f32::NEG_INFINITY), |(l, h), p| {
             (l.min(p[1]), h.max(p[1]))
         });
-    let mut adjacency = vec![Vec::new(); vertices.len()];
-    if rules.iter().flatten().any(|r| r.spread_mm > 0) {
-        for t in &g.triangles {
-            for j in 0..3 {
-                let i = t[j] as usize;
-                let k = t[(j + 1) % 3] as usize;
-                let length = Vec3::from(g.positions[i]).distance(Vec3::from(g.positions[k]));
-                adjacency[i].push((k, length));
-                adjacency[k].push((i, length));
-            }
-        }
-    }
+    let adjacency = std::cell::OnceCell::new();
     for (slot, rule) in rules.into_iter().enumerate() {
         let Some(r) = rule else { continue };
-        let mut heap = BinaryHeap::new();
+        let mut field = Vec::with_capacity(vertices.len());
         for (i, v) in vertices.iter().enumerate() {
             let bottom = (hi - g.positions[i][1]) / (hi - lo).max(1e-6);
             let score = (r.recess as f32 * v.concavity
@@ -141,25 +129,14 @@ pub(crate) fn scores(g: &Geometry, vertices: &[Vertex], rules: [Option<Rule>; 2]
                 + r.ridge as f32 * v.convexity
                 + r.low as f32 * bottom)
                 * 0.01;
-            let score = score.clamp(0., 1.);
-            result[i][slot] = score;
-            if score > 0. && r.spread_mm > 0 {
-                heap.push((score.to_bits(), i));
-            }
+            field.push(score.clamp(0., 1.));
         }
-        // Highest remaining influence first. Nonnegative f32 scores sort by bits.
-        while let Some((bits, i)) = heap.pop() {
-            let score = f32::from_bits(bits);
-            if score < result[i][slot] {
-                continue;
-            }
-            for &(k, d) in &adjacency[i] {
-                let next = score - d * 1000. / r.spread_mm as f32;
-                if next > result[k][slot] {
-                    result[k][slot] = next;
-                    heap.push((next.to_bits(), k));
-                }
-            }
+        if r.spread_mm > 0 {
+            let edges = adjacency.get_or_init(|| super::fields::links(g));
+            field = super::fields::spread(field, edges, r.spread_mm);
+        }
+        for (dst, value) in result.iter_mut().zip(field) {
+            dst[slot] = value;
         }
     }
     result

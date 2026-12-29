@@ -793,6 +793,7 @@ impl Asset {
         Some((
             r.adaptive?,
             std::array::from_fn(|i| r.coatings.get(i).map(|c| c.rule)),
+            r.fields.clone(),
         ))
     }
 
@@ -814,6 +815,9 @@ impl Asset {
         self.material.validate()?;
         id(&self.id)?;
         self.geometry.validate()?;
+        if let Some(graph)=self.material.procedural.as_ref().and_then(|p|p.recipe.fields.as_ref()){
+            graph.check_mesh(&self.geometry)?;
+        }
         if self.material.procedural.as_ref().is_some_and(|p|p.recipe.edge_darkening>0.) && self.geometry.material_edge.is_none() {
             return Err(invalid("Edge shading requires the source coating's intrinsic edge weights; regenerate its geometry"));
         }

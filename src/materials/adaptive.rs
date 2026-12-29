@@ -264,7 +264,11 @@ impl Vertex {
     }
 }
 
-pub(crate) type ProjectionKey = (Settings, [Option<super::coating::Rule>; 2]);
+pub(crate) type ProjectionKey = (
+    Settings,
+    [Option<super::coating::Rule>; 2],
+    Option<std::sync::Arc<super::fields::Graph>>,
+);
 pub(crate) struct Projection {
     pub frame: glam::Mat3,
     pub rest: Vec<[f32; 3]>,
@@ -272,24 +276,40 @@ pub(crate) struct Projection {
 }
 impl Projection {
     pub fn new(a: &Asset) -> Option<Self> {
-        let (cfg, rules) = a.adaptation()?;
+        let (mut cfg, rules, fields) = a.adaptation()?;
+        if fields.as_ref().is_some_and(|g| g.source_domain) {
+            cfg.align = false;
+        }
         let analysis = analyze_surface(
             &a.geometry,
             cfg,
-            rules.iter().flatten().any(|r| r.shelter != 0),
+            fields.is_some() || rules.iter().flatten().any(|r| r.shelter != 0),
         )
         .expect("validated geometry");
-        let scores =
-            rules[0].map(|_| super::coating::scores(&a.geometry, &analysis.vertices, rules));
-        Some(Self {
-            frame: analysis.frame,
-            rest: a
-                .geometry
-                .positions
-                .iter()
-                .map(|p| (analysis.frame * Vec3::from(*p)).to_array())
-                .collect(),
-            masks: analysis
+        let rest = fields
+            .as_ref()
+            .map_or(a.geometry.positions.as_slice(), |g| {
+                g.coordinates(&a.geometry)
+            })
+            .iter()
+            .map(|p| (analysis.frame * Vec3::from(*p)).to_array())
+            .collect();
+        let masks = if let Some(graph) = fields {
+            let result = graph.resolve(&a.geometry, &analysis, cfg, rules, &[]);
+            if rules[0].is_some() || graph.coatings.iter().any(Option::is_some) {
+                result
+                    .masks
+                    .into_iter()
+                    .zip(result.scores)
+                    .map(|(m, s)| super::coating::pack(m, s))
+                    .collect()
+            } else {
+                result.masks
+            }
+        } else {
+            let scores =
+                rules[0].map(|_| super::coating::scores(&a.geometry, &analysis.vertices, rules));
+            analysis
                 .vertices
                 .iter()
                 .enumerate()
@@ -297,7 +317,12 @@ impl Projection {
                     let m = v.masks(cfg);
                     scores.as_ref().map_or(m, |s| super::coating::pack(m, s[i]))
                 })
-                .collect(),
+                .collect()
+        };
+        Some(Self {
+            frame: analysis.frame,
+            rest,
+            masks,
         })
     }
 }

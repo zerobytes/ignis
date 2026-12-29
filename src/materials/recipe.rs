@@ -165,6 +165,8 @@ fn no_edge(value: &f32) -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Recipe {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<Arc<super::fields::Graph>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub coatings: Vec<super::coating::Coating>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -199,6 +201,7 @@ pub struct Recipe {
 impl Default for Recipe {
     fn default() -> Self {
         Self {
+            fields: None,
             coatings: vec![],
             adaptive: None,
             edge_darkening: 0.,
@@ -269,6 +272,10 @@ impl Procedural {
             return Err(invalid(
                 "Fiber mapping requires a positive integer repeat count",
             ));
+        }
+        if let Some(graph) = &r.fields {
+            if r.adaptive.is_none() {return Err(invalid("Surface fields require adaptive mapping"));}
+            graph.validate()?;
         }
         if !r.coatings.is_empty() {
             if r.adaptive.is_none() || r.coatings.len() > 2 {
@@ -431,6 +438,7 @@ impl Procedural {
         let mut key = self.recipe.clone();
         key.anatomy = None;
         key.coatings.clear();
+        key.fields = None;
         let cache = FIXED_CACHE.get_or_init(|| Mutex::new(vec![]));
         {
             let mut entries = cache
@@ -600,6 +608,14 @@ impl Procedural {
         }
         if self.recipe.adaptive.is_some() {
             out = super::adaptive::finish(out, masks);
+        }
+        if let Some(graph)=&self.recipe.fields {
+            if graph.preview.is_some() {
+                return Sample { color_roughness:[masks[0],masks[0],masks[0],1.], response:[0.,0.,1.,1.], ..Sample::default() };
+            }
+            if let Some(volume)=graph.volume {
+                out=volume.apply(out,p,footprint,masks,scores);
+            }
         }
         if self.recipe.coatings.is_empty() {
             return out;
@@ -987,8 +1003,8 @@ pub(crate) fn storage_bytes(
         }
     }
     let overlays = source.iter().filter(|m| m.planar_overlays.iter().any(Option::is_some)).count() as u64;
-    let coatings=source.iter().filter(|m|m.procedural.as_ref().is_some_and(|p| !p.recipe.coatings.is_empty())).count() as u64;
-    bytes.saturating_add(overlays * PLANAR_OVERLAY_WORDS * 16).saturating_add(coatings*64).max(16)
+    let coatings=source.iter().filter(|m|m.procedural.as_ref().is_some_and(|p| p.recipe.fields.is_some() || !p.recipe.coatings.is_empty())).count() as u64;
+    bytes.saturating_add(overlays * PLANAR_OVERLAY_WORDS * 16).saturating_add(coatings*128).max(16)
 }
 pub(crate) fn pack(source: &[super::Material]) -> (Vec<super::GpuMaterial>, Vec<[f32; 4]>) {
     pack_gpu(source, &Default::default())
@@ -1139,7 +1155,7 @@ pub(crate) fn pack_gpu(
         let mut gpu = super::GpuMaterial::from(material);
         if let Some(p) = &material.procedural {
             gpu.procedural = offsets[&(Arc::as_ptr(p) as usize)];
-            if !p.recipe.coatings.is_empty() {
+            if p.recipe.fields.is_some() || !p.recipe.coatings.is_empty() {
                 let at = data.len() as u32;
                 for slot in 0..2 {
                     if let Some(c) = p.recipe.coatings.get(slot) {
@@ -1149,6 +1165,10 @@ pub(crate) fn pack_gpu(
                         data.extend([[0.; 4]; 2]);
                     }
                 }
+                let fields = p.recipe.fields.as_deref();
+                let mut words=fields.and_then(|g|g.volume).map_or([[0.;4];4], |v|v.words());
+                if fields.is_some_and(|g|g.preview.is_some()){words[0][0]=-1.;}
+                data.extend(words);
                 gpu.procedural[3] = at | 0x40000000;
             } else if material.planar_overlays.iter().any(Option::is_some) {
                 let at = data.len() as u32;

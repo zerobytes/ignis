@@ -674,6 +674,33 @@ fn glass_transmission(base: vec3<f32>, normal: vec3<f32>, world: vec3<f32>, mate
 struct ProceduralData { items: array<vec4<f32>>, };
 @group(0) @binding(8) var<storage,read> procedural_data: ProceduralData;
 struct SurfaceSample { color:vec4<f32>, response:vec4<f32>, emission:vec4<f32>, };
+// Continuous source-space field. Keep in sync with materials/fields/volume.rs.
+fn field_volume(base:SurfaceSample, at:u32, p:vec3<f32>, fp:f32, masks:vec3<f32>, scores:vec2<f32>)->SurfaceSample {
+    let spec=procedural_data.items[at];
+    let axis=procedural_data.items[at+1u];
+    let color=procedural_data.items[at+2u];
+    let params=procedural_data.items[at+3u];
+    let q=p/spec.y;
+    let along=dot(q,axis.xyz);
+    let n=value_noise(q*0.43,u32(spec.w))-0.5;
+    let fine=value_noise(q*1.7,u32(spec.w)+13u)-0.5;
+    let phase=select(along,length(q-axis.xyz*along),spec.x==2.)+spec.z*(n+fine*0.26);
+    let blur=clamp(fp/spec.y,0.,1.);
+    let edge=0.015+blur*0.5;
+    var v=1.-smoothstep(params.z-edge,params.z+edge,abs(fract(phase)-0.5));
+    var mean=params.z*2.;
+    if spec.x==3. { v=0.5+0.5*cos(phase*6.283185307);mean=0.5; }
+    if spec.x==4. { v=fine+0.5;mean=0.5; }
+    var mask=1.;
+    if params.w>3. { mask=scores[u32(params.w)-4u]; }
+    else if params.w>0. { mask=masks[u32(params.w)-1u]; }
+    let weight=axis.w*mask*mix(v,mean,blur);
+    var result=base;
+    result.color=mix(base.color,color,weight);
+    result.response.y=mix(base.response.y,params.x,weight);
+    result.response.w=mix(base.response.w,params.y,weight);
+    return result;
+}
 fn sample_mix(a:SurfaceSample,b:SurfaceSample,t:f32)->SurfaceSample {
     return SurfaceSample(mix(a.color,b.color,t),mix(a.response,b.response,t),mix(a.emission,b.emission,t));
 }
@@ -2183,7 +2210,14 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
                 result.sample.response.w*=1.-0.55*dirt;
                 if (info.w&0x40000000u)!=0u {
                     let at=info.w&0x3fffffffu;
-                    for(var slot=0u;slot<2u;slot++) {
+                    let field_kind=procedural_data.items[at+4u].x;
+                    if field_kind<0. {
+                        result.sample=SurfaceSample(vec4<f32>(vec3<f32>(masks.x),1.),vec4<f32>(0.,0.,1.,1.),vec4<f32>(0.));
+                        result.shadow=1.;
+                    } else if field_kind>0. {
+                        result.sample=field_volume(result.sample,at+4u,in.rest,max(length(rest_dx),length(rest_dy)),masks,in.chart0.xy);
+                    }
+                    for(var slot=0u;slot<2u && field_kind>=0.;slot++) {
                         let score=in.chart0[slot];
                         if score<=0. {continue;}
                         let image=vec4<u32>(procedural_data.items[at+slot*2u]);
